@@ -13,6 +13,7 @@ Bool BootDVDProbe(CBlkDev *bd)
 	  if ((img+sys_boot_src.u16[1]<<BLK_SIZE_BITS)(CKernel *)
 		->compile_time==sys_compile_time) {
 	    "Found\n";
+	    Free(img); //TempleOS leaked it here.
 	    return TRUE;
 	  } else
 	    "Read";
@@ -86,6 +87,7 @@ Bool BootDVDProbeAll(CBlkDev *bd)
     if (BootDVDProbe(bd))
       return TRUE;
   }
+  return FALSE; //TempleOS fell off the end and returned whatever was in RAX.
 }
 
 U0 ATARepEntry(I64 base0,I64 base1,I64 unit,U8 *msg,
