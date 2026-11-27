@@ -49,14 +49,20 @@ GDT_TR:		DU8	MP_PROCESSORS_NUM*16 DUP(0);
 GDT_TR_RING3:	DU8	MP_PROCESSORS_NUM*16 DUP(0);
 #assert $$-SYS_GDT==sizeof(CGDT)
 
-#assert $$-SYS_KERNEL==sizeof(CKernel)-sizeof(CBinFile)
-
 //************************************
-//Anokos: VESA BIOS Extensions linear framebuffer.
-//Filled in here in real mode, read by $LK,"SysGrInit",A="MN:SysGrInit"$().
-	ALIGN	4,OC_NOP
+//Anokos: boot information, part of $LK,"CKernel",A="MN:CKernel"$ so $LK,"BootRAM",A="MN:BootRAM"$ keeps it
+//and the UEFI loader $LK,"BootEFI",A="FI:::/Boot/BootEFI.TC"$ can fill it in.
+//The VESA BIOS Extensions linear framebuffer (or the UEFI GOP one) is
+//filled in here in real mode and read by $LK,"SysGrInit",A="MN:SysGrInit"$().
 SYS_VBE_INFO:: //See $LK,"CVbeBootInfo",A="MN:CVbeBootInfo"$.
 	DU8	sizeof(CVbeBootInfo) DUP (0);
+SYS_BOOT_RAMDSK_BASE::	DU64	0; //Set by $LK,"BootDisk",A="FI:::/Boot/BootDisk.TC"$ and $LK,"BootEFI",A="FI:::/Boot/BootEFI.TC"$.
+SYS_BOOT_RAMDSK_SIZE::	DU64	0;
+SYS_ACPI_RSDP::		DU64	0;
+SYS_SMBIOS_ENTRY::	DU64	0;
+SYS_BOOT_FIRMWARE::	DU32	BOOT_FW_BIOS; //The UEFI loader writes BOOT_FW_UEFI.
+SYS_BOOT_ENTRY64::	DU32	CORE0_64BIT_INIT;
+#assert $$-SYS_KERNEL==sizeof(CKernel)-sizeof(CBinFile)
 
 VBE_SET_MODE:: //Pick the monitor's native mode (EDID) or the largest one.
 //The assembler only does short conditional jumps in 16-bit code, so this
