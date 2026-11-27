@@ -1,0 +1,8 @@
+//Gfx: the Anokos 2D graphics library. See $LK,"CGfxSurf",A="MN:CGfxSurf"$ and $LK,"CGfxBackend",A="MN:CGfxBackend"$.
+Cd(__DIR__);;
+Option(OPTf_WARN_PAREN,OFF); //Gfx, Wnd and Desktop parenthesize freely
+#include "GfxDefs"
+#include "GfxPrim"
+#include "GfxImg"
+#include "GfxComp"
+Cd("..");;

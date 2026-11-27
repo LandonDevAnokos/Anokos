@@ -1,0 +1,79 @@
+//Gfx: the Anokos 2D graphics library.
+//Surfaces of 32-bit pixels, drawing with clipping, the kernel font,
+//simple images, and a compositor that sends changed regions to the
+//display through a backend ($LK,"CGfxBackend",A="MN:CGfxBackend"$).  The software backend
+//copies to the VBE framebuffer; a GPU driver can replace it.
+//The manual page is docs/manual/desktop.md in the repository.
+
+#help_index "Graphics/Gfx"
+
+#define GFXSF_OWN	1	//The surface owns (and frees) its pixels
+#define GFXSF_DEV	2	//Pixels are in device memory (set by a backend)
+
+public class CGfxSurf
+{
+  I64	w,h,		//Size in pixels
+	stride,		//Pixels (U32s) per row; more than w for a view
+	cx0,cy0,cx1,cy1,//Clip rectangle: cx0<=x<cx1, cy0<=y<cy1
+	flags;
+  U32	*px;		//Top left pixel, 0x00RRGGBB (or 0xAARRGGBB in images)
+  U8	*be_data;	//Backend private data (a GPU texture, ...)
+};
+
+public class CGfxRect
+{
+  I64	x0,y0,x1,y1;	//x0<=x<x1, y0<=y<y1
+};
+
+//The backend boundary.  Everything above it draws into CGfxSurfs in
+//memory.  A backend gets the composed frame through present() and may
+//take over drawing operations: an optional hook that returns FALSE (or
+//is NULL) means "do it on the CPU".
+public class CGfxBackend
+{
+  U8	name[32];
+  I64	w,h;			//Display size in pixels
+//Required: show the region (x,y,w,h) of the composed frame.
+  U0	(*present)(CGfxSurf *frame,I64 x,I64 y,I64 w,I64 h);
+//Optional: called once the frame's dirty regions were presented.
+  U0	(*flush)();
+//Optional accelerated operations.
+  Bool	(*fill)(CGfxSurf *s,I64 x,I64 y,I64 w,I64 h,U32 c);
+  Bool	(*blit)(CGfxSurf *d,I64 dx,I64 dy,CGfxSurf *s,I64 sx,I64 sy,
+		I64 w,I64 h);
+//Optional: put a surface's pixels in device memory (sets GFXSF_DEV).
+  Bool	(*surf_alloc)(CGfxSurf *s);
+  U0	(*surf_free)(CGfxSurf *s);
+//Optional hardware cursor.  Without it the compositor draws the cursor.
+  Bool	(*cursor_set)(CGfxSurf *img,I64 hot_x,I64 hot_y);
+  U0	(*cursor_move)(I64 x,I64 y,Bool show);
+  U0	(*shutdown)();
+};
+
+#define GFX_DIRTY_MAX	32
+
+public class CGfxGlbls
+{
+  CGfxBackend *be;
+  CGfxSurf *scrn;		//The composed frame (back buffer)
+  I64	w,h,
+	ui_scale,		//Font scale for titles and menus
+	sm_scale,		//Font scale for small text
+	lock,
+	dirty_cnt,show_cnt,
+	frames;
+  CGfxRect dirty[GFX_DIRTY_MAX], //Regions to compose again
+	show[GFX_DIRTY_MAX];	//Regions to present
+//Composes a region of the frame: draws every layer below the cursor.
+  U0	(*compose)(CGfxSurf *frame,CGfxRect *r);
+//Software cursor
+  CGfxSurf *cursor,
+	*cur_save;		//Frame pixels under the drawn cursor
+  I64	cur_x,cur_y,cur_hx,cur_hy,
+	cur_drawn_x,cur_drawn_y;
+  Bool	cur_show,cur_moved,active;
+  CTask	*mem_task;		//Heap for surfaces shared between tasks
+};
+
+public CGfxGlbls gfx;
+MemSet(&gfx,0,sizeof(CGfxGlbls)); //JIT globals are not zeroed
