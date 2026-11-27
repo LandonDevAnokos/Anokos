@@ -494,6 +494,10 @@ U0 AnoTermPumpTask(I64)
 {//Feeds the keyboard to the focus task, blinks the cursor, flushes output.
   Bool dbg;
   while (TRUE) {
+//Free tasks that died on this core. (The TempleOS window manager did
+    //this on core 0; Seth tasks do it on the others.)
+    if (Bt(&sys_run_level,RLf_ADAM_SERVER))
+      TaskKillDying;
     KbdMsHndlr(FALSE,FALSE);
     if (!TaskValidate(sys_focus_task) && TaskValidate(term.task))
       sys_focus_task=term.task;
