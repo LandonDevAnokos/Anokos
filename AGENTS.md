@@ -31,9 +31,13 @@ progress).
 
 ## Hard rules
 
-- **Kernel and compiler code is TerryC and ARM64/x86 assembly only**, compiled by the Anokos
-  compiler inside Anokos. Don't add C, a host compiler, or a GNU toolchain to build OS code.
-  Host-side Python tooling in `tools/` is fine.
+- **Kernel and compiler code is TerryC and ARM64/x86 assembly only.** Don't add C or a GNU
+  toolchain to build OS code. It is compiled by the TerryC compiler, which exists twice: the
+  in-OS compiler (`src/Compiler/`) and its Python port (`tools/terryc/`), which builds Anokos on
+  Windows, Linux and macOS without a VM. **The two must stay in sync:** mirror every change to
+  `src/Compiler/` in `tools/terryc/`, and `python3 tools/terryc/verify.py` must report 0 real
+  differences (bytes the in-OS compiler takes from uninitialized memory are the only allowed
+  ones). Host-side Python tooling in `tools/` is fine.
 - **The ARM64 port converts the existing kernel; it isn't a rewrite.** In shared files, wrap
   x86-only parts as below and put the ARM64 version in `src/Kernel/Arm64/` with the same
   labels/function names, so callers don't change:
@@ -60,7 +64,9 @@ Run from the repo root. Python 3 and QEMU are required (`sh tools/build_qemu.sh`
 into `build/qemu/` where packages aren't available, such as macOS 14).
 
 ```sh
-python3 tools/anokos_build.py kernel --vm-backend qemu       # stage 1: compiler + kernel (~10 s)
+python3 tools/terryc/verify.py                               # Python compiler vs. checked-in binaries
+python3 tools/anokos_build.py kernel                         # stage 1: compiler + kernel, Python compiler (~15 s)
+python3 tools/anokos_build.py kernel --compiler vm --vm-backend qemu   # stage 1 inside Anokos in a VM
 python3 tools/anokos_build.py all --update-src --headless    # stage 1+2, copy binaries into src/
 python3 tools/anokos_build.py run --headless                 # boot the ISO, screenshot build/run.png
 python3 tools/anokos_build.py arm64                          # stage 3: ARM64 kernel (~6 s)

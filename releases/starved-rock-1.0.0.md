@@ -128,7 +128,7 @@ the same time.
 | Stage | State |
 | --- | --- |
 | 0 | Done: Bible and Tour removed, `src/Demo` moved to `Examples/`, `Downloads` emptied, Terry's personal writings removed (third-party credits kept in `CREDITS.md`), TempleOS renamed to Anokos in `src/` |
-| 1 | In progress |
+| 1 | x86-64 done: `tools/terryc/` builds the compiler and kernel with every function, patch table entry and MAP identical to the in-OS build (only bytes the in-OS compiler leaves uninitialized differ). ARM64 compiles; needs comparing against an in-OS ARM64 build on a QEMU host. |
 | 2 | Not started |
 | 3 | Not started |
 | 4 | Not started |
