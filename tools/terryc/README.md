@@ -2,20 +2,50 @@
 
 A port of the Anokos TerryC compiler (`src/Compiler/`) to pure Python 3.9+
 (standard library only), so Anokos can be built on Windows, Linux and macOS
-without running Anokos in a VM. It must produce the same bytes as the in-OS
+without running Anokos in a VM. It produces the same bytes as the in-OS
 compiler; `verify.py` checks that against the binaries checked into `src/`.
+`tools/anokos_build.py kernel` uses it for stage 1 (`--compiler vm` for the
+old in-VM build).
 
 ## Usage
 
 ```sh
-python tools/terryc/terryc.py src/Compiler/Compiler.PRJ -o build/Compiler.BIN
-python tools/terryc/terryc.py src/Kernel/Kernel.PRJ -o build/Kernel.BIN.C
-python tools/terryc/verify.py            # compile both projects, compare with src/
+python tools/terryc/terryc.py src/Compiler/Compiler.PRJ -o build/Compiler.BIN --map build/Compiler.MAP
+python tools/terryc/terryc.py src/Kernel/Kernel.PRJ -o build/Kernel.BIN.C --map build/Kernel.MAP
+python tools/terryc/terryc.py src/Kernel/KernelArm64.PRJ --arch arm64 -o build/kernel8.img
+python tools/terryc/verify.py            # compile both x86 projects, compare with src/
 ```
 
-Options: `--map FILE` writes the MAP file, `--arch x86_64|arm64`,
-`--root DIR` is the directory that plays the build's `B:` drive (default
-`src/`).
+Options: `--map FILE` writes the MAP file, `--root DIR` is the directory
+that plays the build's `B:` drive (default `src/`), `--cfg` replaces the
+kernel configuration answers, `--undef FILE` lists the bytes the in-OS
+compiler fills with heap garbage (see below), `-v` shows compiler output.
+A compile takes about 5 s (Kernel.PRJ) to 7 s (Compiler.PRJ).
+
+## Status
+
+| Project | Result |
+| --- | --- |
+| `Compiler.PRJ` | 243371/243616 bytes equal; all 421 functions, the patch table and the MAP identical; the other 245 bytes are heap garbage in the in-OS build |
+| `Kernel.PRJ` | 191833/192272 bytes equal (`SYS_COMPILE_TIME` masked); all 603 functions, the patch table and the MAP identical; the other 439 bytes are heap garbage |
+| `KernelArm64.PRJ` | compiles (0 errors) to a 341312-byte image; not yet compared with an in-OS build (none is checked in): run `anokos_build.py arm64` on a QEMU host and compare |
+
+**Heap garbage.** The in-OS compiler copies each function's code into the
+module in 8-byte units from a buffer that `MAlloc` did not clear, so up to 7
+bytes after each function are whatever that heap block held before (often the
+tail of an earlier function). String initializers of fixed-size `U8` arrays
+are copied with `MemCpy` past the end of the string, with the same effect.
+These bytes are never executed or read. Reproducing them would mean
+emulating TempleOS's heap allocator and the contents of every block the
+compiler ever freed, so the port writes zeros there and records the
+positions (`--undef`); `verify.py` checks that every difference falls on such
+a byte and reports anything else as a real difference.
+
+Next steps: check the ARM64 image against `anokos_build.py arm64` (the
+`#exe` environment of that build is Anokos rather than stock TempleOS, so
+`kernel.py`'s builtins may need additions); port `UAsm.TC` (the
+unassembler, only used for `Trace`/`Un`) if wanted; optionally model the
+TempleOS heap to reproduce the garbage bytes.
 
 ## How the in-OS build works (what we reproduce)
 
@@ -49,7 +79,9 @@ can be compared with its original line by line:
 | `back_*.py`, `templates.py`, `opt_pass789a.py` | the x86-64 code generator |
 | `asm_lib.py`, `asm_resolve.py`, `asm.py` | the x86 assembler |
 | `cmisc.py`, `cmain.py` | `Option`, `StreamPrint`, `Cmp`, `CmpJoin`, `ExeCmdLine` |
-| `interp.py`, `kernel.py` | runs `#exe {}` blocks and constant expressions |
+| `arm64_lib.py`, `back_arm64.py`, `asm_arm64.py` | `Arm64Lib.TC`, `BackArm64.TC`, `AsmArm64.TC` |
+| `x86emu.py`, `x87.py` | x86-64 emulator for compile-time code; bit-exact `Pow10` for float literals |
+| `kernel.py`, `prelude.TC` | kernel/Adam functions compile-time code calls; the JIT environment |
 | `link.py` | joins the modules into one namespace |
 | `terryc.py`, `verify.py` | command line, verification harness |
 
@@ -58,11 +90,25 @@ can be compared with its original line by line:
 The in-OS compiler executes code while compiling: constant expressions
 (`LexExpressionI64`), asm operand expressions (`AsmResolve`), and `#exe {}`
 blocks such as `KCfg.TC` in `Kernel.PRJ`. The port compiles that code with
-the same passes (so every side effect on the compile is the same), takes a
-snapshot of its intermediate code after `OptPass012` and runs the snapshot
-in `interp.py`. JIT globals, heap blocks and string constants live in the
-emulated memory of `mem.py`; kernel functions the code calls (`StreamPrint`,
-`Option`, `StrNew`, `GetStr`...) are Python functions in `kernel.py`.
+the same passes into the same x86-64 machine code (so every side effect on
+the compile is the same) and runs it on a small x86-64 emulator
+(`x86emu.py`) over the emulated memory of `mem.py`, where JIT globals, heap
+blocks and string constants live (below 2 GB, as in TempleOS, because the
+code uses 32-bit absolute addresses).
+
+`kernel.init()` sets up what the Adam task has when the in-OS build runs:
+the compiler's tables (`CInit`), `src/Kernel/KernelA.TH` and
+`src/Compiler/CompilerA.TH` JIT-compiled for their classes and `#define`s,
+and `prelude.TC`, which declares the kernel and Adam functions that `#exe`
+code calls (`StreamPrint`, `Option`, `Cd`, `StrNew`, `GetStr`, `Mount2`,
+`DocNew`...) with `_extern` labels bound to Python functions in `kernel.py`.
+The kernel configuration questions of `KCfg.TC` get the same answers as
+in `AnokosBuild.HC` (`In(...)`), and the values the in-OS build takes from
+its VM (boot drive `T:`, `blkdev.ins_base0=0x170`) are reproduced.
+
+Float literals: the lexer computes `0.03` as `3*Pow10I64(-2)`, and the
+kernel's `Pow10` is x87 code running with the rounding mode set to "chop",
+which is often 1 ulp off. `x87.py` reproduces those bits exactly.
 
 ## Porting conventions
 
@@ -107,10 +153,25 @@ These keep the port close to the TerryC source:
   `addr_of(obj, "field")`, `mem.alloc(size)`. When a pointer to a Python
   object must become bytes, use `ptr_int(x)`.
 - **Code buffers.** `COCCompile` returns a `MachineCode` (`.data` bytes,
-  `.addr` for JIT code, `.interp` snapshot). `Call(x)` runs one.
+  `.addr` for JIT code). `Call(x)` (kernel.py) runs one on the emulator.
   `OptPass789A`'s `buf` is `None` or a `CodeBuf` (`.addr`, `.data`).
 - **Docstrings** name the TerryC function and file each part ports.
 
-## Status
+## Bugs found in the original compiler
 
-See the end of this file; it is updated as the port progresses.
+Kept as they are, since the binaries depend on them:
+
+- `ICNot`/`ICTestAndBranch` (BackB.TC) pass the IC pointer to `ICModr1` as a
+  register number, giving a useless 0x44 prefix on `TEST byte [mem],0xFF`.
+- `ICAndBranch` (BackC.TC) declares `U64 i`, so `I8_MIN<=i<=I8_MAX` is never
+  true and it never uses a short jump.
+- `OptFixupBinaryOp1` (OptLib.TC) has `tmpi1->ic_code==IC_IMM_I64;` (a
+  comparison, not an assignment), and OptPass6.TC has the same slip with
+  `tmpi->res.type==...;`. `CmpMinTypePointed` stores back the value it read.
+- `PrsArrayDims` (PrsVar.TC) starts its loop at `&dim`, the address of the
+  parameter, and multiplies a word of the caller's stack frame.
+- `Lex` returns `TK_IFAOT` for `#ifjit` inside `#if`.
+- The kernel calls `LexStmt2Bin` through CompilerB.TH, whose default
+  `cmp_flags` (`CMPF_PRS_SEMICOLON`) differs from the definition's (0).
+- Function code and string initializers are copied past the end of their
+  buffers (the heap garbage above).
