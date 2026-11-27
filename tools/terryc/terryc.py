@@ -3,6 +3,11 @@ compiler's Cmp(), on any host with Python 3.9+.
 
     python tools/terryc/terryc.py src/Compiler/Compiler.PRJ -o build/Compiler.BIN
     python tools/terryc/terryc.py src/Kernel/Kernel.PRJ -o build/Kernel.BIN.C --map build/Kernel.MAP
+    python tools/terryc/terryc.py src/Kernel/KernelArm64.PRJ --arch arm64 -o build/kernel8.img
+
+A project that does Option(OPTf_ARM64,ON) (KernelArm64.PRJ) is compiled by
+the ARM64 back end and written as a flat boot image (A64ImageWrite)
+instead of a BIN file; --arch arm64 checks that this happened.
 
 The project is compiled the way tools/stage1/AnokosBuild.HC does it: the
 directory given by --root (default: the repository's src/) is the RAM drive
@@ -30,9 +35,6 @@ def compile_project(path, out=None, map_out=None, root=None, arch="x86_64",
     kernel.Env.verbose = verbose
     kernel.Env.compile_time = compile_time
     kernel.init(root, quiet=not verbose)
-    if arch == "arm64":
-        raise SystemExit("ARM64: compile src/Kernel/KernelArm64.PRJ, which sets "
-                         "OPTf_ARM64 itself (the ARM64 back end is not ported yet)")
     rel = os.path.relpath(os.path.abspath(path), root).replace(os.sep, "/")
     if rel.startswith(".."):
         raise SystemExit(f"{path} is not under the root {root}")
@@ -47,6 +49,10 @@ def compile_project(path, out=None, map_out=None, root=None, arch="x86_64",
         errs = cmain.Cmp(name + ext.encode("latin-1"), map_name, None, ord(":"), out, map_out)
     if verbose:
         print(f"compiled {rel} in {time.time() - t0:.1f}s, {errs} errors")
+    is_img = any(k.upper().endswith(b".IMG") for k in cmain.written_files)
+    if arch == "arm64" and not is_img and not errs:
+        raise SystemExit(f"{rel} did not set OPTf_ARM64: the ARM64 target is selected by the "
+                         "project (src/Kernel/KernelArm64.PRJ does Option(OPTf_ARM64,ON))")
     if undef_out:
         import json
         with open(undef_out, "w") as f:
