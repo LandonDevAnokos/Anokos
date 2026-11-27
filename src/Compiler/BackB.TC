@@ -11,7 +11,7 @@ U0 ICNot(CIntermediateCode *tmpi,I64 rip)
 {
   I64 i;
   if (tmpi->arg1.type.raw_type<=RT_U8 && tmpi->arg1.type&MDG_DISP_SIB_RIP) {
-    i=ICModr1(tmpi,tmpi->arg1.type,tmpi->arg1.reg,tmpi->arg1.disp);
+    i=ICModr1(0,tmpi->arg1.type,tmpi->arg1.reg,tmpi->arg1.disp); //F6 /0
     ICRex(tmpi,i.u8[1]);
     ICU16(tmpi,i.u8[2]<<8+0xF6); //TEST ?,0xFF
     ICModr2(tmpi,i,,tmpi->arg1.disp,rip+1);
@@ -645,7 +645,7 @@ U0 ICTestAndBranch(CIntermediateCode *tmpi,I64 rip,I64 is,U8 *buf,I64 rip2)
 
   if (!(tmpi->arg1.type&MDF_REG)) {
     if (tmpi->arg1.type.raw_type<=RT_U8 && tmpi->arg1.type&MDG_DISP_SIB_RIP) {
-      i=ICModr1(tmpi,tmpi->arg1.type,tmpi->arg1.reg,tmpi->arg1.disp);
+      i=ICModr1(0,tmpi->arg1.type,tmpi->arg1.reg,tmpi->arg1.disp); //F6 /0
       ICRex(tmpi,i.u8[1]);
       ICU16(tmpi,i.u8[2]<<8+0xF6);
       ICModr2(tmpi,i,,tmpi->arg1.disp,rip2+1);

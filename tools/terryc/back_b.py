@@ -4,7 +4,6 @@ src/Compiler/BackB.TC.
 from consts import *  # noqa: F401,F403
 from structs import *  # noqa: F401,F403
 from rt import *  # noqa: F401,F403
-from back_lib import _PTR_AS_REG
 
 CN_INST = 2    # BackFA.TC
 
@@ -18,10 +17,10 @@ def ICUnaries(tmpi, op, rip):
 
 
 def ICNot(tmpi, rip):
-    """ICNot (BackB.TC).  The original passes `tmpi` (a pointer) as the
-    register to ICModr1; see _PTR_AS_REG."""
+    """ICNot (BackB.TC).  TEST byte [mem],0xFF is F6 /0: ICModr1's
+    register (the /digit) is 0."""
     if (tmpi.arg1.type & 0xFF) <= RT_U8 and tmpi.arg1.type & MDG_DISP_SIB_RIP:
-        i = ICModr1(_PTR_AS_REG, tmpi.arg1.type, tmpi.arg1.reg, tmpi.arg1.disp)
+        i = ICModr1(0, tmpi.arg1.type, tmpi.arg1.reg, tmpi.arg1.disp)
         ICRex(tmpi, u8_at(i, 1))
         ICU16(tmpi, (u8_at(i, 2) << 8) + 0xF6)   # TEST ?,0xFF
         ICModr2(tmpi, i, 0, tmpi.arg1.disp, rip + 1)
@@ -596,11 +595,10 @@ def ICCmpAndBranch(tmpi, has_res, rip, us, is_, not_us, not_is, buf, rip2):
 
 
 def ICTestAndBranch(tmpi, rip, is_, buf, rip2):
-    """ICTestAndBranch (BackB.TC).  Like ICNot, the original passes `tmpi`
-    as ICModr1's register."""
+    """ICTestAndBranch (BackB.TC)."""
     if not (tmpi.arg1.type & MDF_REG):
         if (tmpi.arg1.type & 0xFF) <= RT_U8 and tmpi.arg1.type & MDG_DISP_SIB_RIP:
-            i = ICModr1(_PTR_AS_REG, tmpi.arg1.type, tmpi.arg1.reg, tmpi.arg1.disp)
+            i = ICModr1(0, tmpi.arg1.type, tmpi.arg1.reg, tmpi.arg1.disp)
             ICRex(tmpi, u8_at(i, 1))
             ICU16(tmpi, (u8_at(i, 2) << 8) + 0xF6)
             ICModr2(tmpi, i, 0, tmpi.arg1.disp, rip2 + 1)

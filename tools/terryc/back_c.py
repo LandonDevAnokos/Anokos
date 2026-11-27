@@ -15,11 +15,9 @@ def _buf_addr(buf):
 
 
 def ICAndBranch(tmpi, rip, is_, buf, rip2):
-    """ICAndBranch (BackC.TC): TEST and branch.
-
-    `i` is a U64 in the original, so `I8_MIN<=i<=I8_MAX` is an unsigned
-    compare that is never true: this branch never picks a short jump on
-    its own (TempleOS bug, reproduced)."""
+    """ICAndBranch (BackC.TC): TEST and branch.  `i` is a U64 (the
+    immediate tests are unsigned); the jump displacement is the signed
+    `disp`."""
     if tmpi.arg1.type & MDF_IMM:
         swap = True
         arg1 = tmpi.arg2
@@ -133,24 +131,24 @@ def ICAndBranch(tmpi, rip, is_, buf, rip2):
     lb = OptLabelFwd(tmpi.ic_data)
     short_jmp = ToBool(tmpi.ic_flags & ICF_SHORT_JMP)
     if not buf and lb.addr != INVALID_PTR:
-        i = (lb.addr - (rip + 2)) & M64
+        disp = lb.addr - (rip + 2)
         if lb.flags & CMF_POP_CMP:
-            i = (i + 8) & M64
-        if (I8_MIN & M64) <= i <= I8_MAX:   # U64 compare: never true
+            disp += 8
+        if I8_MIN <= disp <= I8_MAX:
             short_jmp = True
     if short_jmp:
         tmpi.ic_flags |= ICF_SHORT_JMP
-        i = lb.addr - (rip + 2)
+        disp = lb.addr - (rip + 2)
         if lb.flags & CMF_POP_CMP:
-            i += 8
-        ICU16(tmpi, (i << 8) + u8_at(is_, 2))
+            disp += 8
+        ICU16(tmpi, (disp << 8) + u8_at(is_, 2))
     else:
         tmpi.ic_flags &= ~ICF_SHORT_JMP
-        i = lb.addr - (rip + 6)
+        disp = lb.addr - (rip + 6)
         if lb.flags & CMF_POP_CMP:
-            i += 8
+            disp += 8
         ICU16(tmpi, u16_at(is_, 0))
-        ICU32(tmpi, i)
+        ICU32(tmpi, disp)
 
 
 def ICAssign(tmpi, rip):
