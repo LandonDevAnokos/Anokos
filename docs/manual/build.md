@@ -64,6 +64,14 @@ and sends `Kernel8.IMG` back over the serial port. `Arm64Build.TC` also adds a K
 copies all screen output to the serial log, so compile errors end up in
 `build/arm64_serial.log`.
 
+**Self-check** (`python tools/anokos_build.py selfcheck`). Checks that the compiler inside
+Anokos and terryc, its Python port, produce the same bytes. It builds the compiler and kernel
+with terryc, boots an ISO with them and `tools/stage1/SelfCheck.TC`, and there the new in-OS
+compiler compiles `Compiler.PRJ`, `Kernel.PRJ` and `KernelArm64.PRJ` again. The binaries come
+back over the serial port to `build/selfcheck/` and must equal terryc's byte for byte (MAP
+files too), with only the compile timestamp `SYS_COMPILE_TIME` masked. Both compilers zero
+every buffer they copy into a module, so the output doesn't depend on what the heap held.
+
 ## Host tools
 
 | Tool | Job |

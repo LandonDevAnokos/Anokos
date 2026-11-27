@@ -151,8 +151,8 @@ def OptPass6(cc):
                 else:
                     tmpi.arg1.reg = REG_RAX
                     tmpil2.res.reg = REG_RAX
-            # (sic) OptPass6.TC has `tmpi->res.type==MDF_STK+...;` here, a
-            # comparison with no effect, for ICF_PUSH_RES codes.
+            if tmpi.ic_flags & ICF_PUSH_RES:
+                tmpi.res.type = MDF_STK + (tmpi.res.type & 0xFF)
             if old_tmpil2 is not tmpil2:
                 if tmpil2.ic_code > IC_NOP2:
                     OptPass6Lag(cc, ps, tmpil2, stk_ptr, reg_stk_size, clobbered_reg_mask)

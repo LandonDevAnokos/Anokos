@@ -144,8 +144,10 @@ U0 PrsVarInit2(CCmpCtrl *cc,U8 **_dst,CHashClass *tmpc,
 	  *_base=MAlloc(i,Fs->code_heap);
 	MemCpy(*_base,st,i);
 	*_dst=*_base+i;
-      } else {
-	MemCpy(*_dst,st,tmpad1->cnt);
+      } else {//Copy no more than the string, zero the rest.
+	j=MinI64(i,tmpad1->cnt);
+	MemCpy(*_dst,st,j);
+	MemSet(*_dst+j,0,tmpad1->cnt-j);
 	*_dst+=tmpad1->cnt;
       }
       Free(st);
@@ -160,7 +162,7 @@ U0 PrsVarInit2(CCmpCtrl *cc,U8 **_dst,CHashClass *tmpc,
 	QueInit(&head);
 	cnt=0;
 	while (cc->token!='}') {
-	  tmpvi=MAlloc(offset(CVI2.base)+tmpad1->total_cnt*tmpc->size);
+	  tmpvi=CAlloc(offset(CVI2.base)+tmpad1->total_cnt*tmpc->size);
 	  _b=&tmpvi->base;
 	  PrsVarInit2(cc,&_b,tmpc,tmpad1,data_addr_rip,_base,data_heap,pass);
 	  QueIns(tmpvi,head.last);
@@ -264,7 +266,7 @@ U0 PrsArrayDims(CCmpCtrl *cc,I64 mode,CArrayDim *dim)
       }
       tmpad=MAlloc(sizeof(CArrayDim));
       tmpad->next=NULL;
-      tmpad1=&dim;
+      tmpad1=dim;
       do {
 	tmpad1->total_cnt*=j;
 	if (!tmpad1->next) {
@@ -541,7 +543,7 @@ pvl_restart3:
 	    LexExcept(cc,"Static unions are not implemented ");
 	  k=(i+7)&~7;
 	  if (cc->flags&CCF_AOT_COMPILE)
-	    tmpm->static_data=MAlloc(k);
+	    tmpm->static_data=CAlloc(k); //Bytes the init skips go in the BIN.
 	  else
 	    tmpm->static_data=MAlloc(k,Fs->code_heap);
 	  if (cc->flags&CCF_AOT_COMPILE)	{

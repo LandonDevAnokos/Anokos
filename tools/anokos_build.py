@@ -18,11 +18,20 @@ Usage (from the repository root):
   python tools/anokos_build.py run [iso]   # boot an ISO in the test VM and screenshot it
   python tools/anokos_build.py arm64       # cross-compile the ARM64 kernel inside Anokos
   python tools/anokos_build.py run-arm64   # boot build/arm64/kernel8.img in qemu-system-aarch64
+  python tools/anokos_build.py selfcheck   # in-OS compiler vs terryc, byte for byte
 
 ARM64 (stage 3): boots x86-64 Anokos (with the compiler and kernel from
 stage 1) in QEMU, runs tools/stage3/Arm64Build.TC there, which compiles
 src/Kernel/KernelArm64.PRJ with the Anokos compiler's ARM64 back end, and
 receives the boot image over the serial port as build/arm64/kernel8.img.
+
+Self-hosted check (selfcheck): compiles the compiler and kernel with
+terryc (stage 1), builds an ISO with them, boots it (VirtualBox or QEMU)
+and runs tools/stage1/SelfCheck.TC there: Anokos's own compiler, the one
+terryc just built, compiles src/Compiler, src/Kernel and the ARM64 kernel
+(src/Kernel/KernelArm64.PRJ) again and sends the binaries back over the
+serial port (build/selfcheck/).  They must equal terryc's byte for byte
+(SYS_COMPILE_TIME masked), MAP files included.
 
 Options:
   --compiler     stage 1 compiler: python (default, tools/terryc) or vm
@@ -463,9 +472,121 @@ def run(vm, iso, wait, backend, headless):
     print(f"screenshot: {shot} (VM '{vm}' left running)")
 
 
+def selfcheck_hook(tree):
+    """Make the ISO run the self-hosted build at the end of start-up."""
+    shutil.copy(os.path.join(HERE, "stage1", "SelfCheck.TC"), tree)
+    home_sys = os.path.join(tree, "HomeSys.TC")
+    data = open(home_sys, "rb").read()
+    open(home_sys, "wb").write(data + b"\n#include \"::/SelfCheck\"\n")
+
+
+def selfcheck(vm, timeout, backend):
+    """Compile the compiler and kernel with terryc, then again inside Anokos
+    with the in-OS compiler terryc built, and compare the results."""
+    stage1_python(False)
+    outdir = os.path.join(BUILD, "selfcheck")
+    os.makedirs(outdir, exist_ok=True)
+    # The ARM64 image has no patch table to find SYS_COMPILE_TIME by, so
+    # terryc builds it with a recognizable compile time.
+    arm_img = os.path.join(outdir, "terryc_kernel8.img")
+    arm_time = 0x0123456789ABCDEF
+    r = subprocess.run([sys.executable, os.path.join(HERE, "terryc", "terryc.py"),
+                        os.path.join(SRC, "Kernel", "KernelArm64.PRJ"), "--arch", "arm64",
+                        "-o", arm_img, "--compile-time", hex(arm_time)])
+    if r.returncode:
+        raise SystemExit("KernelArm64.PRJ: terryc failed")
+    iso = os.path.join(BUILD, "selfcheck.ISO")
+    stage2(iso, os.path.join(BUILD, "selfcheck_tree"), selfcheck_hook)
+    serial_log = os.path.join(BUILD, "selfcheck_serial.log")
+    if os.path.exists(serial_log):
+        os.remove(serial_log)
+    print(f"selfcheck: compiling the compiler and kernel inside Anokos ({backend})...")
+    t0 = time.time()
+    shot = os.path.join(BUILD, "selfcheck_timeout.png")
+    if backend == "qemu":
+        vm_ = qemu_util.QemuVM(qemu_util.require_qemu("x86_64"),
+                               qemu_x86_args(iso, serial_log), QEMU_SOCK,
+                               log=os.path.join(BUILD, "selfcheck_qemu.log"))
+        try:
+            data = wait_serial(serial_log, "@@SELFCHECK DONE", timeout, vm_.running,
+                               fail_marker="Anokos Debugger")
+            if data is None and vm_.running():
+                vm_.screenshot_png(shot)
+        finally:
+            vm_.quit()
+    else:
+        ensure_vm(vm, serial_log)
+        attach_iso(vm, iso)
+        vbox("startvm", vm, "--type", "headless")
+        try:
+            data = wait_serial(serial_log, "@@SELFCHECK DONE", timeout,
+                               fail_marker="Anokos Debugger")
+            if data is None or "@@SELFCHECK DONE" not in data:
+                vbox("controlvm", vm, "screenshotpng", shot, check=False)
+        finally:
+            vbox("controlvm", vm, "poweroff", check=False)
+    if data is None:
+        raise SystemExit(f"selfcheck timed out; see {serial_log} and {shot}")
+    if "@@SELFCHECK DONE" not in data:
+        raise SystemExit(f"selfcheck stopped in the debugger; see {serial_log} and {shot}")
+    print(f"in-OS build finished in {time.time() - t0:.0f}s")
+    m = re.search(r"@@ERRORS (-?\d+)", data)
+    errs = int(m.group(1)) if m else -1
+    if errs:
+        raise SystemExit(f"in-OS compile failed ({errs} errors); see {serial_log}")
+    files = serial_files(data)
+    sys.path.insert(0, os.path.join(HERE, "terryc"))
+    import verify
+    ok = True
+    built = os.path.join(BUILD, "kernel")
+    for tag, mtag, name, map_name in (("COMPILER", "CMAP", "Compiler.BIN", "Compiler.MAP"),
+                                      ("KERNEL", "MAP", "Kernel.BIN.C", "Kernel.MAP")):
+        if tag not in files or mtag not in files:
+            print(f"{name}: missing from {serial_log}")
+            ok = False
+            continue
+        for t, n in ((tag, name), (mtag, map_name)):
+            open(os.path.join(outdir, n), "wb").write(files[t])
+        ours = open(os.path.join(built, name), "rb").read()
+        ours_map = open(os.path.join(built, map_name), "rb").read()
+        print(f"{name}: terryc (build/kernel) vs in-OS (build/selfcheck)")
+        ok = verify.compare(name, ours, files[tag], files[mtag]) and ok
+        if ours_map == files[mtag]:
+            print(f"  MAP: identical ({len(ours_map)} bytes)")
+        else:
+            print(f"  MAP: differs (terryc {len(ours_map)} / in-OS {len(files[mtag])} bytes)")
+            ok = False
+    print("kernel8.img (ARM64): terryc vs in-OS")
+    if "IMAGE" not in files:
+        m = re.search(r"@@ARM64 ERRORS (-?\d+)", data)
+        print(f"  missing from {serial_log} (ARM64 errors: {m.group(1) if m else '?'})")
+        ok = False
+    else:
+        img = files["IMAGE"]
+        open(os.path.join(outdir, "kernel8.img"), "wb").write(img)
+        ours = bytearray(open(arm_img, "rb").read())
+        theirs = bytearray(img)
+        k = ours.find(arm_time.to_bytes(8, "little"))
+        if k >= 0 and k + 8 <= len(theirs):
+            ours[k:k + 8] = theirs[k:k + 8] = bytes(8)
+        diff = [i for i in range(min(len(ours), len(theirs))) if ours[i] != theirs[i]]
+        print(f"  size: terryc {len(ours)} / in-OS {len(theirs)} bytes; "
+              f"{len(diff)} differing bytes (SYS_COMPILE_TIME at {k:#x} masked)")
+        if diff or len(ours) != len(theirs):
+            ok = False
+            for i in diff[:8]:
+                print(f"    {i:#x}: terryc {ours[i]:02x} in-OS {theirs[i]:02x}")
+        else:
+            print("  IDENTICAL")
+    if not ok:
+        raise SystemExit("selfcheck: the in-OS compiler and terryc disagree")
+    print("selfcheck: the in-OS compiler and terryc produce identical binaries")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["kernel", "iso", "all", "run", "arm64", "run-arm64"])
+    ap.add_argument("cmd", choices=["kernel", "iso", "all", "run", "arm64", "run-arm64",
+                                    "selfcheck"])
     ap.add_argument("iso", nargs="?", default=os.path.join(BUILD, "Anokos.ISO"))
     ap.add_argument("--vm", default="AnokosBuild")
     ap.add_argument("--timeout", type=int, default=2400)
@@ -480,7 +601,7 @@ def main():
                     "(Python escapes, e.g. 'Mem;\\r'), then screenshot")
     a = ap.parse_args()
     os.makedirs(BUILD, exist_ok=True)
-    uses_vm = a.cmd == "run" or (a.cmd in ("kernel", "all") and a.compiler == "vm")
+    uses_vm = a.cmd in ("run", "selfcheck") or (a.cmd in ("kernel", "all") and a.compiler == "vm")
     backend = pick_backend(a.vm_backend) if uses_vm else None
     if a.cmd in ("kernel", "all"):
         if a.compiler == "python":
@@ -495,6 +616,8 @@ def main():
         arm64(a.timeout)
     if a.cmd == "run-arm64":
         run_arm64(a.board, a.headless, a.wait, keys=a.keys)
+    if a.cmd == "selfcheck":
+        selfcheck(a.vm, a.timeout, backend)
 
 
 if __name__ == "__main__":

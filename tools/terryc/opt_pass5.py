@@ -73,7 +73,6 @@ def OptPass5(cc):
                     tmpi.arg1.type = (tmpi1.arg1.type & MDG_MASK) + \
                         MinI64(tmpi.arg1.type & 0xFF,
                                MinI64(tmpi1.res.type & 0xFF, tmpi1.arg1.type & 0xFF))
-                    CmpMinTypePointed(tmpi, tmpi1.arg1_type_pointed_to)
                     tmpi.arg1.reg = tmpi1.arg1.reg
                     tmpi.arg1.disp = tmpi1.arg1.disp
                     tmpi.ic_flags |= tmpi1.ic_flags & ICG_NO_CVT_MASK

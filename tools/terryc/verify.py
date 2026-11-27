@@ -1,15 +1,12 @@
-"""Check the port against the in-OS compiler.
+"""Check the port against the checked-in binaries.
 
 Compiles src/Compiler/Compiler.PRJ and src/Kernel/Kernel.PRJ with terryc
-and compares the results with the binaries the in-OS compiler built and
-that are checked in (src/Compiler/Compiler.BIN, src/0000Boot/0000Kernel.BIN.C).
-The kernel's compile timestamp (SYS_COMPILE_TIME) is masked.
-
-Some bytes of the in-OS binaries are heap garbage: the compiler copies
-each function's code in 8-byte units from a MAlloc'd buffer and copies
-string initializers past their end.  terryc lists those bytes (--undef)
-and differences there are reported separately, not as failures.  The MAP
-files are compared too.
+and compares the results byte for byte with the checked-in binaries
+(src/Compiler/Compiler.BIN, src/0000Boot/0000Kernel.BIN.C) and MAP files.
+The in-OS compiler and terryc produce identical output (the in-OS compiler
+zeroes every buffer it copies into a module), so the only bytes ignored are
+the kernel's compile timestamp (SYS_COMPILE_TIME).  To check the in-OS
+compiler itself, see `anokos_build.py selfcheck`.
 
 For the first real difference it prints the module offset, the function
 and source line it belongs to (from the checked-in MAP files) and the
@@ -125,9 +122,8 @@ def compile_one(key, keep):
         if os.path.exists(f):
             os.remove(f)
     t0 = time.time()
-    und = os.path.join(OUT, key + ".undef.json")
     r = subprocess.run([sys.executable, os.path.join(HERE, "terryc.py"), os.path.join(SRC, prj),
-                        "-o", out, "--map", mp, "--undef", und], capture_output=True, text=True)
+                        "-o", out, "--map", mp], capture_output=True, text=True)
     dt = time.time() - t0
     log = os.path.join(OUT, key + ".log")
     with open(log, "w") as f:
@@ -136,7 +132,7 @@ def compile_one(key, keep):
     return data, r, dt, log
 
 
-def compare(key, data, oracle, oracle_map, undef=()):
+def compare(key, data, oracle, oracle_map):
     funs = parse_map(oracle_map)
     ob = parse_bin(oracle)
     mask = []
@@ -151,28 +147,13 @@ def compare(key, data, oracle, oracle_map, undef=()):
             b[off:off + n] = b"\0" * n
     n = min(len(a), len(b))
     same = sum(1 for i in range(n) if a[i] == b[i])
-    print(f"  size: ours {len(b)} / in-OS {len(a)} bytes; matching bytes {same}/{len(a)}"
+    print(f"  size: ours {len(b)} / ref {len(a)} bytes; matching bytes {same}/{len(a)}"
           f" ({100.0 * same / max(1, len(a)):.2f}%)")
     if a == b:
         print("  IDENTICAL (SYS_COMPILE_TIME masked)" if mask else "  IDENTICAL")
         return True
-    # Bytes the in-OS compiler takes from uninitialized heap memory (slack
-    # after each function's code, unwritten bytes of initialized data).
-    und = set()
-    for off, cnt in undef:
-        und.update(range(off, off + cnt))
-    if len(a) == len(b) and und:
-        diff = [i for i in range(n) if a[i] != b[i]]
-        real = [i for i in diff if i not in und]
-        print(f"  {len(diff)} differing bytes: {len(diff) - len(real)} are heap garbage in the "
-              f"in-OS build ({len(und)} such bytes in all), {len(real)} are real differences")
-        if not real:
-            print("  IDENTICAL except for uninitialized (heap garbage) bytes "
-                  "(SYS_COMPILE_TIME masked)")
-            return True
-        for i in und:
-            if i < n:
-                a[i] = b[i] = 0
+    if len(a) == len(b):
+        print(f"  {sum(1 for i in range(n) if a[i] != b[i])} differing bytes")
     try:
         ours = parse_bin(bytes(b))
     except Exception as e:  # noqa: BLE001
@@ -180,7 +161,7 @@ def compare(key, data, oracle, oracle_map, undef=()):
         print(f"  (can't parse our patch table: {e})")
     pto = ob["pto"]
     opto = ours["pto"] if ours else len(b)
-    print(f"  code size ours {opto - HDR:#x} / in-OS {pto - HDR:#x}")
+    print(f"  code size ours {opto - HDR:#x} / ref {pto - HDR:#x}")
     ca, cb = a[HDR:pto], b[HDR:opto]
     first = next((i for i in range(min(len(ca), len(cb))) if ca[i] != cb[i]), None)
     if first is None and len(ca) != len(cb):
@@ -193,7 +174,7 @@ def compare(key, data, oracle, oracle_map, undef=()):
               f"(file {first + HDR:#x}): {locate(funs, first)}; "
               f"{same_code}/{len(ca)} code bytes equal at the same offset")
         lo = max(0, first - 16)
-        print(f"    in-OS: {ca[lo:first + 24].hex(' ')}")
+        print(f"    ref  : {ca[lo:first + 24].hex(' ')}")
         print(f"    ours : {cb[lo:first + 24].hex(' ')}")
     if ours:
         ea, eb = ob["entries"], ours["entries"]
@@ -201,9 +182,9 @@ def compare(key, data, oracle, oracle_map, undef=()):
         if k is None and len(ea) == len(eb):
             print(f"  patch table: {len(ea)} entries, identical")
         else:
-            print(f"  patch table: ours {len(eb)} / in-OS {len(ea)} entries; first difference at entry {k}:")
+            print(f"  patch table: ours {len(eb)} / ref {len(ea)} entries; first difference at entry {k}:")
             if k is not None:
-                for lab, e in (("in-OS", ea[k]), ("ours ", eb[k])):
+                for lab, e in (("ref  ", ea[k]), ("ours ", eb[k])):
                     t, v, name, extra = e
                     ex = "" if extra is None else (f" {len(extra)} rips" if isinstance(extra, list) else "")
                     print(f"    {lab}: {IET_NAMES.get(t, t)} {v:#x} {name.decode('latin-1')}{ex}")
@@ -232,10 +213,7 @@ def main():
             continue
         oracle = open(os.path.join(SRC, bin_rel), "rb").read()
         oracle_map = open(os.path.join(SRC, map_rel), "rb").read()
-        import json
-        und_path = os.path.join(OUT, key + ".undef.json")
-        undef = json.load(open(und_path)) if os.path.exists(und_path) else []
-        ok = compare(key, data, oracle, oracle_map, undef) and ok
+        ok = compare(key, data, oracle, oracle_map) and ok
         our_map = os.path.join(OUT, os.path.basename(map_rel))
         if os.path.exists(our_map):
             m = open(our_map, "rb").read()
@@ -244,7 +222,7 @@ def main():
             else:
                 k = next((i for i in range(min(len(m), len(oracle_map))) if m[i] != oracle_map[i]),
                          min(len(m), len(oracle_map)))
-                print(f"  MAP: differs at byte {k} (ours {len(m)} / in-OS {len(oracle_map)} bytes)")
+                print(f"  MAP: differs at byte {k} (ours {len(m)} / ref {len(oracle_map)} bytes)")
                 ok = False
     sys.exit(0 if ok else 1)
 

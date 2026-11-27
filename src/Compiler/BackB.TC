@@ -11,7 +11,7 @@ U0 ICNot(CIntermediateCode *tmpi,I64 rip)
 {
   I64 i;
   if (tmpi->arg1.type.raw_type<=RT_U8 && tmpi->arg1.type&MDG_DISP_SIB_RIP) {
-    i=ICModr1(tmpi,tmpi->arg1.type,tmpi->arg1.reg,tmpi->arg1.disp);
+    i=ICModr1(0,tmpi->arg1.type,tmpi->arg1.reg,tmpi->arg1.disp); //F6 /0
     ICRex(tmpi,i.u8[1]);
     ICU16(tmpi,i.u8[2]<<8+0xF6); //TEST ?,0xFF
     ICModr2(tmpi,i,,tmpi->arg1.disp,rip+1);
@@ -428,8 +428,10 @@ U0 ICDerefPostIncDec(CIntermediateCode *tmpi,I64 op,I64 rip)
 
 U0 ICAssignPostIncDec(CIntermediateCode *tmpi,I64 op,I64 rip)
 {
-  CHashClass *tmpc1=tmpi->ic_class2-1;
-  I64 r;
+  CHashClass *tmpc=tmpi->ic_class2;
+  I64 r,size=1; //Like ICPostIncDec, a non-pointer steps by 1.
+  if (tmpc->ptr_stars_cnt)
+    size=(tmpc-1)->size;
   if (tmpi->ic_flags & ICF_BY_VAL) {
     if (tmpi->arg1.type&MDF_REG)
       r=tmpi->arg1.reg;
@@ -443,9 +445,9 @@ U0 ICAssignPostIncDec(CIntermediateCode *tmpi,I64 op,I64 rip)
     if (tmpi->res.type.mode)
       ICMov(tmpi,tmpi->res.type,tmpi->res.reg,tmpi->res.disp,
 	    tmpi->arg2.type,tmpi->arg2.reg,tmpi->arg2.disp,rip);
-    if (tmpc1->size!=1 || tmpi->arg1.type&MDF_STK)
+    if (size!=1 || tmpi->arg1.type&MDF_STK)
       ICAddSubEctImm(tmpi,tmpi->arg1.type,tmpi->arg1.reg,tmpi->arg1.disp,
-	    MDF_REG+RT_I64,r,0,tmpc1->size,op.u16[3],rip);
+	    MDF_REG+RT_I64,r,0,size,op.u16[3],rip);
     else
       ICSlashOp(tmpi,tmpi->arg1.type,tmpi->arg1.reg,tmpi->arg1.disp,op,rip);
   } else {
@@ -457,9 +459,9 @@ U0 ICAssignPostIncDec(CIntermediateCode *tmpi,I64 op,I64 rip)
     if (tmpi->res.type.mode)
       ICMov(tmpi,tmpi->res.type,tmpi->res.reg,tmpi->res.disp,
 	    tmpi->arg2.type,tmpi->arg2.reg,tmpi->arg2.disp,rip);
-    if (tmpc1->size!=1)
+    if (size!=1)
       ICAddSubEctImm(tmpi,MDF_DISP+RT_I64,REG_RDX,0,
-	    MDF_REG+RT_I64,REG_RCX,0,tmpc1->size,op.u16[3],rip);
+	    MDF_REG+RT_I64,REG_RCX,0,size,op.u16[3],rip);
     else
       ICSlashOp(tmpi,MDF_DISP+RT_I64,REG_RDX,0,op,rip);
   }
@@ -645,7 +647,7 @@ U0 ICTestAndBranch(CIntermediateCode *tmpi,I64 rip,I64 is,U8 *buf,I64 rip2)
 
   if (!(tmpi->arg1.type&MDF_REG)) {
     if (tmpi->arg1.type.raw_type<=RT_U8 && tmpi->arg1.type&MDG_DISP_SIB_RIP) {
-      i=ICModr1(tmpi,tmpi->arg1.type,tmpi->arg1.reg,tmpi->arg1.disp);
+      i=ICModr1(0,tmpi->arg1.type,tmpi->arg1.reg,tmpi->arg1.disp); //F6 /0
       ICRex(tmpi,i.u8[1]);
       ICU16(tmpi,i.u8[2]<<8+0xF6);
       ICModr2(tmpi,i,,tmpi->arg1.disp,rip2+1);

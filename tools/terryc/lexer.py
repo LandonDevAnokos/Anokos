@@ -1155,7 +1155,7 @@ def _lex_directive(cc):
         return _lex_ifaot(cc, True)
     if i == KW_IFJIT:
         if cc.flags & CCF_IN_IF:
-            cc.token = TK_IFAOT   # (sic) Lex.TC returns TK_IFAOT here
+            cc.token = TK_IFJIT
             return "end"
         return _lex_ifaot(cc, False)
     if i == KW_ENDIF:

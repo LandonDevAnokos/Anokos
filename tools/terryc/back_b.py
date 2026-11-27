@@ -4,7 +4,6 @@ src/Compiler/BackB.TC.
 from consts import *  # noqa: F401,F403
 from structs import *  # noqa: F401,F403
 from rt import *  # noqa: F401,F403
-from back_lib import _PTR_AS_REG
 
 CN_INST = 2    # BackFA.TC
 
@@ -18,10 +17,10 @@ def ICUnaries(tmpi, op, rip):
 
 
 def ICNot(tmpi, rip):
-    """ICNot (BackB.TC).  The original passes `tmpi` (a pointer) as the
-    register to ICModr1; see _PTR_AS_REG."""
+    """ICNot (BackB.TC).  TEST byte [mem],0xFF is F6 /0: ICModr1's
+    register (the /digit) is 0."""
     if (tmpi.arg1.type & 0xFF) <= RT_U8 and tmpi.arg1.type & MDG_DISP_SIB_RIP:
-        i = ICModr1(_PTR_AS_REG, tmpi.arg1.type, tmpi.arg1.reg, tmpi.arg1.disp)
+        i = ICModr1(0, tmpi.arg1.type, tmpi.arg1.reg, tmpi.arg1.disp)
         ICRex(tmpi, u8_at(i, 1))
         ICU16(tmpi, (u8_at(i, 2) << 8) + 0xF6)   # TEST ?,0xFF
         ICModr2(tmpi, i, 0, tmpi.arg1.disp, rip + 1)
@@ -390,8 +389,12 @@ def ICDerefPostIncDec(tmpi, op, rip):
 
 
 def ICAssignPostIncDec(tmpi, op, rip):
-    """ICAssignPostIncDec (BackB.TC): *p++=x and *p--=x."""
-    tmpc1 = cls_add(tmpi.ic_class2, -1)
+    """ICAssignPostIncDec (BackB.TC): *p++=x and *p--=x.  Like
+    ICPostIncDec, a non-pointer steps by 1."""
+    tmpc = tmpi.ic_class2
+    size = 1
+    if tmpc.ptr_stars_cnt:
+        size = cls_add(tmpc, -1).size
     if tmpi.ic_flags & ICF_BY_VAL:
         if tmpi.arg1.type & MDF_REG:
             r = tmpi.arg1.reg
@@ -404,9 +407,9 @@ def ICAssignPostIncDec(tmpi, op, rip):
         if tmpi.res.type >> 8:
             ICMov(tmpi, tmpi.res.type, tmpi.res.reg, tmpi.res.disp,
                   tmpi.arg2.type, tmpi.arg2.reg, tmpi.arg2.disp, rip)
-        if tmpc1.size != 1 or tmpi.arg1.type & MDF_STK:
+        if size != 1 or tmpi.arg1.type & MDF_STK:
             ICAddSubEctImm(tmpi, tmpi.arg1.type, tmpi.arg1.reg, tmpi.arg1.disp,
-                           MDF_REG + RT_I64, r, 0, tmpc1.size, u16_at(op, 3), rip)
+                           MDF_REG + RT_I64, r, 0, size, u16_at(op, 3), rip)
         else:
             ICSlashOp(tmpi, tmpi.arg1.type, tmpi.arg1.reg, tmpi.arg1.disp, op, rip)
     else:
@@ -418,9 +421,9 @@ def ICAssignPostIncDec(tmpi, op, rip):
         if tmpi.res.type >> 8:
             ICMov(tmpi, tmpi.res.type, tmpi.res.reg, tmpi.res.disp,
                   tmpi.arg2.type, tmpi.arg2.reg, tmpi.arg2.disp, rip)
-        if tmpc1.size != 1:
+        if size != 1:
             ICAddSubEctImm(tmpi, MDF_DISP + RT_I64, REG_RDX, 0,
-                           MDF_REG + RT_I64, REG_RCX, 0, tmpc1.size, u16_at(op, 3), rip)
+                           MDF_REG + RT_I64, REG_RCX, 0, size, u16_at(op, 3), rip)
         else:
             ICSlashOp(tmpi, MDF_DISP + RT_I64, REG_RDX, 0, op, rip)
 
@@ -596,11 +599,10 @@ def ICCmpAndBranch(tmpi, has_res, rip, us, is_, not_us, not_is, buf, rip2):
 
 
 def ICTestAndBranch(tmpi, rip, is_, buf, rip2):
-    """ICTestAndBranch (BackB.TC).  Like ICNot, the original passes `tmpi`
-    as ICModr1's register."""
+    """ICTestAndBranch (BackB.TC)."""
     if not (tmpi.arg1.type & MDF_REG):
         if (tmpi.arg1.type & 0xFF) <= RT_U8 and tmpi.arg1.type & MDG_DISP_SIB_RIP:
-            i = ICModr1(_PTR_AS_REG, tmpi.arg1.type, tmpi.arg1.reg, tmpi.arg1.disp)
+            i = ICModr1(0, tmpi.arg1.type, tmpi.arg1.reg, tmpi.arg1.disp)
             ICRex(tmpi, u8_at(i, 1))
             ICU16(tmpi, (u8_at(i, 2) << 8) + 0xF6)
             ICModr2(tmpi, i, 0, tmpi.arg1.disp, rip2 + 1)
