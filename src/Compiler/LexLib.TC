@@ -1,6 +1,6 @@
 U8 *SrcFileDft(U8 *name)
 {//Add the default source extension, .TC.Z. A name without an extension
-//falls back to a TempleOS .HC file when no .TC file exists.
+//falls back to an Anokos .HC file when no .TC file exists.
   U8 *res=ExtDft(name,"TC.Z"),*legacy;
   if (!FileExtDot(name) && !FileFind(res,,FUF_Z_OR_NOT_Z)) {
     legacy=ExtDft(name,"HC.Z");

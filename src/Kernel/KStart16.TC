@@ -1,5 +1,5 @@
 asm {/* See $LK,"::/Doc/Boot.DD"$.
-TempleOS starts in real, calls some BIOS
+Anokos starts in real, calls some BIOS
 routines, switches to 32 bit, and 64 bit mode
 and continues in $LK,"TerryC",A="FI:::/Doc/TerryC.DD"$ at $LK,"KMain",A="MN:KMain"$().
 

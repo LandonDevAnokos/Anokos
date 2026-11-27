@@ -1,4 +1,4 @@
-// Main TempleOS header
+// Main Anokos header
 
 #help_index ""
 extern class CAOT;
@@ -263,7 +263,7 @@ public class CMathODE
 	h,h_min,h_max;
 
   //This is not precise, just a ballpark.
-  //TempleOS CMathODE's are for video games
+  //Anokos CMathODE's are for video games
   //not science.  It bails if it takes
   //too long.
   F64	min_tolerance,max_tolerance;
@@ -2302,7 +2302,7 @@ public class CATARep
 #define ATAR1_CTRL	2
 
 #help_index "File/FileNames"
-//TerryC sources are .TC/.TH. TempleOS .HC/.HH files are still accepted.
+//TerryC sources are .TC/.TH. Anokos .HC/.HH files are still accepted.
 #define FILEMASK_JIT	"*.TC*;*.TH*;*.HC*;*.HH*"
 #define FILEMASK_AOT	"*.TC*;*.TH*;*.HC*;*.HH*;*.PRJ*"
 #define FILEMASK_SRC	"*.TC*;*.TH*;*.HC*;*.HH*;*.IN*;*.PRJ*"
@@ -3502,7 +3502,7 @@ public class CSysFixedArea
 #define SCF_NO_SHIFT	(1<<SCf_NO_SHIFT)
 #define SCF_KEY_DESC	(1<<SCf_KEY_DESC)
 
-//TempleOS places a 1 in bit 7 for
+//Anokos places a 1 in bit 7 for
 //keys with an E0 prefix.
 //See $LK,"::/Doc/CharOverview.DD"$ and $LK,"KbdHndlr",A="MN:KbdHndlr"$().
 #define SC_ESC		0x01

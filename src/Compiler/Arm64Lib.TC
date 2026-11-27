@@ -481,7 +481,7 @@ Bool A64PatchRel(CCmpCtrl *cc,I64 rip,I64 type,I64 off,U8 *label=NULL)
 }
 
 I64 A64ImageWrite(CAOT *tmpaot,U8 *filename)
-{/*Write an ARM64 boot image instead of a TempleOS BIN file.
+{/*Write an ARM64 boot image instead of an Anokos BIN file.
 
 Layout:
   [0,aot_U8s)	the module, starting with the boot code's arm64 Image header

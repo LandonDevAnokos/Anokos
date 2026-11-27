@@ -1,4 +1,4 @@
-         $WW,1$$FG,5$$TX+CX,"TempleOS' Features"$$FG$
+         $WW,1$$FG,5$$TX+CX,"Anokos' Features"$$FG$
 
 
 * $FG,4$$TX,"x86_64",HTML="http://en.wikipedia.org/wiki/Amd64#AMD64"$$FG$, ring-0-only, single-address-map (identity), multitasking kernel with multicore support.
@@ -49,4 +49,4 @@
 
 * Many games and $LK,"documentation",A="FI:::/Doc/HelpIndex.DD"$.
 
-* $FG,2$All source code$FG$ included.  Only compiles with the included TempleOS compiler and assembler.
+* $FG,2$All source code$FG$ included.  Only compiles with the included Anokos compiler and assembler.

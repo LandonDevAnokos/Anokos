@@ -10,10 +10,6 @@ U0 TOSStaffIns()
   "$$PURPLE$$$$TX+CX,\"Complete TOS install from TOS_Staff.ISO\"$$$$FG$$\n\n\n\n";
   InsRereg;
 
-  "\nDownload TOS_Supplemental1.ISO.C\tfrom http://www.templeos.org\n"
-  "Download TOS_Supplemental2.ISO.C\tfrom http://www.templeos.org\n"
-  "Download TOS_Supplemental3.ISO.C\tfrom http://www.templeos.org\n";
-
   if (PressAKey!=CH_SHIFT_ESC) {
     if (HostChgDsk("/home/tad/Downloads/TOS_Supplemental1.ISO.C"))
       CopyTree("T:/","~/Sup1");
@@ -46,10 +42,6 @@ public U0 TOSStdIns()
   DocClear;
   "$$PURPLE$$$$TX+CX,\"Complete TOS install from TOS_Distro.ISO\"$$$$FG$$\n\n\n\n";
   InsRereg;
-
-  "\nDownload TOS_Supplemental1.ISO.C\tfrom http://www.templeos.org\n"
-  "Download TOS_Supplemental2.ISO.C\tfrom http://www.templeos.org\n"
-  "Download TOS_Supplemental3.ISO.C\tfrom http://www.templeos.org\n";
 
   if (PressAKey!=CH_SHIFT_ESC) {
     if (HostChgDsk("/home/tad/Downloads/TOS_Supplemental1.ISO.C"))

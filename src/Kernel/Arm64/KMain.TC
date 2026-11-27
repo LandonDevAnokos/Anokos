@@ -8,7 +8,7 @@
 U0 ArmBanner()
 {
   I64 midr=ArmMidr;
-  ArmSerPutS("\nAnokos ARM64 kernel (TempleOS V5.03 base)\n");
+  ArmSerPutS("\nAnokos ARM64 kernel V5.03\n");
   ArmSerPutS("Board:   ");
   ArmSerPutS(arm_board.name);
   ArmSerPutS("\nCPU:     MIDR ");
@@ -239,7 +239,7 @@ U0 ArmTaskRep()
 
 U0 ArmVerRep()
 {
-  "Anokos ARM64 (TempleOS V%5.3f base) %D %T\n",
+  "Anokos ARM64 V%5.3f %D %T\n",
 	sys_os_version,sys_compile_time,sys_compile_time;
   "Board:   %s\n",arm_board.name;
   "CPU:     MIDR 0x%08X, EL%d, timer %d Hz\n",ArmMidr,ArmCurEl,ArmCntFrq;
@@ -457,7 +457,7 @@ U0 KMainArm64B()
   KbdInit; //Keyboard: the serial console
   Spawn(&MsHardDrvrInstall);
 
-  "\nAnokos ARM64 (TempleOS V%5.3f base)\t%D %T\n",
+  "\nAnokos ARM64 V%5.3f\t%D %T\n",
 	sys_os_version,sys_compile_time,sys_compile_time;
   if (Bt(&sys_run_level,RLf_VBE))
     "Display: %dx%d\n",vbe.width,vbe.height;

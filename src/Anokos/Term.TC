@@ -1,7 +1,7 @@
 //Anokos terminal.
 //A full-screen, black and white text console drawn straight onto the
 //VBE linear framebuffer at the display's native resolution.  It
-//replaces the TempleOS window manager, wallpaper and DolDoc terminal
+//replaces the Anokos window manager, wallpaper and DolDoc terminal
 //windows.  Commands are TerryC, run by the stock compiler through
 //$LK,"UserTaskCont",A="MN:UserTaskCont"$(); only the screen and the line editor are new.
 //
@@ -500,13 +500,13 @@ U0 AnoTermTask(I64)
   sys_focus_task=Fs;
 #ifdef ARCH_ARM64
 //No compiler on ARM64 yet, so no TerryC command line: built-in commands.
-  "Anokos ARM64 (based on TempleOS V%5.3f)\n",sys_os_version;
+  "Anokos ARM64 V%5.3f\n",sys_os_version;
   "Display %dx%d, %dx%d text. Help; lists the commands.\n\n",
 	vbe.width,vbe.height,term.cols,term.rows;
   ArmShell;
 #else
   Cd("~");
-  "Anokos (based on TempleOS V%5.3f)\n",sys_os_version;
+  "Anokos V%5.3f\n",sys_os_version;
   "Display %dx%d, %dx%d text. Commands are TerryC, e.g. Dir;\n",
 	vbe.width,vbe.height,term.cols,term.rows;
   "Ctrl+Alt+C stops a running command. Cls; clears the screen.\n\n";

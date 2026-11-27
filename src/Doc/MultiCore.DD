@@ -1,6 +1,6 @@
-$WW,1$TempleOS does master-slave multicore instead of SMP.  $FG,2$Core0$FG$ is the master.  The master core's applications explicitly assign computational jobs to other cores and the TempleOS scheduler does not move tasks between cores.
+$WW,1$Anokos does master-slave multicore instead of SMP.  $FG,2$Core0$FG$ is the master.  The master core's applications explicitly assign computational jobs to other cores and the Anokos scheduler does not move tasks between cores.
 
-There are multicore safe locks for file access and heap allocations, however, so TempleOS is symmetrical in some sense.  See Examples/MultiCore/LoadTest.TC.
+There are multicore safe locks for file access and heap allocations, however, so Anokos is symmetrical in some sense.  See Examples/MultiCore/LoadTest.TC.
 
 Only tasks on $FG,2$Core0$FG$ can have windows, but other cores can help render them.
 
