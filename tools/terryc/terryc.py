@@ -21,7 +21,7 @@ sys.setrecursionlimit(20000)
 
 
 def compile_project(path, out=None, map_out=None, root=None, arch="x86_64",
-                    cfg=None, verbose=False, compile_time=None):
+                    cfg=None, verbose=False, compile_time=None, undef_out=None):
     """Compile `path` (a host path under root) and return (errors, bin bytes,
     map bytes)."""
     import kernel
@@ -47,6 +47,10 @@ def compile_project(path, out=None, map_out=None, root=None, arch="x86_64",
         errs = cmain.Cmp(name + ext.encode("latin-1"), map_name, None, ord(":"), out, map_out)
     if verbose:
         print(f"compiled {rel} in {time.time() - t0:.1f}s, {errs} errors")
+    if undef_out:
+        import json
+        with open(undef_out, "w") as f:
+            json.dump(cmain.last_undef, f)
     return errs, cmain.last_bin, cmain.last_map
 
 
@@ -59,10 +63,13 @@ def main():
                     help="directory that is drive B: (default: src/)")
     ap.add_argument("--arch", choices=["x86_64", "arm64"], default="x86_64")
     ap.add_argument("--cfg", help="kernel configuration answers (Python escapes)")
+    ap.add_argument("--undef", help="write a JSON list of [file offset, count] of the bytes "
+                    "the in-OS compiler leaves uninitialized (heap garbage)")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
     cfg = a.cfg.encode("latin-1").decode("unicode_escape").encode("latin-1") if a.cfg else None
-    errs, data, _ = compile_project(a.file, a.out, a.map, a.root, a.arch, cfg, a.verbose)
+    errs, data, _ = compile_project(a.file, a.out, a.map, a.root, a.arch, cfg, a.verbose,
+                                    undef_out=a.undef)
     if data is not None and not a.out:
         print(f"{len(data)} bytes (use -o to write them)")
     sys.exit(1 if errs else 0)

@@ -181,6 +181,7 @@ def PrsFun(cc, tmp_return, name, fsp_flags):
             padded = bytes(data[:size]) + bytes(j * 8 - size)
             for i in range(j):
                 AOTStoreCodeU64(cc, int.from_bytes(padded[8 * i:8 * i + 8], "little"))
+            NoteUndefBytes(cc, fun.exe_addr + size, j * 8 - size)
     else:
         old_trace = Btr(cc, "opts", OPTf_TRACE)
         rsize = Ref(0)
@@ -335,7 +336,7 @@ def PrsGlblVarLst(cc, saved_mode, saved_tmpc, saved_val, fsp_flags):
                     else:
                         tmpg = CHashGlblVar()
                         if cc.token == ord("="):
-                            tmpg.data_addr = mem.alloc(j)
+                            tmpg.data_addr = mem.alloc(j)   # CAlloc
                         if tmpc.size >= 8:   # align
                             while aotc.rip & 7:
                                 AOTStoreCodeU8(cc, 0)
@@ -411,6 +412,8 @@ def PrsGlblVarLst(cc, saved_mode, saved_tmpc, saved_val, fsp_flags):
                 if cc.flags & CCF_AOT_COMPILE:
                     for k in range(tmpg.size):
                         AOTStoreCodeU8At(cc, tmpg.data_addr_rip + k, mem.read(tmpg.data_addr + k, 1))
+                        if mem.is_undef(tmpg.data_addr + k):
+                            NoteUndefBytes(cc, tmpg.data_addr_rip + k, 1)
                 LexPopNoRestore(cc)
             if has_alias:
                 if tmpex.use_cnt < 2:

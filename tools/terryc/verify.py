@@ -119,8 +119,9 @@ def compile_one(key, keep):
         if os.path.exists(f):
             os.remove(f)
     t0 = time.time()
+    und = os.path.join(OUT, key + ".undef.json")
     r = subprocess.run([sys.executable, os.path.join(HERE, "terryc.py"), os.path.join(SRC, prj),
-                        "-o", out, "--map", mp], capture_output=True, text=True)
+                        "-o", out, "--map", mp, "--undef", und], capture_output=True, text=True)
     dt = time.time() - t0
     log = os.path.join(OUT, key + ".log")
     with open(log, "w") as f:
@@ -129,7 +130,7 @@ def compile_one(key, keep):
     return data, r, dt, log
 
 
-def compare(key, data, oracle, oracle_map):
+def compare(key, data, oracle, oracle_map, undef=()):
     funs = parse_map(oracle_map)
     ob = parse_bin(oracle)
     mask = []
@@ -149,6 +150,23 @@ def compare(key, data, oracle, oracle_map):
     if a == b:
         print("  IDENTICAL (SYS_COMPILE_TIME masked)" if mask else "  IDENTICAL")
         return True
+    # Bytes the in-OS compiler takes from uninitialized heap memory (slack
+    # after each function's code, unwritten bytes of initialized data).
+    und = set()
+    for off, cnt in undef:
+        und.update(range(off, off + cnt))
+    if len(a) == len(b) and und:
+        diff = [i for i in range(n) if a[i] != b[i]]
+        real = [i for i in diff if i not in und]
+        print(f"  {len(diff)} differing bytes: {len(diff) - len(real)} are heap garbage in the "
+              f"in-OS build ({len(und)} such bytes in all), {len(real)} are real differences")
+        if not real:
+            print("  IDENTICAL except for uninitialized (heap garbage) bytes "
+                  "(SYS_COMPILE_TIME masked)")
+            return True
+        for i in und:
+            if i < n:
+                a[i] = b[i] = 0
     try:
         ours = parse_bin(bytes(b))
     except Exception as e:  # noqa: BLE001
@@ -208,7 +226,10 @@ def main():
             continue
         oracle = open(os.path.join(SRC, bin_rel), "rb").read()
         oracle_map = open(os.path.join(SRC, map_rel), "rb").read()
-        ok = compare(key, data, oracle, oracle_map) and ok
+        import json
+        und_path = os.path.join(OUT, key + ".undef.json")
+        undef = json.load(open(und_path)) if os.path.exists(und_path) else []
+        ok = compare(key, data, oracle, oracle_map, undef) and ok
     sys.exit(0 if ok else 1)
 
 

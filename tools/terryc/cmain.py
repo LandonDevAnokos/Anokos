@@ -121,6 +121,7 @@ def LexStmt2Bin(cc, _type, cmp_flags=0):
                     data += bytes(k * 8 - len(data))   # MAlloc slack; zero here
                     for i in range(k):
                         AOTStoreCodeU64(cc, int.from_bytes(data[i * 8:i * 8 + 8], "little"))
+                    NoteUndefBytes(cc, j + size.v, k * 8 - size.v)
                     res = j
             else:
                 res = INVALID_PTR
@@ -476,11 +477,16 @@ def _patch_table(tmpaot):
     return out
 
 
+last_undef = []   # [(file offset, count)] of bytes uninitialized in the original
+
+
 def Cmp(filename, map_name=None, out_name=None, mapfile_drv_let=0, host_out=None, host_map=None):
     """Cmp (CMain.TC): AOT compile a .PRJ/.TC file and write the BIN file.
     Returns the error count.  The BIN goes to written_files (and host_out
     if given); the MAP likewise (host_map)."""
-    global last_bin, last_map
+    global last_bin, last_map, last_undef
+    import asm_lib
+    del asm_lib.UNDEF_BYTES[:]
     error_cnt = Ref(0)
     warning_cnt = Ref(0)
     aot_U8s = 0
@@ -536,6 +542,7 @@ def Cmp(filename, map_name=None, out_name=None, mapfile_drv_let=0, host_out=None
         if host_out:
             with open(host_out, "wb") as f:
                 f.write(bfh)
+    last_undef = sorted((SIZEOF_CBINFILE + rip, n) for rip, n in asm_lib.UNDEF_BYTES)
     print("Errs:%d Warns:%d Code:%X Size:%X" % (error_cnt.v, warning_cnt.v, aot_U8s, size))
     return error_cnt.v
 

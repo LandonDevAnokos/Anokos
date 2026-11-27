@@ -67,16 +67,43 @@ class Memory:
         self.funs = {}            # addr -> callable / code object
         self.fun_keys = {}        # id(obj) -> addr
         self.next_fun = FUN_BASE
-        self.code = {}            # addr -> interpretable code (interp.Code)
+        self.undef = {}           # block start -> bytearray, 1 = never written
 
     # -------------------------------------------------------------- heap
-    def alloc(self, size, zero=True):
+    def alloc(self, size, zero=True, undef=False):
+        """A new block.  Its bytes read as 0; with undef=True (TerryC's
+        MAlloc, which does not clear memory) they are also marked as
+        "uninitialized" until written, see is_undef()."""
         size = max(int(size), 0)
         addr = self.next_addr
         self.next_addr += (size + ALIGN - 1) // ALIGN * ALIGN + ALIGN
         self.blocks[addr] = bytearray(size)
         self.starts.append(addr)   # addresses only grow: stays sorted
+        if undef and size:
+            self.undef[addr] = bytearray(b"" * size)
         return addr
+
+    def mark_undef(self, addr, n):
+        """Mark n bytes at addr as holding whatever the heap held."""
+        if n <= 0:
+            return
+        blk, off = self.find(addr, n)
+        start = addr - off
+        m = self.undef.setdefault(start, bytearray(len(blk)))
+        m[off:off + n] = b"" * n
+
+    def is_undef(self, addr):
+        try:
+            blk, off = self.find(addr, 1)
+        except MemError:
+            return False
+        m = self.undef.get(addr - off)
+        return bool(m and m[off])
+
+    def _defined(self, addr, off, n):
+        m = self.undef.get(addr - off)
+        if m:
+            m[off:off + n] = bytes(n)
 
     def alloc_bytes(self, data):
         a = self.alloc(len(data))
@@ -144,6 +171,15 @@ class Memory:
             return
         blk, off = self.find(addr, size)
         blk[off:off + size] = (val & ((1 << (8 * size)) - 1)).to_bytes(size, "little")
+        if self.undef:
+            self._defined(addr, off, size)
+
+    def copy(self, dst, src, n):
+        """MemCpy, carrying the uninitialized marks along."""
+        self.write_bytes(dst, self.read_bytes(src, n))
+        for k in range(n):
+            if self.is_undef(src + k):
+                self.mark_undef(dst + k, 1)
 
     def read_bytes(self, addr, n):
         blk, off = self.find(addr, n)
@@ -152,6 +188,8 @@ class Memory:
     def write_bytes(self, addr, data):
         blk, off = self.find(addr, len(data))
         blk[off:off + len(data)] = data
+        if self.undef:
+            self._defined(addr, off, len(data))
 
     def read_str(self, addr):
         """C string at addr, without the NUL."""
