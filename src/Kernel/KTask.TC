@@ -58,17 +58,15 @@ Bool Kill(CTask *task,Bool wait=TRUE,Bool just_break=FALSE)
 	return TRUE;
       }
     } else {
-      if (task!=sys_winmgr_task) {
-	for (i=0;i<mp_cnt;i++)
-	  if (task==cpu_structs[i].seth_task)
-	    return FALSE;
-	LBts(&task->task_flags,TASKf_KILL_TASK);
-	if (wait) {
-	  do Yield;
-	  while (TaskValidate(task) && Bt(&task->task_flags,TASKf_KILL_TASK));
-	}
-	return TRUE;
+      for (i=0;i<mp_cnt;i++)
+	if (task==cpu_structs[i].seth_task)
+	  return FALSE;
+      LBts(&task->task_flags,TASKf_KILL_TASK);
+      if (wait) {
+	do Yield;
+	while (TaskValidate(task) && Bt(&task->task_flags,TASKf_KILL_TASK));
       }
+      return TRUE;
     }
   }
   return FALSE;
@@ -211,7 +209,6 @@ I64 TaskInit(CTask *task,I64 stk_size)
   JobCtrlInit(&task->srv_ctrl);
   QueInit(&task->next_cc);
   QueInit(&task->next_except);
-  QueInit(&task->next_ctrl);
   QueInit(&task->next_ode);
 
   task->fpu_mmx=MAllocAligned(sizeof(CFPU),0x10,task);
@@ -226,8 +223,6 @@ I64 TaskInit(CTask *task,I64 stk_size)
   task->rsp=(&tmps->stk_base)(U8 *)+tmps->stk_size;
 
   task->text_attr	=WHITE<<4+BLUE;
-  task->border_src	=BDS_CONST;
-  task->border_attr	=DrvTextAttrGet(':');
   task->title_src	=TTS_CONST;
   task->win_left	=1;
   task->win_right	=text.cols-2;
@@ -303,10 +298,7 @@ U0 TaskDerivedValsUpdate(CTask *task=NULL,Bool update_z_buf=TRUE)
   while (LBts(&task->task_flags,TASKf_TASK_LOCK))
     PAUSE
   WinDerivedValsUpdate(task);
-  if (fp_update_ctrls)
-    (*fp_update_ctrls)(task);
-  if (update_z_buf && Bt(&task->display_flags,DISPLAYf_SHOW))
-    LBts(&sys_semas[SEMA_UPDATE_WIN_Z_BUF],0);
+  no_warn update_z_buf;
   LBtr(&task->task_flags,TASKf_TASK_LOCK);
   POPFD
 }
@@ -428,8 +420,6 @@ U0 UserCmdLine(I64 dummy=0)
   no_warn dummy;
   Fs->win_inhibit=WIG_USER_TASK_DFT;
   CallExtStr("UserStartUp");
-  if (!LBts(&Fs->display_flags,DISPLAYf_SHOW))
-    Dbg;
   UserTaskCont;
 }
 
@@ -457,10 +447,6 @@ U0 TaskDel(CTask *task)
 I64 TaskEnd()
 {//Called with irq's off.
   CTask *task=Fs,*tmpt,*tmpt1;
-  if (task==sys_task_being_scrn_updated) {
-    LBts(&task->task_flags,TASKf_KILL_TASK);
-    return task->next_task;
-  }
   if (task->task_end_cb) {
     task->wake_jiffy=0;
     LBtr(&task->task_flags,TASKf_KILL_TASK);
@@ -487,9 +473,6 @@ I64 TaskEnd()
     } while (tmpt!=tmpt1);
     return task->next_task;
   }
-  if (LBtr(&task->display_flags,DISPLAYf_SHOW))
-    LBts(&sys_semas[SEMA_UPDATE_WIN_Z_BUF],0);
-
   while (LBts(&task->task_flags,TASKf_TASK_LOCK))
     PAUSE
   while (LBts(&task->srv_ctrl.flags,JOBCf_LOCKED))
@@ -498,15 +481,10 @@ I64 TaskEnd()
   JobQueDel(&task->srv_ctrl.next_waiting);
   JobQueDel(&task->srv_ctrl.next_done);
 
-  if (IsRaw)
-    VGAFlush;
-
   if (sys_focus_task==task) {
     if (!Gs->num)
       SingleUser(OFF);
     sys_focus_task=NULL;
-    if (fp_set_std_palette)
-      (*fp_set_std_palette)();
   }
 
   //QueRem
