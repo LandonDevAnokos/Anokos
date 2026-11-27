@@ -39,7 +39,9 @@ class Env:
     fs_block = 0
     builtins_bound = {}
     compile_time = None  # CDate for Now(); None = current time
-    blkdev_ins = (0, 0, 0)   # blkdev.ins_base0, ins_base1, ins_unit of the build VM
+    # blkdev.ins_base0, ins_base1, ins_unit of the VM that built the checked-in
+    # kernel (its CD drive: secondary IDE, unit 0).
+    blkdev_ins = (0x170, 0, 0)
 
 
 # ------------------------------------------------------------- Call()
@@ -496,11 +498,15 @@ def b_Str2I64(st, radix=10, _end_ptr=0):
 
 
 def _let2let(ch):
+    """Let2Let (DskDrv.HC): 0 is the current drive (the build runs on B:),
+    ':' the boot drive (the build VM boots from its CD, T:)."""
     ch &= 0xFF
-    if ch == 0 or ch == 10 or ch == 13:
-        return ord("B")    # Fs->cur_dv: the build runs on B:
-    if ch == ord(":"):
+    if ch == 0:
         return ord("B")
+    if ch == ord(":"):
+        return ord("T")
+    if ch == ord("~"):
+        return ord("C")
     return ToUpper(ch)
 
 
@@ -684,16 +690,27 @@ BUILTINS = {
 }
 
 
+def export_builtins():
+    """An export symbol _TC_<name> per builtin, at the builtin's address, for
+    prelude.TC's `_extern TC_<name>` declarations."""
+    for name, fn in BUILTINS.items():
+        a = mem.fun_addr(fn)
+        tmpex = CHashExport()
+        tmpex.str = b"_TC_" + name.encode()
+        tmpex.type = HTT_EXPORT_SYS_SYM | HTF_IMM
+        tmpex.val = a
+        HashAdd(tmpex, Fs.hash_table)
+        Env.builtins_bound[name] = a
+
+
 def bind_builtins():
+    """Pair each builtin's address with its CHashFun (for its args)."""
     for name, fn in BUILTINS.items():
         f = HashFind(name.encode(), Fs.hash_table, HTT_FUN)
         if not f:
             raise RuntimeError(f"prelude has no declaration of {name}")
-        entry = (fn, f)
-        a = mem.fun_addr(entry)
-        mem.funs[a] = entry
-        f.exe_addr = a
-        Env.builtins_bound[name] = a
+        a = Env.builtins_bound[name]
+        mem.funs[a] = (fn, f)
 
 
 def _class_member(cls_name, member):
@@ -719,6 +736,7 @@ def init(root, opcodes=None, quiet=True):
     # JIT-compile the kernel's classes and #defines, then the prelude.
     ExePutS2(b'#include "::/Kernel/KernelA.TH";', b"B:/Home/Prelude.TC")
     ExePutS2(b'#include "::/Compiler/CompilerA.TH";', b"B:/Home/Prelude.TC")
+    export_builtins()
     with open(os.path.join(HERE, "prelude.TC"), "rb") as f:
         ExePutS2(f.read(), b"B:/Home/Prelude.TC")
     bind_builtins()

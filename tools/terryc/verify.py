@@ -188,11 +188,15 @@ def compare(key, data, oracle, oracle_map):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("which", nargs="*", default=["compiler", "kernel"], choices=["compiler", "kernel", []])
+    ap.add_argument("which", nargs="*", help="compiler and/or kernel (default: both)")
     ap.add_argument("--keep", action="store_true", help="(outputs are always kept in build/terryc)")
     a = ap.parse_args()
+    which = a.which or ["compiler", "kernel"]
+    for key in which:
+        if key not in PROJECTS:
+            ap.error(f"unknown project {key!r}")
     ok = True
-    for key in a.which:
+    for key in which:
         prj, bin_rel, map_rel = PROJECTS[key]
         print(f"{key}: {prj}")
         data, r, dt, log = compile_one(key, a.keep)

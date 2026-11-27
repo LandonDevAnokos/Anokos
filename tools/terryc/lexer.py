@@ -13,6 +13,7 @@ from structs import *  # noqa: F401,F403
 from rt import *  # noqa: F401,F403
 import doldoc
 import vfs
+import x87
 
 LEX_ZEROS = b""      # &lex_zeros: reads as 0
 
@@ -703,12 +704,8 @@ def LexInStr(cc, buf, size):
 
 
 def Pow10I64(i):
-    """Pow10I64 (KMathB.TC): 10.0`i from the table filled with Pow10()."""
-    if i > 308:
-        return float("inf")
-    if i < -308:
-        return 0.0
-    return float(10.0 ** i) if i >= 0 else 1.0 / (10.0 ** -i) if i > -23 else 10.0 ** i
+    """Pow10I64 (KMathB.TC), bit-exact (see x87.py)."""
+    return x87.Pow10I64(i)
 
 
 def _skip_cond(cc, j, stop_at_else):
@@ -1051,7 +1048,7 @@ def _lex_float(cc, i, ch, frac_start=False):
             else:
                 if ch in (ord("e"), ord("E")):
                     break
-                cc.cur_f64 = i * Pow10I64(-k)
+                cc.cur_f64 = x87.mul_i64_f64(i, Pow10I64(-k))
                 cc.flags |= CCF_USE_LAST_U16
                 cc.token = TK_F64
                 return
@@ -1067,9 +1064,9 @@ def _lex_float(cc, i, ch, frac_start=False):
             j = j * 10 + ch - ord("0")
         else:
             if neg_e:
-                cc.cur_f64 = i * Pow10I64(-j - k)
+                cc.cur_f64 = x87.mul_i64_f64(i, Pow10I64(-j - k))
             else:
-                cc.cur_f64 = i * Pow10I64(j - k)
+                cc.cur_f64 = x87.mul_i64_f64(i, Pow10I64(j - k))
             cc.flags |= CCF_USE_LAST_U16
             cc.token = TK_F64
             return
