@@ -629,7 +629,10 @@ def ExeCmdLine(cc):
     while cc.token and (cc.token != ord("}") or not (cc.flags & CCF_EXE_BLK)):
         cc.flags &= ~CCF_HAS_MISC_DATA
         typ = Ref(RT_I64)
-        machine_code = LexStmt2Bin(cc, typ)
+        # The kernel calls LexStmt2Bin through CompilerB.TH's declaration,
+        # whose default cmp_flags is CMPF_PRS_SEMICOLON (the definition's
+        # default in CMain.TC is 0).
+        machine_code = LexStmt2Bin(cc, typ, CMPF_PRS_SEMICOLON)
         if machine_code != INVALID_PTR:
             if not (cc.flags & CCF_JUST_LOAD):
                 res = Call(machine_code)

@@ -23,9 +23,11 @@ everything else stays a Python object.
 import bisect
 import struct
 
-HEAP_BASE = 0x0000_0001_0000_0000
-FIELD_BASE = 0x0000_7000_0000_0000
-FUN_BASE = 0x0000_6000_0000_0000
+# Everything stays below 2GB: TempleOS's code heap is in the low 4GB and the
+# back end encodes JIT addresses as sign-extended 32-bit values.
+HEAP_BASE = 0x0100_0000
+FUN_BASE = 0x6000_0000
+FIELD_BASE = 0x7000_0000
 ALIGN = 16
 
 
@@ -125,7 +127,7 @@ class Memory:
     # ------------------------------------------------------- load/store
     def read(self, addr, size, signed=False):
         addr &= (1 << 64) - 1
-        if addr >= FIELD_BASE and addr in self.fields:
+        if FIELD_BASE <= addr and addr in self.fields:
             v = self.fields[addr].get()
             if v is None:
                 return 0

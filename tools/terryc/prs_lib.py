@@ -205,9 +205,9 @@ def COCHeaderPut(cc, pass_, put):
 
 
 class MachineCode:
-    """What COCCompile returns: the code bytes, the JIT address they were
-    placed at (None for AOT code) and the intermediate code the
-    interpreter runs when the compiler calls this code (interp.py)."""
+    """What COCCompile returns: the code bytes and the JIT address they were
+    placed at in emulated memory (None for AOT code).  Call() (kernel.py)
+    runs it on the x86 emulator."""
     __slots__ = ("data", "addr", "interp")
 
     def __init__(self, data, addr=None, interp=None):
@@ -233,7 +233,6 @@ def COCCompile(cc, _code_size=None, _dbg=None, _type=None, target=False):
     `_code_size`, `_dbg`, `_type` are Refs (or None).  Returns a
     MachineCode.  For JIT code the bytes are also placed in emulated memory
     and the interpreter snapshot is registered at that address."""
-    import interp
     if _dbg is not None:
         _dbg.v = None
     reg_offsets = [COptReg() for _ in range(REG_REGS_NUM)]
@@ -242,7 +241,7 @@ def COCCompile(cc, _code_size=None, _dbg=None, _type=None, target=False):
     OptPass012(cc)
     COCHeaderPut(cc, 2, True)
     OptPass012(cc)
-    snap = interp.snapshot(cc)
+    snap = None
     COCHeaderPut(cc, 3, True)
     OptPass3(cc, reg_offsets)
     COCHeaderPut(cc, 4, True)
@@ -307,7 +306,6 @@ def COCCompile(cc, _code_size=None, _dbg=None, _type=None, target=False):
     data = bytes(buf.data[:code_size])
     if cc.flags & CCF_AOT_COMPILE:
         return MachineCode(data, None, snap)
-    mem.write_bytes(buf.addr, data) if code_size else None
-    if snap is not None:
-        mem.code[buf.addr] = snap
+    if code_size:
+        mem.write_bytes(buf.addr, bytes(buf.data))
     return MachineCode(data, buf.addr, snap)

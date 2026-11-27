@@ -7,6 +7,8 @@ from consts import *  # noqa: F401,F403
 from structs import *  # noqa: F401,F403
 from rt import *  # noqa: F401,F403
 
+__export__ = ["intermediate_code_table", "internal_types_table", "define_lsts"]
+
 INTERNAL_TYPES_NUM = 17
 
 # CInternalType internal_types_table[]: (type, size, name)

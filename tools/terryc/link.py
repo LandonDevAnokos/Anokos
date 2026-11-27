@@ -23,7 +23,7 @@ MODULES = [
     "opt_pass012", "opt_pass3", "opt_pass4", "opt_pass5", "opt_pass6",
     "back_lib", "back_fa", "back_fb", "back_a", "back_b", "back_c", "templates",
     "opt_pass789a", "back_arm64", "arm64_lib", "asm_arm64",
-    "interp", "kernel", "binfile",
+    "x86emu", "kernel",
 ]
 
 _linked = False
