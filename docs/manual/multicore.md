@@ -1,7 +1,7 @@
 # Multicore
 
 Anokos uses the other cores of a PC in a master/slave way, as TempleOS did. Core 0 runs the
-system: windows, devices and the clock. The other cores run work that core 0 gives them, and the
+system: the terminal, devices and the clock. The other cores run work that core 0 gives them, and the
 scheduler never moves a task from one core to another. This page covers the per-core `CCPU`
 record, how the other cores are started, how work is sent to them, inter-processor interrupts,
 and locking. The ARM64 port runs on one core for now.
@@ -171,8 +171,6 @@ run the same `IRQ_TIMER` code and acknowledge their APIC instead of the PIC. See
 - **The Ctrl+Alt keys.** The scheduler's `HANDLE_SYSF_KEY_EVENT` does nothing on other cores.
 - **Interrupt setup.** `IntInit2` runs on core 0 only. The IDT is shared, so its handlers apply to
   every core.
-- **Windows.** According to `MultiCore.DD`, only tasks on core 0 can have windows, though other
-  cores can help render them.
 - **The debugger.** A fault or `Dbg` on another core doesn't open a debugger there. `Fault3` (and
   `IntDivZero`) fill in `dbg.mp_crash` with the core, task, address and message, set `mp_cnt=1`,
   send `I_MP_CRASH` to core 0 and halt. `IntMPCrash` on core 0 prints the report in raw mode and
@@ -206,7 +204,7 @@ waiters `Yield` instead of `PAUSE`, which lets other tasks on the same core run.
 
 **System semaphores.** `sys_semas[SEMA_SEMAS_NUM]` is an array of `CSema`, each a `Bool` padded
 to `DFT_CACHE_LINE_WIDTH` (128) bytes so that no two share a cache line. Each `SEMA_` index is
-either a lock or a system-wide flag: `SEMA_SYS_TIMER` and `SEMA_SND` are locks, while
+either a lock or a system-wide flag: `SEMA_SYS_TIMER` and `SEMA_DSK_CACHE` are locks, while
 `SEMA_SINGLE_USER` and `SEMA_DBG_MODE` are flags read with `Bt` and set with `LBEqu`.
 
 **The `lock` keyword.** `lock stmt` makes the compiler put a `LOCK` prefix on the

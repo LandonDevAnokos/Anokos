@@ -1,4 +1,4 @@
-$HL,1$//Press F5 in the editor to compile and run.
+$HL,1$//Run it with ExeFile("Hello.TC");
 
 --------Hello.TC.Z---------
 "Hello World\n";

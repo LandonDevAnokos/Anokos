@@ -1,6 +1,8 @@
 $WW,1$$FG,5$$TX+CX,"DolDoc Overview"$$FG$
 
-DolDoc is an Anokos document type supported by $LK,"DolDoc Routines",A="HI:DolDoc"$.  In a document, commands are bracketed with '$FG,2$$$$FG$'s.  Use $FG,2$<CTRL-l>$FG$ to experiment inserting a command.  Then, use $FG,2$<CTRL-t>$FG$ to toggle to plain text to see it.
+DolDoc is an Anokos document type supported by $LK,"DolDoc Routines",A="HI:DolDoc"$.  In a document, commands are bracketed with '$FG,2$$$$FG$'s.  Read a $FG,2$.DD$FG$ file as text with $LK,"FileRead",A="MN:FileRead"$() to see them.
+
+$FG,2$Anokos:$FG$ there is no on-screen DolDoc renderer or editor (they drew with the TempleOS graphics library, removed in Starved Rock 1.0.0).  Documents are still read, parsed, laid out and written as described here, and the terminal shows the text of printed cmds.  Keys like $FG,2$<CTRL-l>$FG$, $FG,2$<CTRL-t>$FG$ and $FG,2$<CTRL-r>$FG$ below belonged to the TempleOS editor, and clicks and pop-ups need it too.
 
 Here is the grammar:
 
@@ -117,7 +119,6 @@ Examples: <CTRL-t> to see
 9) $LK,"Help Index Link",A="HI:Doc"$.
 10) $LK,"Address Link",A="AD:0x11000"$.
 
-12) For in-memory document address links, see $LK,"SpriteEdText",A="MN:SpriteEdText"$().
 
 $ID,-2$$TR,"BT Bttn"$
 $ID,2$See Examples/DolDoc/MenuBttn.TC.
@@ -154,7 +155,6 @@ Macro's are usually in your $LK,"~/PersonalMenu.DD"$ and have the '$FG,2$+X$FG$'
 $ID,-2$$TR,"MU Menu Value"$
 $ID,2$A left expression arg, $FG,2$LE=<Exp>$FG$, will return a number when clicked with the left mouse.
 
-See $LK,"PopUpRangeI64",A="MN:PopUpRangeI64"$().
 $ID,-2$$TR,"HX Hex Edit"$
 $ID,2$See $LK,"DocD",A="MN:DocD"$().
 $ID,-2$$TR,"TR Tree Widget"$
@@ -164,15 +164,15 @@ You might want to use $LK,"DocPrintAtomic",A="MN:DocPrintAtomic"$().
 
 See Examples/DolDoc/TreeDemo.TC.
 $ID,-2$$TR,"SP Sprite"$
-$ID,2$Insert a sprite into text with $FG,2$<CTRL-r>$FG$.  The cursor location at the time you press $FG,2$<CTRL-r>$FG$ is critical because the sprite will be offset from that location.  This is important when adding images to programs.  Numbers for sprites are automatically chosen because copying to and from the clip requires this.  You can insert another sprite with the same image by hitting $FG,2$<CTRL-t>$FG$ and manually adding a $FG,2$$$SP...$$$FG$ entry with the same $FG,2$BI=$FG$ num.
+$ID,2$A sprite is a TempleOS vector or bitmap image, stored as binary data after the end of the text.  Anokos keeps $FG,2$$$SP...$$$FG$ entries and their data when it reads and writes documents, but does not draw them.
 
 You can add a text tag to the $FG,2$$$SP...$$$FG$ cmd by manually adding text into the $FG,2$$$SP...$$$FG$ cmd, as in $FG,2$$$SP,"pic 2",BI=2$$$FG$.  If you enter a tag of the form $FG,2$"<1>"$FG$ then the number in the tag will be updated to match the $FG,2$BI=$FG$ number.
 $ID,-2$$TR,"IB Insert Binary"$
-$ID,2$Tells the compiler to insert a pointer to some binary data stored after the end of text in the document.  There is just one type of binary data in DOC's at this point -- sprites -- created with $FG,2$<CTRL-r>$FG$.  They have a number associated with them.  This number is automatically chosen, because copying to the clip-board and back requires renuming.  To use a $FG,2$$$IB...$$$FG$ cmd, toggle to plain text ($FG,2$<CTRL-t>$FG$) after inserting a sprite and check the number in the $FG,2$$$SP...$$$FG$ cmd. Create a $FG,2$$$IB...$$$FG$ cmd with the same $FG,2$BI=$FG$ number and the sprite will be inserted into the compiled stream like a string const.
+$ID,2$Tells the compiler to insert a pointer to some binary data stored after the end of text in the document.  There is just one type of binary data in DOC's at this point -- TempleOS sprites.  They have a number associated with them.  This number is automatically chosen, because copying to the clip-board and back requires renuming.  To use a $FG,2$$$IB...$$$FG$ cmd, toggle to plain text ($FG,2$<CTRL-t>$FG$) after inserting a sprite and check the number in the $FG,2$$$SP...$$$FG$ cmd. Create a $FG,2$$$IB...$$$FG$ cmd with the same $FG,2$BI=$FG$ number and the sprite will be inserted into the compiled stream like a string const.
 
 You can, optionally, include tag text to be displayed for the $FG,2$$$IB...$$$FG$ cmd.  If you set the tag to "<1>", then the editor will automatically update the tag if the $FG,2$BI=$FG$ number changes.
 
-The reason for the $FG,2$$$IB...$$$FG$ cmd is to pass a arg to $LK,"Sprite",A="MN:Sprite"$() and $LK,"Sprite3",A="MN:Sprite3"$().  See Examples/Graphics/SpritePlot.TC.
+The $FG,2$$$IB...$$$FG$ cmd passes the address of the data to a program.  TempleOS programs passed sprites to its graphics library this way.  See Examples/Graphics/SpritePlot.TC.
 
 $ID,-2$$TR,"IS Insert Binary Size"$
 $ID,2$Inserts a number into the compiled stream describing the size of binary data associated with a bin number.  I never use this.
@@ -199,7 +199,7 @@ A $FG,2$+C$FG$ flag on a tree will start it collapsed.
 $ID,-2$$TR,"+LS List"$
 $ID,2$Make a cmd behave as a list widget.  See above.  Usually, this is placed on a $FG,2$TX$FG$ entry.
 $ID,-2$$TR,"+PU PopUp"$
-$ID,2$A PopUp flag on a $FG,2$MA$FG$ will cause the cmds to run in a new task, a pop-up window.
+$ID,2$A PopUp flag on a $FG,2$MA$FG$ will cause the cmds to run in a new task, a pop-up task.
 $ID,-2$$TR,"+C Collapsed"$
 $ID,2$A collapsed flag on a $FG,2$TR$FG$ entry will cause it to start collapsed.  A $FG,2$-C$FG$ flag will make it start open.
 $ID,-2$$TR,"+X <ESC> (Exit)"$

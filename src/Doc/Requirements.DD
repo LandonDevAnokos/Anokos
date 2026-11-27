@@ -6,7 +6,7 @@ $FG,5$User Skills Required$FG$
 $FG,5$Supported Hardware$FG$
 * $FG,4$$TX,"x86_64",HTML="http://en.wikipedia.org/wiki/Amd64#AMD64"$$FG$ PC compatible computer.  (Obviously, you need 64-bit hardware for a 64-bit operating system.)
 
-* 640x480 16 color VGA graphics.
+* A VBE 2.0 linear framebuffer (32-bit color), or VGA text mode.
 
 * Most$FG$ keyboards and mice.
 
@@ -19,7 +19,7 @@ $FG,5$Supported Hardware$FG$
 * ATA and SATA hard drives.
 
 $FG,5$Unsupported Hardware$FG$
-* No graphics acceleration.
+* No graphics acceleration or graphics library yet.
 
 * No sound cards.
 

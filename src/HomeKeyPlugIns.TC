@@ -12,7 +12,6 @@ Bool MyPutKey(I64 ch,I64 sc)
 {//ch=ASCII; sc=scan_code
 
   //See $LK,"Char",A="HI:Char"$ for definition of scan codes.
-  //See $LK,"Key Allocations",A="FI:::/Doc/KeyAlloc.DD"$.
   //See $LK,"Keyboard Devices",A="HI:Keyboard Devices/System"$.
 
   //You can customize keys.  This routine

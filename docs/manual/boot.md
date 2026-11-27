@@ -18,7 +18,7 @@ BIOS -> boot block (BootHD / BootDVD / BootMHD)
 KStart16.TC   VBE mode, E801/E820 memory maps, PCI BIOS, A20, GDT, CR0.PE
 KStart32.TC   patch absolute addresses, build page tables, first code BlkPool
 KStart64.TC   long mode, boot CPU struct, Adam's heap and task, jump to KMain
-KMain.TC      KMain(): pools, globals, graphics, interrupts, timers, drives,
+KMain.TC      KMain(): pools, globals, display, interrupts, timers, drives,
               other cores, keyboard/mouse, load the Compiler, ExeFile("StartOS")
 StartOS.TC    JIT-compile headers and the Anokos layer, registry, ~/MakeHome,
               AnoTermStart
@@ -112,7 +112,9 @@ TerryC code reaches them through `_extern` globals in `KernelB.TH`, such as `sys
    `VBE_DFT_MAX_WIDTH` x `VBE_DFT_MAX_HEIGHT` (1920x1080) as the limit. `VBE_CHECK_MODE` walks
    the mode list and keeps the largest 32-bit direct-colour linear framebuffer mode that fits.
    The result goes into `SYS_VBE_INFO` (a `CVbeBootInfo`). If the mode is set, `RLf_VBE` is set.
-5. If VBE failed, tries the old TempleOS 640x480 16-colour mode and sets `RLf_VGA` if that works.
+5. If VBE failed (or was skipped), sets 80x25 VGA text mode (`INT 0x10` AX=0x0003). The Anokos
+   terminal runs there. (TempleOS tried a 640x480 16-colour mode here; that was removed in
+   Starved Rock 1.0.0.)
 6. Reads the memory maps: `INT 0x15` AX=0xE801 into `MEM_E801`, and `INT 0x15` EAX=0xE820 in a
    loop into `MEM_E820` (up to `MEM_E820_ENTRIES_NUM`-1 entries; a zero `type` ends the table).
 7. Computes `MEM_PHYSICAL_SPACE`: the highest end address of any E820 entry, or the E801 limit.
@@ -177,11 +179,11 @@ ordinary TerryC, running as Adam on CPU 0.
 | `SysGlblsInit` | Cache line width, bit tables, `ext` table, `KeyDevInit`, disk cache, `pow10_I64`, progress bars, `dev.mem64_ptr`, fault handler stubs |
 | `Mem32DevInit`, `UncachedAliasAlloc` | Device address bookkeeping and the uncached alias of the low 4 GiB |
 | `LoadKernel` | Registers the kernel's exported symbols in Adam's hash table (`LoadPass1` with `LDF_NO_ABSS`, since the addresses are already patched) |
-| `SysGrInit` | Fills `vbe` from `sys_vbe_info` and clears the screen, or sets up VGA or text mode |
+| `SysGrInit` | Fills `vbe` from `sys_vbe_info` and clears the screen, or sets up the 80x25 text console; sets `text.cols`/`text.rows` |
 | Task name, `TaskDerivedValsUpdate` | Names Adam "Adam Task CPU00" |
 | `SysDefinesLoad` | Loads the system define lists (`ST_MONTHS`, `ST_FILE_ATTRS` and so on) |
 | `Core0Init`, `IntInit1` | Allocates `cpu_structs`, starts the local APIC, loads an IDT of `IntNop` entries |
-| `LBts(..,RLf_RAW)` | From here, `RawPrint` and the raw console work; before this only `Snd` and `Busy` can help you debug |
+| `LBts(..,RLf_RAW)` | From here, `RawPrint` and the raw console work; before this only `Busy` can help you debug |
 | `TimersInit` | Programs the PIT and enables the HPET |
 | Memory check | Warns if `BIOSTotalMem` is under `MEM_MIN_MEG` (512 MiB) |
 | `IntsInit`, `IntInit2` | Programs the 8259 PICs, turns interrupts on, installs the fault, timer and IPI handlers, sets `RLf_INTERRUPTS` ([Interrupts](interrupts.md)) |
@@ -207,19 +209,18 @@ Once the compiler is loaded, the rest of the system is plain source compiled jus
 1. Includes the kernel and compiler headers (`KernelA.TH`, `CompilerA.TH`, `KernelB.TH`,
    `KernelC.TH`, `CompilerB.TH`) so JIT code knows the kernel's types and functions, then calls
    `HashTablePurge(adam_task->hash_table)`.
-2. Includes `/Anokos/MakeAnokos`, which compiles the Adam layer: math, memory reports, graphics,
-   sound, menus, windows, the window manager, the debugger, DolDoc (after which `RLf_DOC` is
-   set), controls, the registry, autocomplete, and finally the terminal `Term.TC`.
-3. Without a VBE framebuffer only: creates a DolDoc terminal for Adam and spawns the TempleOS
-   window manager, `WinMgrTask` (which sets `RLf_WINMGR`).
-4. `RegInit` loads the registry and sets `RLf_REGISTRY`.
-5. Makes `/Tmp` if the drive is writable and sets `RLf_HOME`.
-6. Includes `~/MakeHome`: `HomeLocalize`, the boot and utility code in `/Anokos/Opt`,
+2. Includes `/Anokos/MakeAnokos`, which compiles the Adam layer: math, memory reports, disk
+   utilities, the debugger reports, DolDoc (after which `RLf_DOC` is set), the registry,
+   autocomplete, and finally the terminal `Term.TC`. (TempleOS also compiled its graphics
+   library, sound, menus, windows and window manager here; they were removed in Starved Rock
+   1.0.0.)
+3. `RegInit` loads the registry and sets `RLf_REGISTRY`.
+4. Makes `/Tmp` if the drive is writable and sets `RLf_HOME`.
+5. Includes `~/MakeHome`: `HomeLocalize`, the boot and utility code in `/Anokos/Opt`,
    `HomeWrappers`, the kernel and compiler map files (for the debugger), `HomeKeyPlugIns` and
-   `HomeSys`. Without VBE, `HomeSys` starts the two user terminals of the TempleOS desktop.
-7. Calls `AnoTermStart` ([Terminal](terminal.md)). With a VBE framebuffer it takes over the
-   screen, spawns the "Term Pump" and "Terminal" tasks, and returns. Without one it returns at
-   once.
+   `HomeSys`.
+6. Calls `AnoTermStart` ([Terminal](terminal.md)). It takes over the screen (the framebuffer, or
+   80x25 VGA text mode without one), spawns the "Term Pump" and "Terminal" tasks, and returns.
 
 `StartOS.TC` then ends, `ExeFile` returns into `KMain`, and Adam enters `SrvTaskCont`. In that
 loop Adam waits for jobs other tasks send it (code to compile in Adam's context, for example) and
@@ -229,15 +230,14 @@ kernel's symbols, so anything compiled in Adam is visible to every task. See [Ta
 ## Run levels
 
 `sys_run_level` is a 32-bit set of flags, one per boot milestone. Code checks them to know what
-is available yet. For example, `SysGrInit` and `AnoTermStart` test `RLf_VBE`, and `StartOS.TC`
-takes the TempleOS desktop path when it is clear. The `RLf_` constants are bit numbers for
+is available yet. For example, `SysGrInit` and `AnoTermStart` test `RLf_VBE` to choose between
+the framebuffer and VGA text mode. The `RLf_` constants are bit numbers for
 `Bt`/`LBts`. The `RLF_` constants are the matching masks.
 
 | Flag | Set in | Meaning |
 | --- | --- | --- |
 | `RLf_16BIT` | `KStart16` | Kernel started in real mode |
 | `RLf_VBE` | `KStart16` | VBE linear framebuffer is up (Anokos addition, bit 21) |
-| `RLf_VGA` | `KStart16` | Fallback 640x480 16-colour mode is up |
 | `RLf_32BIT` | `KStart32` | Protected mode |
 | `RLf_PATCHED` | `KStart32` | Absolute addresses relocated |
 | `RLf_16MEG_SYS_CODE_BP` | `PageTables.TC` | First code block pool ready |
@@ -250,12 +250,14 @@ takes the TempleOS desktop path when it is clear. The `RLf_` constants are bit n
 | `RLf_MP` | `KMain` | Other cores are running |
 | `RLf_COMPILER` | `KMain` | The compiler is loaded |
 | `RLf_DOC` | `MakeAnokos.TC` | DolDoc is compiled |
-| `RLf_WINMGR` | `WinMgr.TC` | Window manager running (TempleOS desktop only) |
 | `RLf_REGISTRY` | `StartOS.TC` | Registry loaded |
 | `RLf_HOME` | `StartOS.TC` | About to run `~/MakeHome` |
 | `RLf_AUTO_COMPLETE` | `ACInit.TC` | Autocomplete word lists ready |
 | `RLf_ADAM_SERVER` | `KMain` | Boot finished, Adam is serving |
 | `RLf_ONCE_ADAM`, `RLf_ONCE_USER` | `ARegistry.TC` | The registry's run-once code has run |
+
+Bits 1 and 14 were TempleOS's `RLf_VGA` (640x480 16-colour mode) and `RLf_WINMGR` (window manager
+running). They're unused since Starved Rock 1.0.0.
 
 The order on a normal VBE boot:
 

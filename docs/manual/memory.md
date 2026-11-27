@@ -58,7 +58,7 @@ The low part of the resulting map, on x86:
 ```
 0x00007C00   Kernel.BIN.C (BOOT_RAM_BASE), mem_boot_base just after its header
 0x00097000   MP_VECT_ADDR: start-up code for the other cores
-0x000A0000   VGA memory (reach it through text.vga_alias)
+0x000A0000   VGA memory (text mode at 0xB8000, reach it through text.vga_text_alias)
 0x00100000   CSysFixedArea: boot CPU, Adam's CTask and CHeapCtrl, sys_code_bp
              then PML2, PML3, PML4
 MEM_HEAP_BASE  code heap ... up to mem_heap_limit (at most 2 GiB)
@@ -74,7 +74,7 @@ maps a second copy of the lowest 4 GiB at the top of the mapped space. It calls 
 for four 1 GiB pieces, then writes each 2 MiB entry as `0x197` plus the offset (present,
 writable, user, page size, global, and cache-disable). The result is `dev.uncached_alias`. Code reaches
 devices at `dev.uncached_alias+address`: the local APIC (`LAPIC_EOI`, `LAPIC_ICR_LOW`), the HPET
-(`HPET_GCAP_ID`), and VGA memory (`text.vga_alias`).
+(`HPET_GCAP_ID`), and VGA text memory (`text.vga_text_alias`).
 
 `SysGrInit` makes one exception for the VBE framebuffer. If the framebuffer lies inside the
 normal identity map, it uses that cacheable address, because the firmware's MTRRs already make
