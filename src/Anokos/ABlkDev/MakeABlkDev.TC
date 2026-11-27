@@ -4,5 +4,4 @@ Cd(__DIR__);;
 #include "DskPrt"
 #include "Mount"
 #include "DskChk"
-#include "FileMgr"
 Cd("..");;

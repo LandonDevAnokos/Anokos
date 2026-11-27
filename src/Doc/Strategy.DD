@@ -32,9 +32,9 @@ A three bttn mouse is like a leg you cannot put weight on.  Anokos just does har
 
 * Least (greatest) common denominator hardware support.  Mostly, one driver for each device class.  I can't be in the business of different drivers.  Compatibility is the greatest challenge for PC operating systems.  Disk code does not use interrupts, avoiding compatibility risks.  $FG,2$PS/2$FG$ keyboard/mouse is used instead of $FG,2$USB$FG$, also more compatible.
 
-* $FG,2$640x480$FG$ 16 colors.  Updates whole scrn at $FG,2$30 fps$FG$, optimized for full scrn games where $FG,2$InvalidRectangle$FG$s are counter-productive.
+* Anokos: a text terminal on the native-resolution framebuffer, or VGA text mode.  (TempleOS was $FG,2$640x480$FG$ 16 colors, updating the whole scrn at $FG,2$30 fps$FG$; that graphics library was removed in Starved Rock 1.0.0.)
 
-* One font, 8x8.  Text and graphic layers done in software with text normally on an 8x8 grid.  It can run in Text mode if graphic initialization fails.
+* One font, 8x8, scaled up on large screens.
 
 * Compiler extends all values to 64-bit when fetched and does only 64-bit computations intermediately.  Assembler has minimal 16-bit support, good enough for compiling boot loaders.
 
@@ -44,9 +44,7 @@ A three bttn mouse is like a leg you cannot put weight on.  Anokos just does har
 
 * $LK,"One language",A="FI:::/Doc/TerryC.DD"$ and compiler for command-line, scripts, songs, automations and code.
 
-* One editor/word processor/browser for the command-line window, source code, documentation browser, dialog forms.
 
-* No child windows.  One window per task.  Bttns are widgets, not child windows.  There are child tasks, however.
 
 * No distinction between $FG,2$thread$FG$, $FG,2$process$FG$ or $FG,2$task$FG$.
 
@@ -54,7 +52,6 @@ A three bttn mouse is like a leg you cannot put weight on.  Anokos just does har
 
 * $LK,"MultiCore",A="FI:::/Doc/MultiCore.DD"$ is done $FG,2$master/slave$FG$, instead of $FG,2$SMP$FG$.  $FG,2$Core0$FG$ applications explicitly assigns jobs.  Locks are present allowing multicore file, heap, and hardware access, though.
 
-* $LK,"Sound",A="HI:Snd"$ has single-voice 8-bit signed MIDI-like samples.
 
 * All tasks have a heap and a sym table.  Scope is that of environment vars in other operating systems.  As text is typed at the command line or you run programs by $FG,2$#include$FG$ing them, the syms go in the table.  If a sym is not found, the parent task's table is checked.  The father of all tasks has the API syms you'll need waiting in it's table.  No need to $FG,2$#include$FG$ headers.
 

@@ -82,7 +82,13 @@ the same time.
   through it, the sound engine (`ASnd`, `Snd`/`Beep`) and the Psalmody music app.
 - Keep the DolDoc document model: the compiler reads source files through it and help files use
   it. Its on-screen editor and renderer depend on the removed graphics and go with them.
-- The terminal draws on the framebuffer by itself and is unaffected.
+- The terminal draws on the framebuffer by itself and is unaffected. Without a VBE framebuffer it
+  now runs in 80x25 VGA text mode, replacing TempleOS's 640x480 desktop fallback.
+- Without the editor, `Ed`, `Man`, `E` and `Fix` print the source at their target, `Type` prints
+  files and `DocForm` asks for fields on the terminal.
+- Left for stage 6 (desktop): a mouse pointer, a text editor, a document viewer with clickable
+  links, autocomplete in the terminal, and a driver for `ODEsUpdate` (the window manager called it
+  every frame).
 
 ### Stage 3: drivers and hardware detection
 
@@ -129,7 +135,7 @@ the same time.
 | --- | --- |
 | 0 | Done: Bible and Tour removed, `src/Demo` moved to `Examples/`, `Downloads` emptied, Terry's personal writings removed (third-party credits kept in `CREDITS.md`), TempleOS renamed to Anokos in `src/` |
 | 1 | x86-64 done: `tools/terryc/` builds the compiler and kernel with every function, patch table entry and MAP identical to the in-OS build (only bytes the in-OS compiler leaves uninitialized differ). ARM64 compiles; needs comparing against an in-OS ARM64 build on a QEMU host. |
-| 2 | Not started |
+| 2 | Done: `src/Anokos/Gr`, the window manager, GUI, DolDoc editor and renderer, sound engine, `Psalmody` and `GrModels` removed; kernel sound, 640x480 VGA mode and graphics types removed; the terminal runs in 80x25 VGA text mode without VBE; DolDoc data model kept |
 | 3 | Not started |
 | 4 | Not started |
 | 5 | Not started |

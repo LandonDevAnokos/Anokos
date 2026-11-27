@@ -127,7 +127,7 @@ I64 Dir(U8 *files_find_mask,Bool full)
       csize=Bsr(csize)/4+1;
       c=Bsr(c)/4+1;
 
-      "$$MA,T=\"Directory\",LM=\"PopUpCd;Dir;\n\"$$of%s\n",st;
+      "Directory of %s\n",st;
       if (full)
 	"__DATE____TIME__%*ts%*ts\n",
 	      csize,"SIZE",c,"BLK";

@@ -117,7 +117,7 @@ U0 Help()
   if (IsDbgMode)
     DbgHelp;
   else
-    PopUp("Type(\"::/Doc/HelpIndex.DD\");DocTop;View;");
+    CallExtStr("Type","::/Doc/HelpIndex.DD",1); //Type() is JIT, in DolDoc
 }
 
 U0 ScanFlags(U8 *_dst_flags,U8 *lst,U8 *src)

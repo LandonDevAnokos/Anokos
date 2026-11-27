@@ -22,7 +22,7 @@ progress).
 | `src/Kernel/` | kernel (AOT-compiled). `Kernel.PRJ` = x86-64 file list, `KernelArm64.PRJ` = ARM64 |
 | `src/Kernel/Arm64/` | ARM64 versions of the x86-specific parts |
 | `src/Compiler/` | TerryC compiler and assemblers (x86-64 and ARM64 back ends) |
-| `src/Anokos/` | system layer, JIT-compiled at boot (DolDoc, windows, `Term.TC` terminal) |
+| `src/Anokos/` | system layer, JIT-compiled at boot (DolDoc, utilities, `Term.TC` terminal) |
 | `src/StartOS.TC` | runs at boot after the kernel |
 | `src/0000Boot/0000Kernel.BIN.C`, `src/Compiler/Compiler.BIN`, `*.MAP` | generated binaries, checked in |
 | `tools/` | host build tools (Python 3) |

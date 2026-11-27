@@ -226,13 +226,9 @@ Bool ArmVideoInit()
   vbe.rows=vbe.height/(FONT_HEIGHT*vbe.scale);
   vbe.fg=0xFFFFFF;
   vbe.bg=0x000000;
+  text.cols=vbe.cols;
+  text.rows=vbe.rows;
   VbeRawCls;
-//Legacy 640x480 text grid, kept for code that still sizes windows by it.
-  text.cols=GR_WIDTH/FONT_WIDTH;
-  text.rows=GR_HEIGHT/FONT_HEIGHT;
-  text.raw_scrn_image=CAlloc(GR_WIDTH*GR_HEIGHT/8);
-  text.border_chars[2] (I64)=0x0908070605040302;
-  text.border_chars[10](U32)=0x0D0C0B0A;
   LBts(&sys_run_level,RLf_VBE);
   return TRUE;
 }

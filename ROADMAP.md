@@ -37,7 +37,7 @@ Plans may change as the project grows. Discussion and proposals are welcome in G
 **Status: Done**
 
 - [x] Boot directly into a full-screen terminal with no desktop environment
-- [x] Native display resolution through VBE, with a 640x480 fallback
+- [x] Native display resolution through VBE, with an 80x25 VGA text mode fallback
 - [x] Line editing, command history and Ctrl+Alt+C to stop a command
 - [x] Host build pipeline that produces a bootable ISO
 

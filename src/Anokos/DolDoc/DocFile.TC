@@ -174,9 +174,15 @@ public Bool DocWrite(CDoc *doc,Bool prompt=FALSE)
 {//Store doc to disk.
   I64 size;
   U8 *buf;
-  if (prompt && !DocForm(&doc->filename) ||
-	doc->filename.name[0]=='A' && doc->filename.name[2]==':')
-    return FALSE;  //CANCEL || LK_DOC,LK_DOC_ANCHOR,LK_DOC_FIND,LK_DOC_LINE?
+  if (prompt) {
+    "FileName [%s]:",doc->filename.name;
+    buf=GetStr;
+    if (*buf)
+      StrCpy(doc->filename.name,buf);
+    Free(buf);
+  }
+  if (doc->filename.name[0]=='A' && doc->filename.name[2]==':')
+    return FALSE;  //LK_DOC,LK_DOC_ANCHOR,LK_DOC_FIND,LK_DOC_LINE?
   buf=DocSave(doc,&size);
   FileWrite(doc->filename.name,buf,size,0,doc->file_attr);
   Free(buf);
@@ -296,34 +302,37 @@ U0 DocUndoRestore(CDoc *doc)
     DocUnlock(doc);
 }
 
-#help_index "Graphics/GR Files;DolDoc/Output;StdOut/DolDoc"
+#help_index "DolDoc/Output;StdOut/DolDoc"
 public Bool DocType(CDoc *doc=NULL,U8 *filename,I64 trailing_new_lines=1)
-{//Output txt or graphic file to document.
+{//Output a text file to a document, or to StdOut if there is none.
   Bool res=FALSE;
   CDoc *doc2;
-  if (!doc && !(doc=DocPut) || doc->doc_signature!=DOC_SIGNATURE_VAL)
+  U8 *buf;
+  if (!FilesFindMatch(filename,FILEMASK_TXT))
     return FALSE;
-  if (FilesFindMatch(filename,FILEMASK_TXT)) {
+  if (doc || (doc=DocPut)) {
+    if (doc->doc_signature!=DOC_SIGNATURE_VAL)
+      return FALSE;
     doc2=DocRead(filename);
     DocInsDoc(doc,doc2);
     if (IsRaw)
       DocDump(doc2,100000);
     DocDel(doc2);
+    DocPrint(doc,"%h*c",trailing_new_lines,'\n');
     res=TRUE;
-  } else if (FilesFindMatch(filename,"*.GR*")) {
-    DocGR(doc,filename);
+  } else if (buf=FileRead(filename)) {
+//The terminal shows the text of the DolDoc cmds in it.
+    "%s%h*c",buf,trailing_new_lines,'\n';
+    Free(buf);
     res=TRUE;
   }
-  if (res)
-    DocPrint(doc,"%h*c",trailing_new_lines,'\n');
   return res;
 }
 
-#help_index "Graphics/GR Files;"\
-	"File/Cmd Line (Typically);DolDoc/Cmd Line (Typically);"\
+#help_index "File/Cmd Line (Typically);DolDoc/Cmd Line (Typically);"\
 	"StdOut;Cmd Line (Typically)"
 public Bool Type(U8 *filename,I64 trailing_new_lines=1)
-{//Output txt or graphic file to command line.
+{//Output a text file to the command line.
   return DocType(,filename,trailing_new_lines);
 }
 

@@ -22,8 +22,8 @@ machinery between a program and the hardware, and the whole system fits in one p
   +--------------------------------------------------------------+
   |  Home (~/)       start-up files: HomeSys, HomeKeyPlugIns     |  JIT at boot
   +--------------------------------------------------------------+
-  |  Anokos layer    src/Anokos: DolDoc, windows, graphics,      |  JIT at boot
-  |  ("Adam")        file manager, the Anokos terminal ...       |  (StartOS.TC)
+  |  Anokos layer    src/Anokos: DolDoc, the Anokos terminal,    |  JIT at boot
+  |  ("Adam")        file utilities, debugger tools ...          |  (StartOS.TC)
   +--------------------------------------------------------------+
   |  Compiler        src/Compiler -> Compiler.BIN                |  AOT, loaded by
   |                  lexer, parser, optimizer, x86-64/ARM64 code |  the kernel
@@ -36,15 +36,18 @@ machinery between a program and the hardware, and the whole system fits in one p
 ```
 
 - **Kernel** (`src/Kernel`). Boot code, memory, tasks and the scheduler, interrupts, keyboard and
-  mouse, the text/framebuffer console, block devices and file systems, hash tables (symbol
+  mouse, the raw console (framebuffer or VGA text mode), block devices and file systems, hash tables (symbol
   tables), the binary loader and a small debugger. It's compiled to `Kernel.BIN.C`, which the boot
   loader puts in memory. See [Booting](boot.md).
 - **Compiler** (`src/Compiler`). The TerryC compiler and assembler. The kernel loads
   `Compiler.BIN` during boot, after which source code can be compiled and run. See
   [The compiler](compiler.md).
 - **Anokos layer** (`src/Anokos`, called "Adam" in TempleOS). Everything else a user sees:
-  DolDoc (the document format used for text, help and source files), the window manager,
-  graphics, menus, the file manager, autocomplete, and the Anokos terminal. `src/StartOS.TC` runs
+  DolDoc (the document format used for text, help and source files), file and disk utilities,
+  the registry, autocomplete word lists, debugger reports, and the Anokos terminal. There are no
+  windows, no graphics and no sound: TempleOS's graphics library, window manager, editor and sound
+  engine were removed in Starved Rock 1.0.0, to be replaced by GPU and audio drivers and a new
+  desktop. `src/StartOS.TC` runs
   at boot in the Adam task and compiles this layer from source with `#include
   "/Anokos/MakeAnokos"`.
 - **Home** (`~` in paths, `/Home` on the boot drive). Start-up files included by
@@ -76,14 +79,13 @@ safe to use; for example, output goes to the raw console until a document system
 | Flag | Set when |
 | --- | --- |
 | `RLf_16MEG_ADAM_HEAP_CTRL` | Adam's heap works (very early) |
-| `RLf_VBE` | a VBE framebuffer was set up (the Anokos terminal needs it) |
+| `RLf_VBE` | a VBE framebuffer was set up (without it the screen is in 80x25 VGA text mode) |
 | `RLf_RAW` | the raw console can print |
 | `RLf_INTERRUPTS` | interrupts are on |
 | `RLf_BLKDEV` | drives are mounted |
 | `RLf_MP` | the other CPU cores are running |
 | `RLf_COMPILER` | the compiler is loaded |
 | `RLf_DOC` | DolDoc is loaded (from `MakeAnokos`) |
-| `RLf_WINMGR` | the window manager runs (only without a framebuffer) |
 | `RLf_REGISTRY` | the registry is read |
 | `RLf_HOME` | Home files are next |
 | `RLf_ADAM_SERVER` | boot is finished; Adam serves jobs |
@@ -120,7 +122,7 @@ The full list is in `src/Kernel/KernelA.TH` (search for `RLf_`).
 - **Source is the interface.** Programs are kept as source and compiled when run; the command line
   is the compiler (on x86-64, every line you type is TerryC).
 - **Files are documents.** Source files are DolDoc: a literal `$` is written `$$`, and some files
-  carry binary sprite data after the text. See [The TerryC language](language.md).
+  carry binary sprite data after the text (kept as data; Anokos doesn't draw sprites). See [The TerryC language](language.md).
 - **Mostly cooperative.** Tasks give up the CPU by calling `Yield`, `Sleep` or a blocking
   function. See [Tasks and scheduling](tasks.md) for exactly when the timer switches tasks.
 - **Two architectures, one tree.** The ARM64 port converts the same kernel source. x86-only parts

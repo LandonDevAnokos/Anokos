@@ -114,11 +114,13 @@ turned into a `throw` instead (`IntDivZero`).
    other task runs while you're in the debugger, and nothing disturbs the saved context.
 2. Remembers the focus task in `dbg.focus_task`. For `I_BPT` it backs `rip` up by one byte so it
    points at the breakpoint.
-3. Switches to raw output (below) and prints the task's title, the fault number and name, the
-   error code, `RIP` and `RSP`, and for a page fault the faulting address from CR2.
-4. Sets debug mode (`DbgMode(ON)`) and calls `Fault3`.
+3. Switches to raw output (below) and sets debug mode (`DbgMode(ON)`), which makes the Anokos
+   terminal pass output on to the raw console. Debug mode has to come first, or the first lines
+   go to the terminal instead.
+4. Prints the task's title, the fault number and name, the error code, `RIP` and `RSP`, and for
+   a page fault the faulting address from CR2, and calls `Fault3`.
 
-`Fault3` prints the debugger banner, beeps, prints the `Dbg`/`Panic` message if there is one,
+`Fault3` prints the debugger banner, prints the `Dbg`/`Panic` message if there is one,
 prints a `CallerRep` stack trace for a panic, and calls `Dbg2`. `Dbg2` makes the task the focus
 and runs `UserTaskCont`: a normal TerryC command line, in the task that faulted.
 
@@ -184,20 +186,21 @@ TerryC functions keep a standard `RBP` frame chain, and the trace functions walk
 
 ## Raw output
 
-While debugging, normal output can't be trusted: the window manager isn't running (single-user
-mode) and the document code may be what crashed. So the debugger prints in raw mode.
+While debugging, normal output can't be trusted: the terminal's pump task isn't running
+(single-user mode, interrupts off) and the code that crashed may be the terminal or DolDoc. So the
+debugger prints in raw mode.
 
 `Raw(ON)` clears the current task's `DISPLAYf_NOT_RAW` flag, and `IsRaw()` tests it. In raw
 mode the raw put-key handlers in the KeyDev chain (`KDRawPutKey`, `KDRawPutS` in `KeyDev.TC`)
 send every character to `RawPutChar` in
 [Display.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Display.TC), which
-draws straight into the framebuffer (or VGA text memory), bypassing windows and DolDoc.
+draws straight into the framebuffer (or VGA text memory), bypassing the terminal and DolDoc.
 `text.raw_flags` controls the details. `RWF_SHOW_DOLLAR`, which the debugger sets, prints DolDoc
 `$` codes as plain text instead of hiding them.
 
 `RawPrint(mS,fmt,...)` prints in raw mode and then busy-waits, so a message can be seen even when
 nothing else works. `RawD` and `RawDm` do the same for memory dumps. They're useful when
-debugging the kernel itself: a comment in `KMain` says to debug with `Snd` and `Busy` before
+debugging the kernel itself: a comment in `KMain` says to debug with `Busy` before
 `RLf_RAW` is set early in boot, and with `RawPrint` after.
 
 ## Faults on other cores

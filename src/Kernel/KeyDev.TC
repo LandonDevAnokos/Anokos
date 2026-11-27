@@ -138,9 +138,10 @@ U0 CtrlAltC(I64)
 U0 CtrlAltD(I64)
 {
   if (!IsDbgMode) {
-    if (Fs==Gs->idle_task)
-      BptS(sys_winmgr_task->rip,sys_winmgr_task);
-    else
+    if (Fs==Gs->idle_task) {
+      if (TaskValidate(sys_focus_task))
+	BptS(sys_focus_task->rip,sys_focus_task);
+    } else
       BptS(*keydev.ctrl_alt_ret_addr);
   }
 }
@@ -150,24 +151,9 @@ U0 CtrlAltF(I64)
   SwapI64(&text.font,&text.aux_font);
 }
 
-U0 CtrlAltM(I64)
-{
-  Mute(!IsMute);
-}
-
 U0 CtrlAltN(I64)
 {
   LBts(sys_ctrl_alt_flags,CTRL_ALT_TAB);
-}
-
-U0 CtrlAltT(I64)
-{
-  User;
-}
-
-U0 CtrlAltV(I64)
-{
-  VGAFlush;
 }
 
 U0 CtrlAltX(I64)
@@ -211,9 +197,6 @@ U0 KeyDevInit()
   CtrlAltCBSet('C',&CtrlAltC,"Cmd/Break Execution",,TRUE);
   CtrlAltCBSet('D',&CtrlAltD,"Cmd/Enter Debugger",,TRUE);
   CtrlAltCBSet('F',&CtrlAltF,"Cmd/Toggle Aux Font");
-  CtrlAltCBSet('M',&CtrlAltM,"Cmd/Toggle Mute");
   CtrlAltCBSet('N',&CtrlAltN,"Cmd/Next Focus Task",,TRUE);
-  CtrlAltCBSet('T',&CtrlAltT,"Cmd/Terminal Window");
-  CtrlAltCBSet('V',&CtrlAltV,"Cmd/VGA Flush",,TRUE);
   CtrlAltCBSet('X',&CtrlAltX,"Cmd/Kill Focused Task",,TRUE);
 }

@@ -17,7 +17,7 @@ public U0 InGetStr(U8 *st)
 	st2=Char2KeyName(*st);
 	StrPrint(buf,"Press the $$GREEN$$<%s>$$FG$$ key.",st2);
 	Free(st2);
-	PopUpOk(buf);
+	"%s\n",buf;
       }
     }
   }
@@ -48,7 +48,7 @@ public U0 InGetKey(I64 scan_code,I64 sc_mask=0xFF|SCF_SHIFT|SCF_CTRL|SCF_ALT)
 	st=ScanCode2KeyName(scan_code);
 	StrPrint(buf,"Press the $$GREEN$$<%s>$$FG$$ key",st);
 	Free(st);
-	PopUpOk(buf);
+	"%s\n",buf;
       }
     }
   } while (sc&sc_mask!=scan_code&sc_mask);
@@ -79,7 +79,7 @@ public I64 InGetChar(...)
 	else
 	  CatPrint(buf,", ");
       }
-      PopUpOk(buf);
+      "%s\n",buf;
     }
   }
 }
@@ -105,36 +105,3 @@ public I64 InUntilChar(...)
   }
 }
 
-public Bool InView()
-{//Let user type until <ESC> or <SHIFT-ESC>.
-  Bool res=View;
-  DocBottom;
-  return res;
-}
-
-#help_index "InFile;Help System/Training;Mouse"
-I64 in_plot_l,in_plot_r;
-
-Bool InSetMsPlot(I64 mS,I64 x,I64 y,I64 z)
-{
-  MsSet(x,y,z,in_plot_l,in_plot_r);
-  Sleep(mS);
-  return TRUE;
-}
-
-public U0 InSetMs(I64 mS=7,I64 x=I64_MAX,I64 y=I64_MAX,I64 z=I64_MAX,
-		I64 l=I64_MAX,I64 r=I64_MAX)
-{//Move mouse to spot at certain speed.
-  if (!(0<=x<GR_WIDTH))
-    x=ms.pos.x;
-  if (!(0<=y<GR_HEIGHT))
-    y=ms.pos.y;
-  if (z==I64_MAX)
-    z=ms.pos.z;
-  if (!(FALSE<=l<=TRUE))
-    l=ms.lb;
-  if (!(FALSE<=r<=TRUE))
-    r=ms.rb;
-  in_plot_l=l; in_plot_r=r;
-  Line(mS,ms.pos.x,ms.pos.y,ms.pos.z,x,y,z,&InSetMsPlot);
-}

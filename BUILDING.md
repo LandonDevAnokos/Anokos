@@ -59,13 +59,13 @@ just-in-time at boot, so changes there only need stage 2.
 
 At boot the kernel asks the video BIOS (VBE) for the monitor's native resolution (from its EDID)
 and picks the largest 32-bit linear-framebuffer mode that fits. Without EDID it uses the largest
-mode up to 1920x1080, and if there is no such mode it falls back to the old 640x480 TempleOS
-desktop.
+mode up to 1920x1080, and if there is no such mode the terminal runs in 80x25 VGA text mode.
 
-The terminal runs the TerryC command line: type statements such as `Dir;` or `Cd("/Demo");`.
+The terminal runs the TerryC command line: type statements such as `Dir;` or `Cd("/Kernel");`.
 It supports line editing (arrows, Home/End, Delete), command history (Up/Down), `Cls;` or Ctrl+L
-to clear, and Ctrl+Alt+C to stop a running command. Programs that need the TempleOS window manager
-(the editor, graphics demos) don't work in the terminal yet.
+to clear, and Ctrl+Alt+C to stop a running command. Anokos has no windows, graphics, sound or text
+editor: TempleOS's were removed in Starved Rock 1.0.0, to be replaced by GPU and audio drivers and
+a new desktop. `Man("Dir");` and `Ed("file")` print source lines instead of opening an editor.
 
 ## TerryC
 

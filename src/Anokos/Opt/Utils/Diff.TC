@@ -7,18 +7,24 @@
 #define DS_ABORT_FILE	4
 
 I64 PopUpDiffMenu()
-{
-  I64 i;
-  CDoc *doc=DocNew;
-  DocPrint(doc,"$$CM+LX,2,4$$$$FG$$$$BT,\"USE FILE1\",LE=DS_USE_FILE1$$"
-	"$$CM+LX,24,0$$$$CYAN$$$$BT,\"USE FILE2\",LE=DS_USE_FILE2$$"
-	"$$CM+LX,2,4$$$$FG$$$$BT,\"REMAINDER ALL FILE1\",LE=DS_REMAINDER_1$$"
-	"$$CM+LX,24,0$$$$CYAN$$$$BT,\"REMAINDER ALL FILE2\",LE=DS_REMAINDER_2$$"
-	"$$CM+LX,2,4$$$$FG$$$$BT,\"ABORT FILE\",LE=DS_ABORT_FILE$$"
-	"$$CM+LX,24,0$$$$FG$$$$BT,\"ABORT ALL FILES\",LE=DOCM_CANCEL$$\n");
-  i=PopUpMenu(doc);
-  DocDel(doc);
-  return i;
+{//Ask which side to keep.
+  I64 ch;
+  "$$GREEN$$1$$FG$$:Use file1 $$GREEN$$2$$FG$$:Use file2 "
+	"$$GREEN$$A$$FG$$:Remainder all file1 $$GREEN$$B$$FG$$:Remainder all file2\n"
+	"$$GREEN$$X$$FG$$:Abort file $$GREEN$$Esc$$FG$$:Abort all files\n";
+  while (TRUE) {
+    ch=ToUpper(GetChar(,FALSE));
+    switch (ch) {
+      case '1': return DS_USE_FILE1;
+      case '2': return DS_USE_FILE2;
+      case 'A': return DS_REMAINDER_1;
+      case 'B': return DS_REMAINDER_2;
+      case 'X': return DS_ABORT_FILE;
+      case CH_ESC:
+      case CH_SHIFT_ESC:
+	return DOCM_CANCEL;
+    }
+  }
 }
 
 I64 DiffEntriesCompare(CDocEntry *doc_e1,CDocEntry *doc_e2)

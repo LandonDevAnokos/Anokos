@@ -1,23 +1,26 @@
 # The Anokos terminal
 
 Anokos boots into a full-screen, black-and-white text terminal drawn straight onto the
-framebuffer at the display's native resolution. It replaces the TempleOS desktop (window
-manager, wallpaper and DolDoc terminal windows). The command line is still the TerryC compiler;
-only the screen and the line editor are new. The code is
+framebuffer at the display's native resolution, or into 80x25 VGA text mode when there is no
+framebuffer. It is the only user interface: the TempleOS desktop (window manager, wallpaper, DolDoc
+terminal windows and editor) and its graphics library were removed in Starved Rock 1.0.0. The
+command line is still the TerryC compiler; only the screen and the line editor are new. The code is
 [src/Anokos/Term.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/Term.TC).
 
 ## When it starts
 
-`src/StartOS.TC` calls `AnoTermStart` as its last step. `AnoTermStart` does nothing unless the
-kernel got a VBE linear framebuffer (`RLf_VBE` in `sys_run_level`, see [Booting](boot.md)).
-Without one, StartOS has already started the TempleOS window manager instead, and the system
-looks like TempleOS.
+`src/StartOS.TC` calls `AnoTermStart` as its last step. With a VBE linear framebuffer
+(`RLf_VBE` in `sys_run_level`, see [Booting](boot.md)) the terminal draws on it. Without one the
+kernel has put the screen in 80x25 VGA text mode, and the terminal uses that (`term.text_mode`).
 
 `AnoTermStart`:
 
-1. sizes the text grid from the kernel's `vbe` globals: `term.cols=vbe.cols`,
-   `term.rows=vbe.rows` (the kernel picks `vbe.scale` so text stays readable on large screens);
-2. allocates the character grid (`term.chars`), a dirty flag per row and a one-line pixel buffer;
+1. sizes the text grid: from the kernel's `vbe` globals on the framebuffer (`term.cols=vbe.cols`,
+   `term.rows=vbe.rows`; the kernel picks `vbe.scale` so text stays readable on large screens), or
+   from `text.cols` and `text.rows` (80x25) in text mode, where it also hides the VGA hardware
+   cursor;
+2. allocates the character grid (`term.chars`), a dirty flag per row and, on the framebuffer, a
+   one-line pixel buffer;
 3. replaces the line editor: `fp_getstr2=&AnoGetStr2`, so every `GetStr` (including the command
    line) uses the terminal's editor;
 4. hooks output with `KeyDevAdd(&AnoTermPutKey,&AnoTermPutS,TERM_PRIORITY,FALSE)`;
@@ -31,7 +34,9 @@ keyboard-device chain, a list of handlers ordered by priority (see
 the input filter, before the raw console. They return `TRUE` (output consumed) while
 `TermOwnsOutput` is true, that is while the terminal is active and the system isn't in debug mode.
 In debug mode output falls through to the raw console, so the debugger still works, and the
-terminal redraws everything afterwards.
+terminal redraws everything afterwards. The debugger runs with interrupts off, so the pump task
+may never see debug mode; it also redraws everything whenever the raw console's cursor
+(`text.raw_col`) has moved since it last drew.
 
 `TermPutChar` handles one character with the terminal lock held:
 
@@ -50,6 +55,11 @@ rows with `TermDrawRow`, which renders each character from the kernel font (`tex
 by `vbe.scale`, into a one-line pixel buffer and copies that line to the framebuffer (`vbe.fb`,
 `vbe.pitch`) `vbe.scale` times. The cursor is an inverted cell.
 
+In text mode `TermDrawRowText` copies the row into VGA text memory (`text.vga_text_alias`, two
+bytes per cell: the character and an attribute). Text is white on black (`TERM_TEXT_ATTR`) and
+the cursor cell is black on light gray (`TERM_TEXT_ATTR_CURSOR`). The VGA card draws the glyphs
+with its own font.
+
 While output is streaming, `TermMaybeRender` redraws at most `TERM_FPS` (30) times a second; the
 pump task flushes the rest as soon as the printing task yields. This keeps big outputs fast.
 
@@ -58,14 +68,16 @@ pump task flushes the rest as soon as the printing task yields. This keeps big o
 The Term Pump task loops every 15 ms:
 
 ```
+  TaskKillDying            free tasks that died on core 0 (after boot)
   KbdMsHndlr(FALSE,FALSE)  turn keyboard bytes into scan codes
   KbdMsgsQue               send MSG_KEY_DOWN/UP to sys_focus_task
   blink the cursor every TERM_BLINK (0.5 s), render dirty rows
   Sleep(15)
 ```
 
-If the focus task has died, focus goes back to the Terminal task. Without the window manager,
-this task is what feeds the keyboard to programs.
+If the focus task has died, focus goes back to the Terminal task. There is no window manager,
+so this task is what feeds the keyboard to programs and frees dead tasks on core 0 (other cores'
+Seth tasks free their own).
 
 ## The line editor
 
@@ -98,11 +110,13 @@ while (TRUE)
 (`CCF_CMD_LINE|CCF_PMT`). Whenever the lexer needs more input, `CmdLinePmt` (in
 `src/Compiler/CMisc.TC`) prints the current directory and `>` and reads a line with `GetStr`,
 which is the terminal's editor. `ExeCmdLine` compiles and runs each statement as TerryC, the same
-as the TempleOS command line. So `Dir;`, `Cd("/Demo");` and `"%d\n",1+2;` all
+as the TempleOS command line. So `Dir;`, `Cd("/Kernel");` and `"%d\n",1+2;` all
 work, and any function in the system can be called by name. Ctrl+Alt+C stops a running command.
 
-Programs that need the TempleOS window manager (the editor, graphics demos) don't work in the
-terminal yet.
+There is no text editor, graphics or sound. `Ed`, `Man`, `E` and `Fix` print the source lines at
+their target instead of opening an editor (`Ed` in `src/Anokos/DolDoc/DocLink.TC`), `Type` prints
+a file, and `DocForm` asks for each field on its own line. TempleOS programs that draw (the
+`Examples/Graphics` folder in the repository) don't run on Anokos.
 
 ## On ARM64
 
@@ -118,11 +132,13 @@ compiler on ARM64 yet to load it from StartOS. Differences, all in `#ifdef ARCH_
 - The keyboard is the serial console: `src/Kernel/Arm64/Keyboard.TC` turns its bytes into PS/2
   scan codes, so the pump task and line editor work unchanged.
 - The framebuffer comes from ramfb (QEMU virt) or the VideoCore mailbox (Raspberry Pi), see
-  [ARM64](arm64.md). With no framebuffer, the same shell runs on the serial console alone.
+  [ARM64](arm64.md). With no framebuffer `AnoTermStart` returns at once (there is no VGA text
+  mode), and the same shell runs on the serial console alone.
 
 ## Changing it
 
-- Colors: `term.fg` and `term.bg` (0x00RRGGBB) are set in `AnoTermStart`.
+- Colors: `term.fg` and `term.bg` (0x00RRGGBB) are set in `AnoTermStart`; in text mode,
+  `TERM_TEXT_ATTR` and `TERM_TEXT_ATTR_CURSOR`.
 - Text size: `vbe.scale` is set where the framebuffer is set up (`SysGrInit` in
   `src/Kernel/KMain.TC`; `ArmVideoInit` on ARM64).
 - New editor keys: add a case to the `switch (sc.u8[0])` (scan codes) or `switch (ch)` (ASCII)

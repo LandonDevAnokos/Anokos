@@ -40,7 +40,7 @@ U0 EdLiteUpdate(CLine *head,CLine *cur_line,I64 cur_col,I64 line_start_col)
 	}
 	k=k2;
       }
-      if (j<text.cols)
+      if (j<text.cols && i<text.rows-1)
 	'\n';
       tmpl=tmpl->next;
     } else {
@@ -48,7 +48,8 @@ U0 EdLiteUpdate(CLine *head,CLine *cur_line,I64 cur_col,I64 line_start_col)
 	'<EOF>';
 	done_eof=TRUE;
       }
-      '\n';
+      if (i<text.rows-1)
+	'\n';
     }
   }
   text.raw_col=text.cols*cursor_row+cursor_col-line_start_col;

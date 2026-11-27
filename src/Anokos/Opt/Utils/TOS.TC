@@ -3,10 +3,7 @@
 U0 TOSStaffIns()
 {//Completes TOS install from TOS_Staff.ISO
   SettingsPush; //See $LK,"SettingsPush",A="MN:SettingsPush"$
-  AutoComplete;
-  WinBorder;
-  WinMax;
-  DocClear;
+  "$$CL$$";
   "$$PURPLE$$$$TX+CX,\"Complete TOS install from TOS_Staff.ISO\"$$$$FG$$\n\n\n\n";
   InsRereg;
 
@@ -36,10 +33,7 @@ U0 TOSStaffIns()
 public U0 TOSStdIns()
 {//Completes TOS install from TOS_Distro.ISO
   SettingsPush; //See $LK,"SettingsPush",A="MN:SettingsPush"$
-  AutoComplete;
-  WinBorder;
-  WinMax;
-  DocClear;
+  "$$CL$$";
   "$$PURPLE$$$$TX+CX,\"Complete TOS install from TOS_Distro.ISO\"$$$$FG$$\n\n\n\n";
   InsRereg;
 
