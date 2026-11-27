@@ -67,18 +67,29 @@ U8 *HelpIndexStr(U8 **_ptr,U8 *idx)
   return NULL;
 }
 
-U8 *HelpComment(CTask *task,CHash *tmph,U8 *_src_link)
-{
-  CDoc *doc;
+U8 *HelpComment(CHash *tmph,U8 *src_link)
+{//The comment at a symbol's definition. (Reads the source file.)
+  CDoc *doc=NULL;
   CDocEntry *doc_e;
-  U8 *res=NULL,*ptr,*ptr2,*src_link=StrNew(_src_link);
+  U8 *res=NULL,*ptr,*ptr2,*filename=NULL,*needle_str=NULL;
+  I64 num=1;
 
-  if (*src_link=='F' && src_link[2]==':')
-    *src_link='P';
-  XTalkWait(task,"Ed(0x%X,DOF_DONT_WINMGR_SYNC|DOF_DONT_SHOW);\n",src_link);
-  Free(src_link);
-
-  doc=DocPut(task);
+  switch (EdLinkCvt(src_link,&filename,&needle_str,&num,EDF_BAIL)) {
+    case LK_FILE_LINE:
+    case LK_PLAIN_LINE:
+      doc=DocRead(filename,DOCF_PLAIN_TEXT|DOCF_NO_CURSOR);
+      DocGoToLine(doc,num);
+      break;
+    case LK_FILE_FIND:
+    case LK_PLAIN_FIND:
+      doc=DocRead(filename,DOCF_PLAIN_TEXT|DOCF_NO_CURSOR);
+      DocFind(doc,,needle_str,num);
+      break;
+  }
+  Free(filename);
+  Free(needle_str);
+  if (!doc)
+    return NULL;
   doc_e=doc->cur_entry;
   if (tmph->type&HTT_FUN) {
     if (Bt(&tmph(CHashFun *)->flags,Ff__EXTERN) ||
@@ -118,7 +129,7 @@ U8 *HelpComment(CTask *task,CHash *tmph,U8 *_src_link)
       doc_e=doc_e->next;
     }
   }
-  XTalkWait(task,"%c",CH_SHIFT_ESC);
+  DocDel(doc);
   if (res) {
     ptr=MStrUtil(res,SUF_REM_TRAILING|SUF_REM_LEADING|SUF_SINGLE_SPACE);
     Free(res);
@@ -159,7 +170,6 @@ U8 *idx=NULL,CDoc *doc=NULL)
   I64 cnt,i,j,k,f=0;
   U8 buf[512],*last_idx=StrNew(""),*cur_idx,*comment;
   Bool recurse,publics,map;
-  CTask *task;
 
   ScanFlags(&f,Define("ST_FILE_UTIL_FLAGS"),"+r");
   ScanFlags(&f,Define("ST_FILE_UTIL_FLAGS"),fu_flags);
@@ -170,13 +180,6 @@ U8 *idx=NULL,CDoc *doc=NULL)
   map	 =Bt(&f,FUf_MAP);
 
   if (!h) h=Fs->hash_table;
-
-  if (idx) {
-    task=User;
-    TaskWait(task);
-    LBtr(&task->display_flags,DISPLAYf_SHOW);
-  } else
-    task=NULL;
 
   cnt=0;
   table=h;
@@ -261,7 +264,7 @@ U8 *idx=NULL,CDoc *doc=NULL)
 	DocPrint(doc,"$$LK,\"%-20s\",A=\"%s\"$$",
 	      ptr->str,ptr(CHashSrcSym *)->src_link);
 	if (idx)
-	  comment=HelpComment(task,ptr,ptr(CHashSrcSym *)->src_link);
+	  comment=HelpComment(ptr,ptr(CHashSrcSym *)->src_link);
       } else
 	DocPrint(doc,"%-20s",ptr->str);
 
@@ -319,7 +322,6 @@ wh_done:
       DocRecalc(doc);
   }
   Free(last_idx);
-  Kill(task);
 }
 
 #help_index "Info;Hash;Cmd Line (Typically)"

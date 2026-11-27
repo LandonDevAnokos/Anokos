@@ -782,7 +782,6 @@ rc_adjust_xy:
 	  tmpb->tag=StrNew(doc_e->tag,mem_task);
 	break;
       case DOCT_SONG: //Kept as data. Anokos has no sound.
-	doc->flags|=DOCF_HAS_SONG;
 	break;
       case DOCT_HTML_CODE:
 	if (recalc_flags&RECALCF_TO_HTML &&
@@ -971,8 +970,6 @@ rc_skip:
     doc->old_cur_entry=doc->cur_entry;
     doc->old_cur_col=doc->cur_col;
   }
-  if (doc->flags & DOCF_HAS_SONG)
-    LBts(&win_task->task_flags,TASKf_HAS_SONG);
   i=num_entries-doc->max_entries;
   if (next_clear_found) {
     DocDelToEntry(doc,next_clear_found,clear_holds);

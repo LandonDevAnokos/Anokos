@@ -269,3 +269,57 @@ public U8 *DocLinkFile(U8 *link_st,CTask *mem_task=NULL)
   }
   return res;
 }
+
+#define ED_VIEW_LINES	24
+
+public Bool Ed(U8 *link_st,I64 edf_dof_flags=0)
+{//Show the target of a file or $LK,"link",A="MN:LK_FILE"$ on the terminal.
+//Anokos has no text editor yet (the TempleOS one drew with the removed
+  //graphics library), so this prints the lines at the target.  $LK,"E",A="MN:E"$(),
+  //$LK,"Man",A="MN:Man"$() and $LK,"Fix",A="MN:Fix"$() call it.  In the debugger they use $LK,"EdLite",A="MN:EdLite"$().
+  U8 *filename=NULL,*needle_str=NULL;
+  I64 type,num=1,i;
+  CDoc *doc;
+  CDocEntry *doc_e;
+  Bool res=FALSE;
+  no_warn edf_dof_flags;
+  type=EdLinkCvt(link_st,&filename,&needle_str,&num,EDF_BAIL);
+  if (type<0 || type==LK_DEF || type==LK_HELP_INDEX ||
+	LK_DOC<=type<=LK_DOC_LINE || !filename ||
+	!FileFind(filename,,FUF_JUST_FILES|FUF_Z_OR_NOT_Z)) {
+    "Can't show: %s\n",link_st;
+    goto ed_done;
+  }
+  if (type==LK_FILE_ANCHOR)
+    doc=DocRead(filename,DOCF_NO_CURSOR);
+  else
+    doc=DocRead(filename,DOCF_PLAIN_TEXT|DOCF_NO_CURSOR);
+  switch (type) {
+    case LK_FILE_LINE:
+    case LK_PLAIN_LINE:
+      res=DocGoToLine(doc,num);
+      break;
+    case LK_FILE_ANCHOR:
+      res=DocAnchorFind(doc,needle_str);
+      break;
+    case LK_FILE_FIND:
+    case LK_PLAIN_FIND:
+      res=DocFind(doc,,needle_str,num);
+      break;
+    default:
+      DocTop(doc);
+      res=TRUE;
+  }
+  doc_e=doc->cur_entry;
+  while (doc_e->last!=doc && doc_e->last->type_u8!=DOCT_NEW_LINE)
+    doc_e=doc_e->last;
+  "$$LK,\"%s,%d\",A=\"FL:%s,%d\"$$\n",
+	filename,doc_e->y+1,filename,doc_e->y+1;
+  for (i=0;i<ED_VIEW_LINES && doc_e!=doc;i++)
+    doc_e=DocPutLine(doc,doc_e);
+  DocDel(doc);
+ed_done:
+  Free(filename);
+  Free(needle_str);
+  return res;
+}

@@ -236,8 +236,11 @@ U0 DocFormAsk(CDoc *doc,CDocEntry *doc_e)
       Free(st);
     }
   } else if (doc_e->type_u8==DOCT_DATA) {
-    "%s",doc_e->tag;
-    "\n  New value (Enter keeps it):";
+    lbl=StrNew(doc_e->tag);
+    if (doc_e->de_flags & DOCEF_HAS_TERMINATOR && *lbl)
+      lbl[StrLen(lbl)-1]=0; //The '_' an editor showed at the end
+    "%s\n  New value (Enter keeps it):",lbl;
+    Free(lbl);
     st=GetStr;
     if (*st) {
       lbl=doc_e->tag;

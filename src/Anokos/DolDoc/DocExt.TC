@@ -4,3 +4,4 @@ extern U0 DocLoad(CDoc *doc,U8 *src2,I64 size);
 extern CDocEntry *DocPutS(CDoc *doc,U8 *st);
 extern U8 *DocSave(CDoc *doc,I64 *_size=NULL);
 extern U0 DocFormBwd(CDoc *doc,Bool giveup=FALSE);
+extern CDocEntry *DocPutLine(CDoc *doc=NULL,CDocEntry *doc_e);
