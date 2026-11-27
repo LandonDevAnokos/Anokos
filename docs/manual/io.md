@@ -5,6 +5,9 @@ chain of output hooks (the "KeyDev" chain); whichever hook claims it draws it. K
 runs the other way: an IRQ handler stores raw PS/2 bytes, a polling step turns them into
 64-bit scan codes, and those are posted as `MSG_KEY_DOWN`/`MSG_KEY_UP` messages to the task
 that has the focus. This page follows both paths, plus the mouse and the raw console.
+The device drivers here (the raw console, the PS/2 keyboard and mouse, and their ARM64
+versions) are in `src/Drivers`; at boot the driver model records them as `vbe-fb` or `vga-text`,
+`ps2-kbd` and `ps2-mouse` (see [Drivers](drivers.md)).
 
 ## The big picture
 

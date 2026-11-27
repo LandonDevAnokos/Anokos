@@ -16,10 +16,11 @@ and only the x86-specific parts get ARM64 versions.
 | Memory: block pools, heaps, MAlloc/Free, RAM from the device tree or Pi mailbox | Working |
 | Tasks: Adam task, Spawn, Yield/Sleep, task exit, try/catch/throw | Working (one core) |
 | Interrupts: IRQ entry, GICv2 (virt, Pi 4/5), BCM2836 local intc (Pi 3), timer IRQ at 1000 Hz, idle WFI | Working |
+| Driver model: the board's devices and drivers (`src/Drivers/Arm64/Platform.TC`), shell command `DrvrRep` | New in Starved Rock 1.0.0; needs a boot test on virt, rpi3, rpi4 |
 | Framebuffer: ramfb (virt), VideoCore mailbox (Pi), kernel `vbe` console | Working |
 | Anokos terminal (`src/Anokos/Term.TC`) in the kernel, with built-in commands | Working |
 | Keyboard: the serial console, through the x86 PS/2 scan code path | Working |
-| Kernel files in the ARM64 build | All of `Kernel.PRJ` except PCIBIOS and the IDE driver (see the checklist), plus `Anokos/Term` |
+| Kernel files in the ARM64 build | All of `Kernel.PRJ` except the PCI, ACPI, SMBIOS, timer, power and IDE drivers (see the checklist), plus `Anokos/Term`. Drivers are in `src/Drivers`, the ARM64 ones in `src/Drivers/Arm64` |
 | Storage, virtio/USB input, more cores, faults into the debugger | Not started |
 | Compiler running *on* ARM64 (JIT) | Not started |
 
@@ -228,7 +229,7 @@ wrapped like this:
 
 ```
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/<file>"   //or a few lines inline
+#include "/Kernel/Arm64/<file>"   //or /Drivers/Arm64/<file> for a driver, or a few lines inline
 #else
 ...x86 asm or port I/O...
 #endif
@@ -250,11 +251,12 @@ ARM64 asm replacements keep the x86 labels, so the `_extern` declarations stay a
 | KExcept | try/catch asm | **Done:** `Arm64/KExcept` |
 | KTask | CallStkGrow asm, Spawn's start frame | **Done:** `CallStkGrow` doesn't grow the stack yet; tasks start via `ARM64_TASK_START` |
 | MultiProc | APIC, TSS, AP start-up | **Partly done:** single core; CPU structs, jobs and SpawnQue are shared |
-| KMisc, KDate, Display, KDbg | PIT, HPET, CMOS, VGA ports, CR2, `INT` | **Done:** generic timer for HPET, PL031 RTC (virt), serial `RawPutChar`, FAR_EL1, `ArmPanic` |
-| SerialDev/Keyboard, Mouse | 8042, PS/2 IRQs | **Done:** `Arm64/KbdCtrl`, `Arm64/Keyboard` (serial console as keyboard), `Arm64/MsHard`, `Arm64/Mouse`. Still to do: virtio-input, USB; Ctrl+Alt hot keys that need IRQ context |
-| BlkDev/DskATA, DskATAId | IDE | to do: `Arm64/Ata` has stand-ins; virtio-blk (virt), SD card (Pi) |
-| KInts | IDT, PIC, IRQ_TIMER | **Done:** `Arm64/KInts` and the IRQ path in `Arm64/KStart`. GICv2 or BCM2836 local intc; generic timer IRQ; `IntEntrySet` installs TerryC handlers. CPU faults still go to a crash report, not the debugger |
-| PCIBIOS | BIOS32 | to do: PCIe ECAM from the device tree (milestone 2) |
+| KMisc, KDate, Drivers/Video/Display, KDbg | PIT, HPET, CMOS, VGA ports, CR2, `INT` | **Done:** generic timer for HPET, PL031 RTC (virt, `Drivers/Arm64/RtcPL031`), serial `RawPutChar`, FAR_EL1, `ArmPanic` |
+| Drivers/Input/Keyboard, Mouse | 8042, PS/2 IRQs | **Done:** `Drivers/Arm64/KbdCtrl`, `Keyboard` (serial console as keyboard), `MsHard`, `Mouse`. Still to do: virtio-input, USB; Ctrl+Alt hot keys that need IRQ context |
+| Drivers/Storage/DskATA, DskATAId | IDE | to do: `Drivers/Arm64/Ata` has stand-ins; virtio-blk (virt), SD card (Pi) |
+| KInts | IDT, PIC, IRQ_TIMER | **Done:** `Arm64/KInts` and the IRQ path in `Arm64/KStart`. GICv2 or BCM2836 local intc (`Drivers/Arm64/IntCtrl`); generic timer IRQ; `IntEntrySet` installs TerryC handlers. CPU faults still go to a crash report, not the debugger |
+| Drivers/Bus/PCIBIOS, PCI | BIOS32, ports 0xCF8/0xCFC | to do: PCIe ECAM from the device tree (milestone 2); the ECAM code in `PCI.TC` can be reused |
+| Drivers/Firmware (ACPI, SMBIOS, HwDetect), Timer/Timers, Power | x86 firmware tables, PIT, ports | not in the ARM64 build; the board table (`Drivers/Arm64/Board`) plays their part |
 | KMain | VBE, PIT, devices | **Partly done:** `Arm64/KMain`, `Arm64/Video` (framebuffer); drives to do |
 | Anokos/Term (not kernel on x86) | `UserTaskCont` needs the compiler | **Done:** in the ARM64 kernel; built-in commands (`ArmShell`); output also on serial |
 | All other files | none | shared, in the ARM64 build |

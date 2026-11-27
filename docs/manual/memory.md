@@ -118,11 +118,15 @@ runs first thing in `KMain`. It picks a code heap limit from `BIOSTotalMem`:
 | 2 to 4 GiB | a quarter of it |
 | over 4 GiB | 2 GiB |
 
+The limit is then lowered to the end of the E820 type 1 (usable) range that holds 16 MiB, so the
+code heap never covers ACPI tables, ACPI NVS memory or reserved ranges. (TempleOS ran it up to the
+BIOS total; on a 2 GiB VirtualBox VM that is past the start of the ACPI tables at the top of RAM,
+and heap allocations overwrote the FADT and DSDT. Fixed in Starved Rock 1.0.0.)
+
 It adds 16 MiB up to that limit to `sys_code_bp` and sets `mem_heap_limit`. Then each E820 type 1
 range above the limit goes to the data pool. The first range becomes the pool itself
 (`BlkPoolInit`), and Adam's `data_heap` is switched to a new `CHeapCtrl` on it. Later ranges are
-added with `BlkPoolAdd`. Finally it sets `RLf_FULL_HEAPS`. The code pool part assumes RAM is
-contiguous from 16 MiB to the limit.
+added with `BlkPoolAdd`. Finally it sets `RLf_FULL_HEAPS`. Only type 1 ranges ever go into a pool.
 
 ### Allocating pags
 

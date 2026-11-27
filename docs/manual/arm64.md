@@ -21,7 +21,8 @@ shared file, an x86-only part is wrapped like this:
 ```
 
 The ARM64 version keeps the x86 labels and function names, so callers and `_extern`
-declarations don't change. Small differences are inline `#ifdef` blocks instead (for example
+declarations don't change. ARM64 versions of drivers are in `src/Drivers/Arm64/` and are
+included the same way (`#include "/Drivers/Arm64/Keyboard"`). Small differences are inline `#ifdef` blocks instead (for example
 `RawPutChar` in `src/Drivers/Video/Display.TC` also writes to the serial port). Files with nothing
 x86-specific are compiled unchanged; that's most of the kernel.
 
@@ -93,6 +94,11 @@ addresses, and how to reboot and power off.
 - **Tasks** (`Arm64/Sched.TC`): the context switch saves X0-X15, X29, SP and the resume PC in
   the same `CTask` slots x86 uses for RAX-R15, RBP, RSP and RIP. New tasks start at
   `ARM64_TASK_START`. See [Tasks](tasks.md).
+- **Drivers** (`src/Drivers/Arm64/`): the board table (`Board.TC`), the PL011 UART (`Serial.TC`),
+  the GICv2 and BCM2836 interrupt controllers (`IntCtrl.TC`), the PL031 clock (`RtcPL031.TC`),
+  the framebuffer (`Video.TC`), the serial keyboard and mouse stand-ins and the storage
+  stand-ins (`Ata.TC`). `Platform.TC` lists the board's devices in the driver model; the shell's
+  `DrvrRep` prints them. See [Drivers](drivers.md).
 - **Interrupts** (`Arm64/KInts.TC`): all IRQs enter one vector, `ARM64_IRQ`, which saves the
   interrupted task's registers on its stack and calls `ArmIrq`. That asks the interrupt controller
   which IRQ it is and calls the handler set with `IntEntrySet`. Handlers are ordinary TerryC

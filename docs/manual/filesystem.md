@@ -3,9 +3,11 @@
 Storage has three layers: a block device (`CBlkDev`, one disk or RAM disk or image file),
 drives on it (`CDrv`, one partition each, named by a letter `A`-`Z`), and a file system on
 each drive (RedSea, Anokos's own, or FAT32). Everything is in 512-byte blocks, read with
-polled ATA PIO, through one shared write-through block cache. The code is in
+polled ATA PIO, through one shared write-through block cache. The generic layers are in
 [src/Kernel/BlkDev/](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/BlkDev/),
-included in order by `MakeBlkDev.TC`.
+included in order by `MakeBlkDev.TC`, which also includes the drivers from
+[src/Drivers/](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/): `Storage/`
+(ATA/ATAPI, CD/DVD, the RAM disk) and `FileSys/` (RedSea, FAT32). See [Drivers](drivers.md).
 
 ## The layers
 
@@ -16,7 +18,7 @@ RedSeaFileRead ...      FAT32FileRead ...       FileSysRedSea, FileSysFAT
         |  clusters                              DskClus  (ClusRead, ClusAlloc)
 BlkRead(dv,buf,blk,cnt) / BlkWrite               DskBlk
         |  disk cache (DskCache), drive locks (DskDrv, DskBlkDev)
-RAM_dsk memcpy | ISO file (FBlkRead) | ATARBlks / ATAWBlks (DskATA)
+RAMDskRBlks (RAMDsk) | ISO file (FBlkRead) | ATARBlks / ATAWBlks (DskATA)
 ```
 
 Block numbers at the `BlkRead` level are absolute on the device. A drive covers
@@ -135,7 +137,9 @@ the wait loops (`ATAWaitNotBUSY`, `ATAWaitDRQ`) call `Yield` so other tasks run 
 [DskATAId.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Storage/DskATAId.TC)
 finds devices. `ATARep` looks for PCI IDE controllers (class `0x0101xx`), takes their port
 bases from BARs 0-3, falls back to the legacy ports `0x1F0`/`0x3F6` and `0x170`/`0x376`, and
-probes both units on each channel. `MountIDEAuto` mounts the first hard disk at
+probes both units on each channel. At boot the driver model binds the `ata` driver to the PCI IDE controller (or to the legacy
+channels when there is none), which only records the ports; mounting is unchanged.
+`MountIDEAuto` mounts the first hard disk at
 `blkdev.first_hd_drv_let` and the first CD/DVD at `blkdev.first_dvd_drv_let` (`C` and `T`).
 `BootDVDProbe` tells which CD/DVD the system booted from: it reads the boot image from the disc
 and compares the kernel's `compile_time` with the running kernel's.
