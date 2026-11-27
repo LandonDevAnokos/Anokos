@@ -130,7 +130,12 @@ def find(node, rel):
     return node
 
 
-def build(tree, out, base, kernel_rel):
+PUBLISHER_OFF = 314       # CISOPriDesc.publisher_id in the OS's ISO descriptor layout
+ANOKOS_PUBLISHER = "Anokos RedSea"      # what the Anokos kernel looks for (DskCDDVD.TC)
+STOCK_PUBLISHER = "TempleOS RedSea"     # what stock TempleOS looks for (stage-1 build disc)
+
+
+def build(tree, out, base, kernel_rel, publisher=ANOKOS_PUBLISHER):
     with open(base, "rb") as f:
         ref = f.read()
     root = scan(tree)
@@ -171,6 +176,8 @@ def build(tree, out, base, kernel_rel):
         struct.pack_into(">I", img, o + 84, total // 4)
         struct.pack_into("<I", img, o + 152, root.clus)
         struct.pack_into(">I", img, o + 156, root.clus)
+        # The kernel recognizes a RedSea disc by this publisher string.
+        img[o + PUBLISHER_OFF:o + PUBLISHER_OFF + 128] = publisher.encode("ascii").ljust(128, b"\0")
 
     # Stage-1 DVD loader: where the kernel lives
     k = find(root, kernel_rel)

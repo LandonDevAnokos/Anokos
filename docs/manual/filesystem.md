@@ -272,7 +272,7 @@ task's current directory, and each task can be in a different one.
 `FFB_NEXT_BLK` (continue from the last position). On FAT32 a non-contiguous `CFile` buffers one
 cluster in `f->clus_buf` and extends the chain as you write. On RedSea every `CFile` is
 contiguous, so pass `cnt` when creating one. `FClose` writes the buffer and updates the
-directory entry. `src/Demo/Dsk/DataBase.TC` is an example.
+directory entry. `Examples/Dsk/DataBase.TC` in the repository is an example.
 
 ## Compressed .Z files
 

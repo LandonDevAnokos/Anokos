@@ -50,7 +50,8 @@ machinery between a program and the hardware, and the whole system fits in one p
 - **Home** (`~` in paths, `/Home` on the boot drive). Start-up files included by
   `src/MakeHome.TC`: localization, key plug-ins, wrappers and `HomeSys`. A copy in `/Home`
   overrides the default in the root directory (`src/HomeSys.TC` and friends).
-- **Apps and demos** (`src/Apps`, `src/Demo`). Compiled when you run them.
+- **Apps** (`src/Apps`). Compiled when you run them. Programming examples that used to ship as
+  `/Demo` are now in the repository's `Examples/` folder and aren't part of the OS.
 
 ## Tasks, Adam and the symbol tables
 

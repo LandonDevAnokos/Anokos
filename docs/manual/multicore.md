@@ -130,7 +130,7 @@ All of this is in `MultiProc.TC` and uses the job queues described in
   `JOBT_SPAWN_TASK`. The target's Seth task calls `Spawn` locally, so the new task lands in that
   core's ring, and `SpawnQue` yields until it's done and returns the new `CTask`.
 
-From [Demo/MultiCore/Lock.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Demo/MultiCore/Lock.TC):
+From [Examples/MultiCore/Lock.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/Examples/MultiCore/Lock.TC):
 
 ```c
 tmpm0=JobQue(&MPLockedInc,NULL,0,0);	//Run on core 0
@@ -140,7 +140,7 @@ JobResGet(tmpm1);
 ```
 
 `JobQue` throws `'MultCore'` if `target_cpu` isn't below `mp_cnt`. More examples are in
-`src/Demo/MultiCore/` (`LoadTest.TC`, `MPPrint.TC`, `Primes.TC` ...).
+`Examples/MultiCore/` (`LoadTest.TC`, `MPPrint.TC`, `Primes.TC` ...).
 
 ## Inter-processor interrupts
 
@@ -242,4 +242,4 @@ ARM64 runs on one core for now. `MultiProc.TC` has `#ifdef ARCH_ARM64` versions:
 - [KMisc.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KMisc.TC):
   `IntCore0TimerHndlr`.
 - [src/Doc/MultiCore.DD](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Doc/MultiCore.DD)
-  and `src/Demo/MultiCore/`.
+  and `Examples/MultiCore/`.

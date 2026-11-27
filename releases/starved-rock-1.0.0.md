@@ -127,8 +127,8 @@ the same time.
 
 | Stage | State |
 | --- | --- |
-| 0 | Not started |
-| 1 | Not started |
+| 0 | Done: Bible and Tour removed, `src/Demo` moved to `Examples/`, `Downloads` emptied, Terry's personal writings removed (third-party credits kept in `CREDITS.md`), TempleOS renamed to Anokos in `src/` |
+| 1 | In progress |
 | 2 | Not started |
 | 3 | Not started |
 | 4 | Not started |

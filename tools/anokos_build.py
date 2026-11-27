@@ -191,7 +191,8 @@ def stage1(vm, timeout, update_src, backend):
     shutil.copy(os.path.join(HERE, "stage1", "AnokosBuild.HC"), tree)
     shutil.copy(os.path.join(HERE, "stage1", "HomeSys.HC"), tree)
     iso = os.path.join(BUILD, "stage1.iso")
-    build_iso.build(tree, iso, REF_ISO, KERNEL_REL.replace(os.sep, "/"))
+    # This disc boots stock TempleOS, which looks for its own publisher string.
+    build_iso.build(tree, iso, REF_ISO, KERNEL_REL.replace(os.sep, "/"), publisher=build_iso.STOCK_PUBLISHER)
 
     serial_log = os.path.join(BUILD, "stage1_serial.log")
     if os.path.exists(serial_log):
