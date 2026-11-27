@@ -989,7 +989,7 @@ lex_ifaot:
 	    break;
 	  case KW_IFJIT:
 	    if (cc->flags & CCF_IN_IF) {
-	      cc->token=TK_IFAOT;
+	      cc->token=TK_IFJIT;
 	      goto lex_end;
 	    }
 lex_ifjit:

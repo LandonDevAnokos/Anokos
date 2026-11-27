@@ -143,11 +143,11 @@ Bool OptFixupBinaryOp1(CIntermediateCode *tmpi,
 //We are looking for float comparisons to zero to convert to int.
       if (tmpi1->ic_code==IC_IMM_F64 && !tmpi1->ic_data &&
 	    tmpi2->ic_code==IC_DEREF && tmpc2==cmp.internal_types[RT_F64]) {
-	tmpi1->ic_code==IC_IMM_I64;
+	tmpi1->ic_code=IC_IMM_I64;
 	goto fb_here1;
       } else if (tmpi2->ic_code==IC_IMM_F64 && !tmpi2->ic_data &&
 	    tmpi1->ic_code==IC_DEREF && tmpc1==cmp.internal_types[RT_F64]) {
-	tmpi2->ic_code==IC_IMM_I64;
+	tmpi2->ic_code=IC_IMM_I64;
 fb_here1:
 	tmpi1->ic_flags&=~ICF_RES_TO_F64;
 	tmpi->ic_class=tmpi1->ic_class=tmpi2->ic_class=
@@ -523,13 +523,6 @@ I64 CmpRawTypePointed(CHashClass *tmpc)
     return tmpc->raw_type;
   }
   return 0;
-}
-
-U0 CmpMinTypePointed(CIntermediateCode *tmpi,I64 pt1)
-{
-  I64 pt;
-  if ((pt=tmpi->arg1_type_pointed_to) && pt!=RT_F64 && 0<pt1<pt)
-    tmpi->arg1_type_pointed_to=pt;
 }
 
 U0 CmpF1PushPop(CIntermediateCode *tmpi,CIntermediateCode *tmpi2)

@@ -226,8 +226,6 @@ def OptPass3(cc, reg_offsets):
                     OptFree(tmpil2)
                     OptFree(tmpil1)
         elif code in (IC__PP, IC__MM, IC_PP_, IC_MM_, IC_DEREF_PP, IC_DEREF_MM):
-            if code in (IC__PP, IC__MM, IC_PP_, IC_MM_):
-                CmpMinTypePointed(tmpi, CmpRawTypePointed(tmpi.t.arg1_class))
             _score_lea(mv, member_cnt, tmpi1)
             tmpi.arg1_type_pointed_to = tmpi.res.type & 0xFF
         elif code == IC_MUL or code == IC_DIV:
@@ -283,7 +281,6 @@ def OptPass3(cc, reg_offsets):
                     CmpF1PushPop(tmpi, tmpi2)
             _score_lea(mv, member_cnt, tmpi1)
             tmpi.arg1_type_pointed_to = tmpi.res.type & 0xFF
-            CmpMinTypePointed(tmpi, CmpRawTypePointed(tmpi.t.arg1_class))
         elif code == IC_RETURN_VAL or code == IC_RETURN_VAL2:
             if tmpc:
                 if tmpc.raw_type == RT_F64 and tmpil1.ic_class.raw_type != RT_F64:

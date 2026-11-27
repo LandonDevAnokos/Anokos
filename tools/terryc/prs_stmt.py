@@ -401,10 +401,9 @@ def PrsGlblVarLst(cc, saved_mode, saved_tmpc, saved_val, fsp_flags):
                     if cc.flags & CCF_AOT_COMPILE:
                         for k in range(tmpg.size):
                             AOTStoreCodeU8(cc, 0)
-                    else:
-                        # (sic) MemSet(tmpg->data_addr,sys_var_init_val,k)
-                        # with k left over from above.
-                        pass
+                    elif prs_var.sys_var_init_flag:
+                        mem.write_bytes(tmpg.data_addr,
+                                        bytes([prs_var.sys_var_init_val]) * tmpg.size)
                     LexPopRestore(cc)
                 LexPush(cc)
                 Lex(cc)
