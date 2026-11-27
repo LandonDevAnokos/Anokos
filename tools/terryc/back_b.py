@@ -389,8 +389,12 @@ def ICDerefPostIncDec(tmpi, op, rip):
 
 
 def ICAssignPostIncDec(tmpi, op, rip):
-    """ICAssignPostIncDec (BackB.TC): *p++=x and *p--=x."""
-    tmpc1 = cls_add(tmpi.ic_class2, -1)
+    """ICAssignPostIncDec (BackB.TC): *p++=x and *p--=x.  Like
+    ICPostIncDec, a non-pointer steps by 1."""
+    tmpc = tmpi.ic_class2
+    size = 1
+    if tmpc.ptr_stars_cnt:
+        size = cls_add(tmpc, -1).size
     if tmpi.ic_flags & ICF_BY_VAL:
         if tmpi.arg1.type & MDF_REG:
             r = tmpi.arg1.reg
@@ -403,9 +407,9 @@ def ICAssignPostIncDec(tmpi, op, rip):
         if tmpi.res.type >> 8:
             ICMov(tmpi, tmpi.res.type, tmpi.res.reg, tmpi.res.disp,
                   tmpi.arg2.type, tmpi.arg2.reg, tmpi.arg2.disp, rip)
-        if tmpc1.size != 1 or tmpi.arg1.type & MDF_STK:
+        if size != 1 or tmpi.arg1.type & MDF_STK:
             ICAddSubEctImm(tmpi, tmpi.arg1.type, tmpi.arg1.reg, tmpi.arg1.disp,
-                           MDF_REG + RT_I64, r, 0, tmpc1.size, u16_at(op, 3), rip)
+                           MDF_REG + RT_I64, r, 0, size, u16_at(op, 3), rip)
         else:
             ICSlashOp(tmpi, tmpi.arg1.type, tmpi.arg1.reg, tmpi.arg1.disp, op, rip)
     else:
@@ -417,9 +421,9 @@ def ICAssignPostIncDec(tmpi, op, rip):
         if tmpi.res.type >> 8:
             ICMov(tmpi, tmpi.res.type, tmpi.res.reg, tmpi.res.disp,
                   tmpi.arg2.type, tmpi.arg2.reg, tmpi.arg2.disp, rip)
-        if tmpc1.size != 1:
+        if size != 1:
             ICAddSubEctImm(tmpi, MDF_DISP + RT_I64, REG_RDX, 0,
-                           MDF_REG + RT_I64, REG_RCX, 0, tmpc1.size, u16_at(op, 3), rip)
+                           MDF_REG + RT_I64, REG_RCX, 0, size, u16_at(op, 3), rip)
         else:
             ICSlashOp(tmpi, MDF_DISP + RT_I64, REG_RDX, 0, op, rip)
 
