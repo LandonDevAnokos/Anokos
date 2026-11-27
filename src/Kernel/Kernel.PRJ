@@ -55,6 +55,7 @@
 #include "MultiProc"
 #include "EdLite"
 #include "BlkDev/MakeBlkDev"
+#include "/Drivers/MakeDrivers"
 #include "FunSeg"
 #include "KMain"
 

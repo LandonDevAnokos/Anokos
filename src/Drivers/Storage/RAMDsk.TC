@@ -1,0 +1,30 @@
+//RAM disk driver: drives A and B ($LK,"BDT_RAM",A="MN:BDT_RAM"$). The blocks are in Adam's heap, or
+//at an address given when the drive was mounted. A RAM disk is always RedSea.
+//The block layer ($LK,"BlkRead",A="MN:BlkRead"$, $LK,"BlkWrite",A="MN:BlkWrite"$, $LK,"BlkDevInit",A="MN:BlkDevInit"$) calls these.
+
+Bool RAMDskInit(CBlkDev *bd,CDrv *dv)
+{//Allocate the RAM disk if needed and mount or format it.
+  if (!bd->RAM_dsk) {
+    bd->RAM_dsk=AMAlloc((bd->max_blk+1)<<BLK_SIZE_BITS);
+    bd->max_blk=MSize(bd->RAM_dsk)>>BLK_SIZE_BITS-1;
+  }
+  dv->fs_type=FSt_REDSEA;
+  dv->size=bd->max_blk+1-bd->drv_offset;
+  if (RedSeaValidate(bd->first_drv_let))
+    RedSeaInit(dv);
+  else
+    RedSeaFmt(bd->first_drv_let);
+  return TRUE;
+}
+
+Bool RAMDskRBlks(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt)
+{//Read cnt blks starting at blk.
+  MemCpy(buf,bd->RAM_dsk+blk<<BLK_SIZE_BITS,cnt<<BLK_SIZE_BITS);
+  return TRUE;
+}
+
+Bool RAMDskWBlks(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt)
+{//Write cnt blks starting at blk.
+  MemCpy(bd->RAM_dsk+blk<<BLK_SIZE_BITS,buf,cnt<<BLK_SIZE_BITS);
+  return TRUE;
+}

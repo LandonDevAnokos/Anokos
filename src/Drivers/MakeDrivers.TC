@@ -1,0 +1,7 @@
+//Drivers compiled into the kernel after the block device layer.
+//The other kernel drivers are included where the kernel needs them
+//first; see $LK,"Kernel.PRJ",A="FI:::/Kernel/Kernel.PRJ"$ and ::/Drivers/README.md.
+//Paths are absolute, so this works from any current directory.
+
+#include "/Drivers/Timer/Timers"
+#include "/Drivers/Power/Power"
