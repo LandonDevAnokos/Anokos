@@ -94,7 +94,17 @@ class CDeskMsgBox
   U8	*title,*text,*ok,*cancel;
   I64	res;			//1 OK, 0 cancel, -1 still open
   CGfxSurf *icon;
+  Bool	waited;			//The caller frees it
 };
+
+U0 DeskMsgBoxDel(CDeskMsgBox *mb)
+{
+  Free(mb->title);
+  Free(mb->text);
+  Free(mb->ok);
+  Free(mb->cancel);
+  Free(mb);
+}
 
 U0 DeskMsgBoxDraw(CWnd *w,CDeskMsgBox *mb,I64 sel)
 {
@@ -140,6 +150,7 @@ U0 DeskMsgBoxTask(CDeskMsgBox *mb)
   CWnd *w;
   I64 sc=gfx.ui_scale,ss=gfx.sm_scale,cw,ch,lines=1,sel=1,i,ih=0;
   U8 *ptr=mb->text;
+  Bool waited=mb->waited; //mb may be gone once res is set
   while (*ptr)
     if (*ptr++=='\n')
       lines++;
@@ -154,6 +165,8 @@ U0 DeskMsgBoxTask(CDeskMsgBox *mb)
 	WND_DFT_FLAGS|WNDF_CLOSE_MSG);
   if (!w) {
     mb->res=0;
+    if (!waited)
+      DeskMsgBoxDel(mb);
     return;
   }
   DeskMsgBoxDraw(w,mb,sel);
@@ -188,6 +201,8 @@ U0 DeskMsgBoxTask(CDeskMsgBox *mb)
   }
 mb_done:
   WndDel(w);
+  if (!waited)
+    DeskMsgBoxDel(mb);
 }
 
 public I64 DeskMsgBox(U8 *title,U8 *text,U8 *ok="OK",U8 *cancel=NULL,
@@ -203,12 +218,14 @@ public I64 DeskMsgBox(U8 *title,U8 *text,U8 *ok="OK",U8 *cancel=NULL,
     mb->cancel=StrNew(cancel,adam_task);
   mb->icon=icon;
   mb->res=-1;
+  mb->waited=wait;
   task=Spawn(&DeskMsgBoxTask,mb,"Message");
   if (!wait)
-    return -1; //The box frees nothing: mb is small and stays
+    return -1; //The box frees mb
   while (mb->res<0 && TaskValidate(task))
     Sleep(20);
   res=mb->res;
+  DeskMsgBoxDel(mb);
   return res;
 }
 

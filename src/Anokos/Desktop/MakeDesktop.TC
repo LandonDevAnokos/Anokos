@@ -1,5 +1,6 @@
 //The Anokos desktop, on Wnd and Gfx. $LK,"Desktop",A="MN:Desktop"$() starts it.
 Cd(__DIR__);;
+Option(OPTf_WARN_PAREN,OFF);
 #include "DeskDefs"
 #include "DeskArt"
 #include "DeskMenu"

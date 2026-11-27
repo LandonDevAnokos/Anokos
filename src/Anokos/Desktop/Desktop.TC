@@ -961,6 +961,8 @@ U0 DeskTask(I64)
   BreakLock;
   LBts(&Fs->display_flags,DISPLAYf_NOT_RAW);
   desk.task=Fs;
+  desk.band=desk.drag=desk.ms_down=desk.kbd=FALSE;
+  desk.press_icon=-1;
   DeskLayout;
   DeskArtInit;
   DeskWallMake;
