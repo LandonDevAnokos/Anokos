@@ -296,7 +296,7 @@ mesh_done:
 
 #help_index "Graphics/Misc;Mouse/Ptr"
 public U0 DrawStdMs(CDC *dc,I64 x,I64 y)
-{//This is a callback. See $LK,"::/Demo/Graphics/Grid.TC"$.
+{//This is a callback. See Examples/Graphics/Grid.TC.
 //Called by $LK,"DrawMs",A="MN:DrawMs"$() which is
   //called by $LK,"WinFinalUpdate",A="MN:WinFinalUpdate"$().
   dc->thick=1;
@@ -307,7 +307,7 @@ public U0 DrawStdMs(CDC *dc,I64 x,I64 y)
 gr.fp_draw_ms=&DrawStdMs;
 
 public U0 DrawWaitMs(CDC *dc,I64 x,I64 y)
-{//This is a callback. See $LK,"::/Demo/Graphics/Grid.TC"$.
+{//This is a callback. See Examples/Graphics/Grid.TC.
   I64 old_pen_width=dc->thick;
   CColorROPU32 old_color=dc->color;
   dc->thick=3;

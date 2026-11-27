@@ -26,28 +26,12 @@ U0 Tmp()
 	DocBottom;
 	RunFile("::/Misc/OSInstall",,TRUE);
       }
-      if (FileFind("::/Misc/Tour")) {
-	"\nTake Tour";
-	if (YorN) {
-	  DocBottom;
-	  Cd("::/Misc/Tour");
-	  InFile("Tour");
-	}
-      }
       break;
     case BOOT_SRC_RAM:
     case BOOT_SRC_HARDDRV:
       "$$PURPLE$$$$TX+CX,\"Tip of the Day\"$$$$FG$$\n";
       TipOfDay;
       Type("::/Doc/Customize.DD");
-      if (FileFind("::/Misc/Tour")) {
-	"\nTake Tour";
-	if (YorN) {
-	  DocBottom;
-	  Cd("::/Misc/Tour");
-	  InFile("Tour");
-	}
-      }
       break;
   }
 }

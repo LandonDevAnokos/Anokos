@@ -13,7 +13,7 @@ Here is the grammar:
 
 The format of DolDoc cmds is a two character code, +/-flags, a comma and args separated by commas.  Some commands have mandatory args.  Optional args are indicated with <$LK,"ArgCode",A="FF:::/Anokos/DolDoc/DocInit.TC,ST_DOC_FLAGS"$>$FG,2$=$FG$.  A $LK,"ColorName",A="MN:ST_COLORS"$ bracked by dollars, will change the foreground color.
 
-See $LK,"::/Doc/Widget.DD"$, $LK,"::/Demo/DolDoc/DemoDoc.DD"$, and $LK,"::/Demo/ToHtmlToTXTDemo/ToHtml.TC"$.
+See $LK,"::/Doc/Widget.DD"$, Examples/DolDoc/DemoDoc.DD, and Examples/ToHtmlToTXTDemo/ToHtml.TC.
 
 <$LK,"TwoLetterCmd",A="FF:::/Anokos/DolDoc/DocInit.TC,ST_DOC_CMDS"$>  See $LK,"Type Defines",A="MN:DOCT_TEXT"$ and $LK,"PrsDollarCmd",A="MN:PrsDollarCmd"$().
 $TR,"TX Text"$
@@ -95,7 +95,7 @@ The expressions are relative to the current cursor location, unless you make the
   $FG,2$+BY$FG$ bottom
   $FG,2$+PRY$FG$ page relative
 
-See $LK,"::/Demo/DolDoc/CursorMove.TC"$.
+See Examples/DolDoc/CursorMove.TC.
 
 $ID,-2$$TR,"AN Anchor"$
 $ID,2$The $LK,"CDocEntry",A="MN:CDocEntry"$.aux_str arg $FG,2$A=""$FG$ is used for the anchor.  I don't use these very often, but they're good sometimes. 
@@ -113,17 +113,16 @@ Examples: <CTRL-t> to see
 5)$LK,"File find link searching for 5th 'CTRL'",A="FF:::/Kernel/KernelA.TH,CTRL:5"$
 6)$LK,"Manual page link",A="MN:Print"$
 7)$LK,"File line num link",A="FL:::/Kernel/KernelA.TH,200"$
-8)$LK,"File anchor link -- <CTRL-t> to see anchor after you click",A="FA:::/Demo/DolDoc/DemoDoc.DD,MyLittleAnchor"$
-9)$LK,"Bible Link",A="BF:Acts,2:3"$ The chapter:verse actually just does a text search.
-10) $LK,"Help Index Link",A="HI:Doc"$.
-11) $LK,"Address Link",A="AD:0x11000"$.
+8)File anchor link -- <CTRL-t> to see anchor after you click (Examples/DolDoc/DemoDoc.DD)
+9) $LK,"Help Index Link",A="HI:Doc"$.
+10) $LK,"Address Link",A="AD:0x11000"$.
 
 12) For in-memory document address links, see $LK,"SpriteEdText",A="MN:SpriteEdText"$().
 
 $ID,-2$$TR,"BT Bttn"$
-$ID,2$See $LK,"::/Demo/DolDoc/MenuBttn.TC"$.
+$ID,2$See Examples/DolDoc/MenuBttn.TC.
 $ID,-2$$TR,"DA Data"$
-$ID,2$Used for forms that prompt for data or just displaying a value.  Use $FG,2$<CTRL-l>$FG$ to help you generate the DolDoc command text you need in your $LK,"TerryC",A="FI:::/Doc/TerryC.DD"$ $FG,2$class$FG$ member's $FG,2$format$FG$ meta-data for $LK,"DocForm",A="MN:DocForm"$().  See $LK,"::/Demo/DolDoc/Form.TC"$, $LK,"::/Demo/Dsk/DataBase.TC"$, and $LK,"::/Anokos/DolDoc/DocWidgetWiz.TC"$.
+$ID,2$Used for forms that prompt for data or just displaying a value.  Use $FG,2$<CTRL-l>$FG$ to help you generate the DolDoc command text you need in your $LK,"TerryC",A="FI:::/Doc/TerryC.DD"$ $FG,2$class$FG$ member's $FG,2$format$FG$ meta-data for $LK,"DocForm",A="MN:DocForm"$().  See Examples/DolDoc/Form.TC, Examples/Dsk/DataBase.TC, and $LK,"::/Anokos/DolDoc/DocWidgetWiz.TC"$.
 
 If you are not using $LK,"DocForm",A="MN:DocForm"$(), make a $FG,2$$$DA...$$$FG$ statement with $LK,"DocPrint",A="MN:DocPrint"$() and fill-in the $FG,2$->data$FG$ addr.  See $LK,"task_title",A="FF:::/Anokos/DolDoc/DocEd.TC,&Fs->task_title"$.   
 
@@ -135,13 +134,13 @@ The default field length is $FG,2$LEN=64$FG$ characters.  For U8 arrays[], $LK,"
 
 The space after the first ':' in the format string marks the first valid cursor pos.  See $LK,"Data Tag Width",A="FA:::/Anokos/DolDoc/DocPlain.TC,DataTagWidth"$.
 $ID,-2$$TR,"CB Check Box"$
-$ID,2$Used for forms.  Use $FG,2$<CTRL-l>$FG$ to help you generate the DolDoc command text you need in your $LK,"TerryC",A="FI:::/Doc/TerryC.DD"$ $FG,2$class$FG$ member's $FG,2$format$FG$ meta-data for $LK,"DocForm",A="MN:DocForm"$().  See $LK,"::/Demo/DolDoc/Form.TC"$$FG$ and $LK,"CEdFindText",A="MN:CEdFindText"$.
+$ID,2$Used for forms.  Use $FG,2$<CTRL-l>$FG$ to help you generate the DolDoc command text you need in your $LK,"TerryC",A="FI:::/Doc/TerryC.DD"$ $FG,2$class$FG$ member's $FG,2$format$FG$ meta-data for $LK,"DocForm",A="MN:DocForm"$().  See Examples/DolDoc/Form.TC$FG$ and $LK,"CEdFindText",A="MN:CEdFindText"$.
 
 If you are not using $LK,"DocForm",A="MN:DocForm"$(), make a $FG,2$$$CB...$$$FG$ statement with $LK,"DocPrint",A="MN:DocPrint"$() and fill-in the $FG,2$->data$FG$ addr.  See $LK,"task_title",A="FF:::/Anokos/DolDoc/DocEd.TC,&Fs->task_title"$.   
 
 The default raw data type for the $FG,2$$$CB...$$$FG$ command is $FG,2$RT=I8$FG$ which is $FG,2$Bool$FG$.  $LK,"DocForm",A="MN:DocForm"$() will automatically reset the raw type to the value from the $LK,"TerryC",A="FI:::/Doc/TerryC.DD"$ $FG,2$class$FG$ member's definition if you leave it set to the default.  Or, if not using $LK,"DocForm",A="MN:DocForm"$(), specify a raw data type of $FG,2$I8$FG$, $FG,2$U8$FG$, $FG,2$I16$FG$, $FG,2$U16$FG$, $FG,2$I32$FG$, $FG,2$U32$FG$, $FG,2$I64$FG$, $FG,2$U64$FG$, or $FG,2$F64$FG$.  See $LK,"DocDataFmt",A="MN:DocDataFmt"$() and $LK,"DocDataScan",A="MN:DocDataScan"$().
 $ID,-2$$TR,"LS List Widget"$
-$ID,2$Used for forms that prompt for data.  You must specify a define list, $FG,2$D=""$FG$.  Use $FG,2$<CTRL-l>$FG$ to help you generate the DolDoc command text you need in your $LK,"TerryC",A="FI:::/Doc/TerryC.DD"$ $FG,2$class$FG$ member's $FG,2$format$FG$ meta-data for $LK,"DocForm",A="MN:DocForm"$().  See $LK,"::/Demo/DolDoc/Form.TC"$.
+$ID,2$Used for forms that prompt for data.  You must specify a define list, $FG,2$D=""$FG$.  Use $FG,2$<CTRL-l>$FG$ to help you generate the DolDoc command text you need in your $LK,"TerryC",A="FI:::/Doc/TerryC.DD"$ $FG,2$class$FG$ member's $FG,2$format$FG$ meta-data for $LK,"DocForm",A="MN:DocForm"$().  See Examples/DolDoc/Form.TC.
 
 If you are not using $LK,"DocForm",A="MN:DocForm"$(), make a $FG,2$$$LS...$$$FG$ statement with $LK,"DocPrint",A="MN:DocPrint"$() and fill-in the data addr.  See $LK,"task_title",A="FF:::/Anokos/DolDoc/DocEd.TC,&Fs->task_title"$.   
 
@@ -163,7 +162,7 @@ $ID,2$A tree widget is a branch in a collapsable tree.  The domain of the branch
 
 You might want to use $LK,"DocPrintAtomic",A="MN:DocPrintAtomic"$().
 
-See $LK,"::/Demo/DolDoc/TreeDemo.TC"$.
+See Examples/DolDoc/TreeDemo.TC.
 $ID,-2$$TR,"SP Sprite"$
 $ID,2$Insert a sprite into text with $FG,2$<CTRL-r>$FG$.  The cursor location at the time you press $FG,2$<CTRL-r>$FG$ is critical because the sprite will be offset from that location.  This is important when adding images to programs.  Numbers for sprites are automatically chosen because copying to and from the clip requires this.  You can insert another sprite with the same image by hitting $FG,2$<CTRL-t>$FG$ and manually adding a $FG,2$$$SP...$$$FG$ entry with the same $FG,2$BI=$FG$ num.
 
@@ -173,7 +172,7 @@ $ID,2$Tells the compiler to insert a pointer to some binary data stored after th
 
 You can, optionally, include tag text to be displayed for the $FG,2$$$IB...$$$FG$ cmd.  If you set the tag to "<1>", then the editor will automatically update the tag if the $FG,2$BI=$FG$ number changes.
 
-The reason for the $FG,2$$$IB...$$$FG$ cmd is to pass a arg to $LK,"Sprite",A="MN:Sprite"$() and $LK,"Sprite3",A="MN:Sprite3"$().  See $LK,"::/Demo/Graphics/SpritePlot.TC"$.
+The reason for the $FG,2$$$IB...$$$FG$ cmd is to pass a arg to $LK,"Sprite",A="MN:Sprite"$() and $LK,"Sprite3",A="MN:Sprite3"$().  See Examples/Graphics/SpritePlot.TC.
 
 $ID,-2$$TR,"IS Insert Binary Size"$
 $ID,2$Inserts a number into the compiled stream describing the size of binary data associated with a bin number.  I never use this.
@@ -184,7 +183,7 @@ $ID,2$Include a $FG,2$1$FG$ or $FG,2$0$FG$.
 
 $FG,2$$$HL,1$$$FG$ will turn syntax highlighting on.
 $ID,-2$$TR,"HC html"$
-$ID,2$See $LK,"::/Demo/ToHtmlToTXTDemo/ToHtml.TC"$ to generate a html version of a document.  You can cause html code to be injected with $FG,2$HC$FG$.  Use the $FG,2$+HTML$FG$ flag to inject a html link.
+$ID,2$See Examples/ToHtmlToTXTDemo/ToHtml.TC to generate a html version of a document.  You can cause html code to be injected with $FG,2$HC$FG$.  Use the $FG,2$+HTML$FG$ flag to inject a html link.
 $ID,-2$$TR,"ER Error"$
 $ID,2$When errors are detected in DolDoc cmds, an $FG,2$ER$FG$ entry is generated.
 $ID,-2$
@@ -214,11 +213,11 @@ $ID,2$The Refresh Data flag on a $FG,2$DA$FG$ or a $FG,2$CB$FG$ makes the value 
 $ID,-2$$TR,"+UD Update Data"$
 $ID,2$The Update Data flag on a $FG,2$DA$FG$ or a $FG,2$CB$FG$ makes the value in the $LK,"CDocEntry",A="MN:CDocEntry"$ updated when keys are typed on it.
 $ID,-2$$TR,"+TC Tag CallBack"$
-$ID,2$See $LK,"::/Demo/DolDoc/CallBack.TC"$.
+$ID,2$See Examples/DolDoc/CallBack.TC.
 $ID,-2$$TR,"+LC Left CallBack"$
-$ID,2$See $LK,"::/Demo/DolDoc/ClickCallBack.TC"$.
+$ID,2$See Examples/DolDoc/ClickCallBack.TC.
 $ID,-2$$TR,"+RC Right CallBack"$
-$ID,2$See $LK,"::/Demo/DolDoc/ClickCallBack.TC"$.
+$ID,2$See Examples/DolDoc/ClickCallBack.TC.
 $ID,-2$
 <$LK,"ArgCode",A="FF:::/Anokos/DolDoc/DocInit.TC,ST_DOC_FLAGS"$>  See $LK,"Arg Defines",A="MN:DOCEf_TAG"$.
 $TR,"T=\"\" Tag Str"$
@@ -232,21 +231,21 @@ $ID,2$Some cmds need auxilliary strings.  $FG,2$A="str"$FG$ means an $LK,"CDocEn
 $ID,-2$$TR,"D=\"\" Define Str"$
 $ID,2$A $FG,2$D=""$FG$ means either a $LK,"define",A="HI:Define"$ str indirection is present on a text widget, or a define list is present on a list widget.
 
-For indirection, the tag will be regenerated by substituting the value of a system $FG,2$#define$FG$ or $LK,"DefineLoad",A="MN:DefineLoad"$() string.  See $LK,"::/Demo/DolDoc/DefineStr.TC"$, $LK,"::/Anokos/ADefine.TC"$ and $LK,"::/Doc/MemOverview.DD"$.
+For indirection, the tag will be regenerated by substituting the value of a system $FG,2$#define$FG$ or $LK,"DefineLoad",A="MN:DefineLoad"$() string.  See Examples/DolDoc/DefineStr.TC, $LK,"::/Anokos/ADefine.TC"$ and $LK,"::/Doc/MemOverview.DD"$.
 
-For $FG,2$LS$FG$ widgets, see $LK,"::/Demo/DolDoc/Form.TC"$.
+For $FG,2$LS$FG$ widgets, see Examples/DolDoc/Form.TC.
 $ID,-2$$TR,"HTML=\"\""$
-$ID,2$See $LK,"::/Demo/ToHtmlToTXTDemo/ToHtml.TC"$ to generate a html version of a document.  You can cause html link on an item with $FG,2$HTML=""$FG$.
+$ID,2$See Examples/ToHtmlToTXTDemo/ToHtml.TC to generate a html version of a document.  You can cause html link on an item with $FG,2$HTML=""$FG$.
 $ID,-2$$TR,"LE=<Exp> Left Expression"$
 $ID,2$Left expression.  $FG,2$CM$FG$ has this by default for X offset and you can leave-off the $FG,2$LE=$FG$, just putting the $FG,2$<Exp>$FG$.
 
-See $LK,"::/Demo/DolDoc/MenuBttn.TC"$.
+See Examples/DolDoc/MenuBttn.TC.
 $ID,-2$$TR,"LM=\"\" Left Macro Str"$
 $ID,2$Left macro string.
 $ID,-2$$TR,"RE=<Exp> Right Expression"$
 $ID,2$Right expression.  $FG,2$CM$FG$ has this by default for Y offset and you can leave-off the $FG,2$RE=$FG$, just putting the $FG,2$<Exp>$FG$.
 
-See $LK,"::/Demo/DolDoc/MenuBttn.TC"$.
+See Examples/DolDoc/MenuBttn.TC.
 $ID,-2$$TR,"RM=\"\" Right Macro Str"$
 $ID,2$Right macro string.
 $ID,-2$$TR,"BI=<Exp> Bin Number"$
@@ -255,7 +254,7 @@ $ID,-2$$TR,"BP=\"\" Bin Ptr"$
 $ID,2$The BinPtrLink flags lets you specify a filename and bin num to import a bin$FG$.
 
 $FG,2$$$SP,"<tag>",BI=1,BP="filename,1"$$$FG$ will import bin num "1" from filename.
-$FG,2$$$SP,"<1>",BI=1,BP="::/Demo/Graphics/Mountain.TC.Z,Mountain"$$$FG$ will import bin with tag name "Mountain" from "::/Demo/Graphics/Mountain.TC.Z".
+$FG,2$$$SP,"<1>",BI=1,BP="Examples/Graphics/Mountain.TC.Z,Mountain"$$$FG$ will import bin with tag name "Mountain" from "Examples/Graphics/Mountain.TC.Z".
 $ID,-2$$TR,"RT=<raw_data_type>"$
 $ID,2$The default data-type for the $FG,2$$$DA...$$$FG$ and $FG,2$$$LS...$$$FG$ commands is $FG,2$RT=I64$FG$.  If you do not specify a raw type and are using $LK,"DocForm",A="MN:DocForm"$(), it will use the $FG,2$class$FG$ member's raw type, automatically.  The default for the $FG,2$$$CB...$$$FG$ command is $FG,2$RT=I8$FG$ which is $FG,2$Bool$FG$.
 
@@ -269,7 +268,7 @@ $ID,2$Scroll text in a marquee of so many columns.
 $ID,-2$$TR,"U=<Exp> User Data"$
 $ID,2$User Data.
 
-See $LK,"::/Demo/DolDoc/MenuBttn.TC"$.
+See Examples/DolDoc/MenuBttn.TC.
 $ID,-2$
 $FG,5$EXAMPLES:
 

@@ -12,7 +12,7 @@ All of the regular page tables are marked, "cached".  When accessing hardware, h
 
 During an extended powered-on session of TempleOS, in theory, memory will become fragmented, requiring a reboot.  It has never happens to me.
 
-See $LK,"MemRep",A="MN:MemRep"$() and $LK,"::/Demo/MemDemo.TC"$.
+See $LK,"MemRep",A="MN:MemRep"$() and Examples/MemDemo.TC.
 
 
 $FG,5$$TX+CX,"Single System-wide Mem Map"$

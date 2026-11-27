@@ -3,7 +3,6 @@
 #else
 asm {
 //************************************
-//See $LK,"::/Doc/Credits.DD"$.
 _MALLOC::
 // Throws 'OutMem'
 	PUSH	RBP

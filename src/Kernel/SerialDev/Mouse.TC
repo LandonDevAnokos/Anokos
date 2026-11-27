@@ -1,5 +1,5 @@
 U0 GridInit()
-{//Init mouse grid struct. See $LK,"::/Demo/Graphics/Grid.TC"$.
+{//Init mouse grid struct. See Examples/Graphics/Grid.TC.
   ms_grid.x=ms_grid.y=ms_grid.z=8;
   ms_grid.x_offset=ms_grid.y_offset=ms_grid.z_offset=0;
   ms_grid.x_speed =ms_grid.y_speed =ms_grid.z_speed =1;

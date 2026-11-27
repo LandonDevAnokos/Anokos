@@ -1,4 +1,3 @@
-//See $LK,"::/Doc/Credits.DD"$.
 //See $LK,"CArcCompress",A="MN:CArcCompress"$, $LK,"CArcEntry",A="MN:CArcEntry"$, and $LK,"CArcCtrl",A="MN:CArcCtrl"$
 
 #ifdef ARCH_ARM64
@@ -252,7 +251,7 @@ U0 ArcCtrlDel(CArcCtrl *c)
 }
 
 U8 *ExpandBuf(CArcCompress *arc,CTask *mem_task=NULL)
-{//See $LK,"::/Demo/Dsk/SerializeTree.TC"$.
+{//See Examples/Dsk/SerializeTree.TC.
   CArcCtrl *c;
   U8 *res;
 
@@ -283,7 +282,7 @@ U8 *ExpandBuf(CArcCompress *arc,CTask *mem_task=NULL)
 }
 
 CArcCompress *CompressBuf(U8 *src,I64 size,CTask *mem_task=NULL)
-{//See $LK,"::/Demo/Dsk/SerializeTree.TC"$.
+{//See Examples/Dsk/SerializeTree.TC.
   CArcCompress *arc;
   I64 size_out,compression_type=ArcDetermineCompressionType(src,size);
   CArcCtrl *c=ArcCtrlNew(FALSE,compression_type);

@@ -1,5 +1,5 @@
 //See $LK,"Install Documentation",A="FI:::/Doc/Install.DD"$.
-//Study my account examples: $LK,"Cfg Strs",A="FL:::/Demo/AcctExample/TOS/TOSCfg.TC,1"$, $LK,"Update Funs",A="FL:::/Demo/AcctExample/TOS/TOSDistro.TC,1"$
+//Study my account examples: Cfg Strs (Examples/AcctExample/TOS/TOSCfg.TC), Update Funs (Examples/AcctExample/TOS/TOSDistro.TC)
 
 #include "BootHD"
 

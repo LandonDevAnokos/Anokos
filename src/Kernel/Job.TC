@@ -197,7 +197,7 @@ Bool JobResScan(CJob *rqst=NULL,I64 *_res=NULL)
 }
 
 I64 JobResGet(CJob *rqst=NULL)
-{//See $LK,"::/Demo/MultiCore/Lock.TC"$
+{//See Examples/MultiCore/Lock.TC
   I64 res;
   CJob *tmpc1;
   if (!rqst) {
@@ -443,7 +443,7 @@ U0 AdamErr(U8 *fmt,...)
 }
 
 U0 XTalk(CTask *task,U8 *fmt,...)
-{//Sends text to other task. See $LK,"::/Misc/OSTestSuite.TC"$.
+{//Sends text to other task.
   U8 *buf=StrPrintJoin(NULL,fmt,argc,argv),*st=AStrNew(buf),
 	*st2=MStrPrint("\"%%s\",%d;Free(%d);",st,st);
   TaskText(task,NULL,st2,0);
@@ -480,7 +480,7 @@ U0 InFile(U8 *filename)
 }
 
 U0 In(U8 *fmt,...)
-{//Send text to own input buffer. See $LK,"::/Demo/AcctExample/TOS/TOSDistro.TC"$.
+{//Send text to own input buffer. See Examples/AcctExample/TOS/TOSDistro.TC.
   U8 *buf=StrPrintJoin(NULL,fmt,argc,argv),*st=AStrNew(buf);
   InStr("\"%%s\",%d;Free(%d);",st,st);
   Free(buf);

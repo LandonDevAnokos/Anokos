@@ -153,7 +153,7 @@ public class CSpritePtMeshU8s : CSpriteBase
 #help_index "Graphics/Sprite;Sprites;Sprites/Binary"
 
 //See $LK,"Sprites",A="HI:Sprites"$.  See $LK,"::/Anokos/Gr/GrSpritePlot.TC",A="FL:::/Anokos/Gr/GrSpritePlot.TC,1"$ and
-//$LK,"::/Demo/Graphics/SpriteRaw.TC"$ for how CSprite are stored.
+//Examples/Graphics/SpriteRaw.TC for how CSprite are stored.
 public class CSprite
 {
   CSprite *next,*last;

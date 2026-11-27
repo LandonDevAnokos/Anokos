@@ -4,8 +4,6 @@ $FG,2$/Home$FG$ All your user data should be placed in here to ease backing-up y
 
 $FG,2$/Apps$FG$ Applications are placed in subdirectories of $FG,2$/Apps$FG$.  Applications should have a file called $FG,2$Install.TC.Z$FG$ which will install the app, possibly making files or directories in $FG,2$/Home$FG$.  The file, $FG,2$Load.TC.Z$FG$ will load the application into mem.  The file, $FG,2$Run.TC.Z$FG$, will usually load and execute the app.  To add an app to your PersonalMenu, use $FG,2$<CTRL-l>$FG$, insert a macro with the PopUp option checked and invoke the $FG,2$Run.TC.Z$FG$ file.
 
-$FG,2$/Demo$FG$ Here you can find lots of sample code to do various things.
-
 $FG,2$/Doc$FG$ Here you can find documentation.
 
 $FG,2$/Kernel$FG$ The core of the operating system is found here.  Since priviledge levels are not used, calling it a $FG,2$kernel$FG$ is deceptive.  It is $FG,2$AOT$FG$ compiled by $LK,"BootHDIns",A="MN:BootHDIns"$().  It is loaded by the boot loader and must fit in 640K.
@@ -44,7 +42,7 @@ $FG,5$$TX+CX,"Application Policies"$$FG$
 
 * Make a file called $FG,2$Run.TC.Z$FG$ to load and run the application, preferable by $FG,2$#include$FG$ing the $FG,2$Load.TC.Z$FG$ file.
 
-* Place user data in a subdirectory of $FG,2$/Home$FG$, preferably naming the subdirectory the same as the $FG,2$/Apps$FG$ subdirectory.  Or, place data in the $FG,2$Registry.TC.Z$FG$ file.  See $LK,"::/Demo/RegistryDemo.TC"$.
+* Place user data in a subdirectory of $FG,2$/Home$FG$, preferably naming the subdirectory the same as the $FG,2$/Apps$FG$ subdirectory.  Or, place data in the $FG,2$Registry.TC.Z$FG$ file.  See Examples/RegistryDemo.TC.
 
 * If the app needs files in the $FG,2$/Home$FG$ directory, make an $FG,2$/Apps$FG$ file called $FG,2$Install.TC.Z$FG$ or $FG,2$Install.IN.Z$FG$ to create the $FG,2$/Home$FG$ subdirectory.
 

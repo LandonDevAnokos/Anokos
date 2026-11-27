@@ -62,7 +62,7 @@ extern class CTask;
 whole if no member is specified,
 similar to bit fields.
 
-See $LK,"EndianI64",A="MN:EndianI64"$() and $LK,"::/Demo/SubIntAccess.TC"$.
+See $LK,"EndianI64",A="MN:EndianI64"$() and Examples/SubIntAccess.TC.
 */
 U16i union U16
 {
@@ -351,8 +351,8 @@ class CGDT
   CGDTEntry boot_ds;
   CGDTEntry boot_cs;
   CGDTEntry cs32;
-  CGDTEntry cs64;	//The $LK,"Charter",A="FI:::/Doc/Charter.DD"$ says just ring-0.
-  CGDTEntry cs64_ring3;	//$LK,"Ring3",A="FI:::/Demo/Lectures/Ring3.TC"$, in case you want to play around.
+  CGDTEntry cs64;	//Ring-0 only.
+  CGDTEntry cs64_ring3;	//Ring3 (Examples/Lectures/Ring3.TC), in case you want to play around.
   CGDTEntry ds;
   CGDTEntry ds_ring3;
   CGDTEntry tr[MP_PROCESSORS_NUM];
@@ -2271,7 +2271,6 @@ public class CATARep
   I64	num,type,base0,base1,unit,irq;
 };
 
-//See $LK,"::/Doc/Credits.DD"$.
 #define ATA_NOP			0x00
 #define ATA_DEV_RST		0x08
 #define ATA_PACKET		0xA0
@@ -2767,7 +2766,7 @@ public class CDirContext
 #define FF_CONTIGUOUS		16
 #define FF_USE_OLD_DATETIME	32
 
-public class CFile //See $LK,"::/Demo/Dsk/DataBase.TC"$.
+public class CFile //See Examples/Dsk/DataBase.TC.
 {
   I64	flags;
   CDirEntry de;
@@ -3177,7 +3176,7 @@ class CJobCtrl
 };
 
 #help_index "Messages"
-//See $LK,"::/Demo/MsgLoop.TC"$
+//See Examples/MsgLoop.TC
 #define MSG_NULL		0
 #define MSG_CMD			1
 #define MSG_KEY_DOWN		2  //($LK,"ASCII",A="MN:CH_CTRLA"$,$LK,"scan code",A="FI:::/Doc/CharOverview.DD"$) Press <CTRL-SHIFT-L>
@@ -3658,7 +3657,7 @@ public class CDC
   //0x0000 =100% color.c0
   //0x8000 =50%  color.c0   50% color.c1
   //0x10000=100% color.c1
-  //See $LK,"::/Demo/Graphics/SunMoon.TC"$ and	$LK,"::/Demo/Graphics/Shading.TC"$.
+  //See Examples/Graphics/SunMoon.TC and	Examples/Graphics/Shading.TC.
   U64 dither_probability_u16;
 
   CDC *brush;

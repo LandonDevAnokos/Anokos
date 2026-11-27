@@ -47,6 +47,6 @@
 
 * Music composing tool.
 
-* Many games, $LK,"demos",A="FI:::/Doc/DemoIndex.DD"$ and $LK,"documentation",A="FI:::/Doc/HelpIndex.DD"$.
+* Many games and $LK,"documentation",A="FI:::/Doc/HelpIndex.DD"$.
 
 * $FG,2$All source code$FG$ included.  Only compiles with the included TempleOS compiler and assembler.

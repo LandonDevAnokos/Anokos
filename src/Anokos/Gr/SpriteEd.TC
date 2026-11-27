@@ -1166,7 +1166,7 @@ I64 SpriteEd(CDoc *doc,CDocEntry *doc_ce,I64 x,I64 y,
 
 #help_index "Graphics/Sprite;Sprites;Graphics/Math/3D Transformation"
 public U8 *SpriteTransform(U8 *elems,I64 *r)
-{//Rotate Sprite using 4x4 matrix. Uses $LK,"fixed-point",A="FI:::/Demo/Lectures/FixedPoint.TC"$.
+{//Rotate Sprite using 4x4 matrix. Uses fixed-point (Examples/Lectures/FixedPoint.TC).
   U8 *res;
   CSprite *head=Sprite2SpriteQue(elems);
   SpriteQueSelAll(head);

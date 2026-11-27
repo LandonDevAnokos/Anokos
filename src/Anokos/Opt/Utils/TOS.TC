@@ -52,8 +52,6 @@ public U0 TOSStdIns()
   "Download TOS_Supplemental3.ISO.C\tfrom http://www.templeos.org\n";
 
   if (PressAKey!=CH_SHIFT_ESC) {
-    if (FileFind("/Demo/AcctExample"))
-      CopyTree("::/Demo/AcctExample","~");
     if (HostChgDsk("/home/tad/Downloads/TOS_Supplemental1.ISO.C"))
       CopyTree("T:/","~/Sup1");
     if (HostChgDsk("/home/tad/Downloads/TOS_Supplemental2.ISO.C"))

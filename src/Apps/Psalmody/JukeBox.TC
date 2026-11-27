@@ -118,7 +118,7 @@ public U0 JukeBox(U8 *dirname="~/Psalmody",U8 **_filename=NULL)
 	  "$$BLACK$$Incomplete $$CYAN$$Special$$FG$$\n\n"
 	  "$$GREEN$$<DEL>$$FG$$\tto delete a song.\n"
 	  "'$$GREEN$$0$$FG$$'-'$$GREEN$$9$$FG$$'\tto rate a song.\n"
-	  "'$$GREEN$$r$$FG$$'\tto get your reward from God.\n");
+	  "'$$GREEN$$r$$FG$$'\tto get your reward.\n");
     while (tmpde) {
       if (!(i++%5))
 	DocPrint(doc,"\n");

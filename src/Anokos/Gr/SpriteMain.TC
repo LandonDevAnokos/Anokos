@@ -103,7 +103,7 @@ Bool PopUpExtents(I64 *_x1,I64 *_x2,I64 *_y1,I64 *_y2)
 
 U0 SpriteScrnInit(CDC *dc,I64,I64)
 {
-//Uses $LK,"fixed-point",A="FI:::/Demo/Lectures/FixedPoint.TC"$.
+//Uses fixed-point (Examples/Lectures/FixedPoint.TC).
   I64 xx,yy,old_pen_width=dc->thick;
   CColorROPU32 old_color=dc->color;
   Refresh;

@@ -31,9 +31,6 @@ public class CDolDocGlbls
 } doldoc;
 MemSet(&doldoc,0,sizeof(CDolDocGlbls));
 
-#help_index "God"
-#define BIBLE_FILENAME	"::/Misc/Bible.TXT.Z"
-
 #include "DocExt"
 #include "DocBin"
 #include "DocNew"

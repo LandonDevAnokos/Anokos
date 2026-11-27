@@ -25,7 +25,7 @@ Drives are specified with a letter.  The boot drive is specified with a '$FG,2$:
 The drive can be specified in a $LK,"Cd",A="MN:Cd"$() command as in:
 
 >$FG,2$Cd("B:/Tmp");$FG$	B drive
->$FG,2$Cd("::/Demo");$FG$	Boot drive
+>$FG,2$Cd("::/Doc");$FG$	Boot drive
 
 The home directory is specified with a $FG,2$'~'$FG$.
 
@@ -35,8 +35,7 @@ If a file is not found, $FG,2$.Z$FG$ is added or removed and a search is done, a
 
 You can place macros in your $LK,"PersonalMenu",A="FI:~/PersonalMenu.DD"$ for $LK,"Cd",A="MN:Cd"$() commands.  $FG,2$<CTRL-m>$FG$ to access your menu.
 
->$FG,2$Find("needle","/Demo/*.TC.Z;*.DD.Z;");$FG$ See $LK,"File Utils",A="FI:::/Doc/FileUtils.DD"$.
+>$FG,2$Find("needle","/Kernel/*.TC.Z;*.TH.Z;");$FG$ See $LK,"File Utils",A="FI:::/Doc/FileUtils.DD"$.
 
 $LK,"Cmd Line Routines",A="HI:Cmd Line (Typically)"$
 
-$MA-X+PU,"Take Tour",LM="User(\"Cd(\\\"::/Misc/Tour\\\");;InFile(\\\"Tour\\\");\n\");"$

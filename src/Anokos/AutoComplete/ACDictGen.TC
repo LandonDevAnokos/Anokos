@@ -4,7 +4,6 @@ which will regenerate processed dictionary
 files from a raw Project Gutenberg
 dictionary file.
 
-See $LK,"::/Doc/Credits.DD"$.
 */
 
 U0 ACDPreprocess(U8 *in_name,U8 *out_name)

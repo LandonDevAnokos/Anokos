@@ -115,7 +115,7 @@ argpop _extern _ARM_CALL_STK_GROW I64 CallStkGrow(I64 stk_size_threshold,
 argpop I64 CallStkGrow(I64 stk_size_threshold,I64 stk_size,
 			/*argpop*/I64 (*fp_addr)(...),...)
 {//Grow stk in call with any fixed num of args.
-//See $LK,"::/Demo/StkGrow.TC"$.
+//See Examples/StkGrow.TC.
   CTaskStk *tmps,*tmps2,**_stk;
   I64 res,*rsp,*rsp2,*old_stk;
 
@@ -246,7 +246,7 @@ I64 TaskInit(CTask *task,I64 stk_size)
 }
 
 CTask *Spawn(U0 (*fp_start_addr)(U8 *data),U8 *data=NULL,U8 *task_name=NULL,
-	I64 target_cpu=-1,	//-1 for current CPU. See $LK,"multi-core",A="FI:::/Demo/MultiCore/LoadTest.TC"$.
+	I64 target_cpu=-1,	//-1 for current CPU. See multi-core (Examples/MultiCore/LoadTest.TC).
 	CTask *parent=NULL,	//NULL means adam
 	I64 stk_size=0,		//0=default
 	I64 flags=1<<JOBf_ADD_TO_QUE)
@@ -539,7 +539,7 @@ I64 TaskEnd()
 
 U0 TaskKillDying()
 {//Delay freeing to prevent asking for trouble with quick reincarnations.
-//What if the user is doing this: $LK,"DoTreeCheckers",A="FF:::/Misc/OSTestSuite.TC,DoTreeCheckers"$.
+//What if the user is doing this: a tree walk over every task while tasks are dying.
   CTaskDying *task,*task1;
   if (Gs->kill_jiffy<cnts.jiffies) {//Avoid doing as many lock operations.
     while (LBts(&Gs->cpu_flags,CPUf_DYING_TASK_QUE))
