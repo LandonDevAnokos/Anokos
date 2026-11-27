@@ -20,5 +20,12 @@ Anokos:
 | PCI device list, [`src/Misc/PCIDevices.DD`](src/Misc/PCIDevices.DD) | The PCI ID database at pcidatabase.com |
 | Autocomplete dictionary, [`src/Anokos/AutoComplete/`](src/Anokos/AutoComplete/) | Webster's Dictionary from Project Gutenberg |
 
+The Anokos desktop ([`src/Anokos/Desktop/`](src/Anokos/Desktop/)) follows the design of
+[xfdesktop](https://gitlab.xfce.org/xfce/xfdesktop), the desktop manager of the
+[Xfce](https://xfce.org) project (GPL-2.0-or-later): its icon view layout and label wrapping,
+rubber-band selection, the right-click desktop menu, the window list on the middle button, Arrange
+Desktop Icons and the wallpaper settings. The code is new TerryC, written with xfdesktop's source
+as the reference. Thanks to the Xfce developers.
+
 FAT32 is Microsoft's file system. FreeDOS is a trademark of Jim Hall. Other names are trademarks of
 their owners.

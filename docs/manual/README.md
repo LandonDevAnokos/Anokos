@@ -32,6 +32,7 @@ If you're new, read [How Anokos is put together](overview.md) first, then
 ## The system
 
 - [The Anokos terminal](terminal.md): the full-screen terminal and line editor.
+- [The desktop](desktop.md): the Gfx 2D library, the window system and the xfdesktop-style desktop.
 - [The ARM64 port](arm64.md): how the same kernel runs on ARM64 and the Raspberry Pi.
 
 ## Other documents

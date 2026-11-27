@@ -296,7 +296,9 @@ has two layers:
   `src/Anokos/Win.TC`).
 
 Under the Anokos terminal the window manager isn't running, so `ms` doesn't move; the terminal
-doesn't use the mouse.
+doesn't use the mouse. The desktop's window server reads the mouse itself: it decodes the packets
+in `ms_hard.fifo2` one by one and moves its own cursor over the whole screen (see
+[the desktop](desktop.md#the-server-and-input)).
 
 ## Serial ports
 

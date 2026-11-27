@@ -45,10 +45,16 @@ scrolling clears one row and moves `top` instead of copying the whole screen.
 
 ## Drawing
 
-Rows are drawn only when they change. `TermDirty(y)` marks a row, and `TermRender` draws dirty
-rows with `TermDrawRow`, which renders each character from the kernel font (`text.font`), scaled
-by `vbe.scale`, into a one-line pixel buffer and copies that line to the framebuffer (`vbe.fb`,
-`vbe.pitch`) `vbe.scale` times. The cursor is an inverted cell.
+Rows are drawn only when they change. `TermDirty(t,y)` marks a row, and `TermRender(t)` draws
+dirty rows with `TermDrawRow`, which renders each character from the kernel font (`text.font`),
+scaled by the terminal's `scale`, into a one-line pixel buffer and copies that line to the render
+target `scale` times. The cursor is an inverted cell.
+
+Each `CAnoTerm` has its own render target: `fb` (the top left pixel), `pitch` (bytes per pixel
+row) and `scale`. For the full-screen terminal `term` they are `vbe.fb`, `vbe.pitch` and
+`vbe.scale`. After drawing, `TermRender` calls the optional `drawn(t,y,h)` callback with the pixel
+rows it changed; a window uses it to tell the compositor. While `paused` is set nothing is drawn
+and the rows stay dirty, so the terminal is complete when it shows again.
 
 While output is streaming, `TermMaybeRender` redraws at most `TERM_FPS` (30) times a second; the
 pump task flushes the rest as soon as the printing task yields. This keeps big outputs fast.
@@ -65,7 +71,8 @@ The Term Pump task loops every 15 ms:
 ```
 
 If the focus task has died, focus goes back to the Terminal task. Without the window manager,
-this task is what feeds the keyboard to programs.
+this task is what feeds the keyboard to programs. While `term.paused` is set (the desktop is
+running) the pump does nothing: the window server is the input pump then.
 
 ## The line editor
 
@@ -102,7 +109,7 @@ as the TempleOS command line. So `Dir;`, `Cd("/Demo");` and `"%d\n",1+2;` all
 work, and any function in the system can be called by name. Ctrl+Alt+C stops a running command.
 
 Programs that need the TempleOS window manager (the editor, graphics demos) don't work in the
-terminal yet.
+terminal. `Desktop;` starts [the Anokos desktop](desktop.md), which has its own windows.
 
 ## On ARM64
 
@@ -120,6 +127,21 @@ compiler on ARM64 yet to load it from StartOS. Differences, all in `#ifdef ARCH_
 - The framebuffer comes from ramfb (QEMU virt) or the VideoCore mailbox (Raspberry Pi), see
   [ARM64](arm64.md). With no framebuffer, the same shell runs on the serial console alone.
 
+## Terminals in windows
+
+There can be more terminals than the full-screen one. `TermNew(fb,pitch,cols,rows,scale,fg,bg)`
+makes a terminal that draws anywhere, for example into a desktop window's surface, and
+`TermAttach(t,task)` puts it in the list `term_lst` for a task. `TermOf(task)` picks the terminal
+a task prints to: the one attached to the task or to the nearest of its parents, else `term`. The
+KeyDev hooks (`AnoTermPutKey`, `AnoTermPutS`), `Cls` and the line editor `AnoGetStr2` all use
+`TermOf(Fs)`, so a shell task attached to a window terminal prints and edits there and nothing
+else changes. Whoever owns such a terminal calls `TermTick(t)` regularly (it blinks the cursor
+when `focused` is set and draws what changed), and `TermDel(t)` when it is done. The desktop's
+Terminal app is built this way; see [the desktop](desktop.md#apps).
+
+Before its first prompt, the Terminal task calls `fp_term_autorun` if it is set. The desktop uses
+it to start itself at boot when that setting is on.
+
 ## Changing it
 
 - Colors: `term.fg` and `term.bg` (0x00RRGGBB) are set in `AnoTermStart`.
@@ -127,4 +149,5 @@ compiler on ARM64 yet to load it from StartOS. Differences, all in `#ifdef ARCH_
   `src/Kernel/KMain.TC`; `ArmVideoInit` on ARM64).
 - New editor keys: add a case to the `switch (sc.u8[0])` (scan codes) or `switch (ch)` (ASCII)
   in `AnoGetStr2`.
-- Mind the lock: functions named `...NoLock` and `TermPutChar` expect `TermLock` to be held.
+- Mind the lock: functions named `...NoLock` and `TermPutChar` expect `TermLock(t)` to be held.
+  Every terminal has its own lock.

@@ -133,5 +133,5 @@ the same time.
 | 3 | Not started |
 | 4 | Not started |
 | 5 | Not started |
-| 6 | Not started |
+| 6 | First version on `sr/stage6-desktop`: Gfx 2D library with a backend boundary (`src/Anokos/Gfx`), window system (`src/Anokos/Wnd`), xfdesktop-style desktop with Terminal and Files apps (`src/Anokos/Desktop`), started with `Desktop;`. See `docs/manual/desktop.md`. |
 | 7 | Not started |
