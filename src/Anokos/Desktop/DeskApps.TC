@@ -1,0 +1,511 @@
+//Desktop apps: the Terminal window, the Files window, message boxes
+//and an image viewer.  Each runs in its own task and owns one window.
+
+#help_index "Desktop"
+
+#define DESK_TERM_COLS	80
+#define DESK_TERM_ROWS	30
+#define DESK_TERM_FG	0xEDE7F6
+#define DESK_TERM_BG	0x1C1527
+
+//***** Terminal window *****
+
+U0 DeskTermDrawn(CAnoTerm *t,I64 y,I64 h)
+{//The terminal redrew pixel rows y..y+h-1: show them.
+  CWnd *w=t->user_data;
+  I64 pad=2*gfx.sm_scale;
+  WndDirty(w,0,y+pad,w->client.w,h);
+}
+
+U0 DeskTermWndDel(CWnd *w)
+{
+  CAnoTerm *t=w->data;
+  w->data=NULL;
+  if (t)
+    TermDel(t);
+}
+
+U0 DeskTermTick(CWnd *w)
+{//From the window server: blink and flush a terminal window.
+  CAnoTerm *t=w->data;
+  if (t) {
+    t->focused=w==wnd.focus;
+    TermTick(t);
+  }
+}
+
+U0 DeskTermTask(U8 *arg)
+{//A shell in a window: the TerryC command line, like the full-screen one.
+//arg is the title, a 0, then TerryC to run first (maybe empty).
+  CWnd *w;
+  CAnoTerm *t;
+  I64 s=gfx.sm_scale,pad=2*s;
+  U8 *cmd=arg+StrLen(arg)+1;
+  Fs->win_inhibit=WIG_USER_TASK_DFT; //So Ctrl+Alt+C works
+  LBts(&Fs->display_flags,DISPLAYf_NOT_RAW);
+  w=WndNew(arg,WND_AUTO,WND_AUTO,
+	DESK_TERM_COLS*FONT_WIDTH*s+2*pad,DESK_TERM_ROWS*FONT_HEIGHT*s+2*pad,
+	WNDF_DECOR|WNDF_SHADOW,DESK_TERM_BG);
+  if (!w) {
+    Free(arg);
+    return;
+  }
+  t=TermNew(w->client.px+pad*w->client.stride+pad,
+	w->client.stride*sizeof(U32),DESK_TERM_COLS,DESK_TERM_ROWS,s,
+	DESK_TERM_FG,DESK_TERM_BG);
+  t->user_data=w;
+  t->drawn=&DeskTermDrawn;
+  w->data=t;
+  w->on_destroy=&DeskTermWndDel;
+  TermAttach(t);
+  Cd("~");
+  "Anokos V%5.3f terminal. Commands are TerryC. Exit; closes the window.\n\n",
+	sys_os_version;
+  if (*cmd)
+    try
+      ExePutS(cmd);
+    catch
+      PutExcept;
+  Free(arg);
+  while (TRUE)
+    UserTaskCont;
+}
+
+public CTask *DeskTermNew(U8 *cmd=NULL,U8 *title="Terminal")
+{//Open a Terminal window. cmd: TerryC to run first, or NULL.
+  U8 *arg;
+  I64 n;
+  if (!wnd.running) {
+    "The desktop isn't running. Desktop; starts it.\n";
+    return NULL;
+  }
+  if (!cmd) cmd="";
+  n=StrLen(title);
+  arg=MAlloc(n+StrLen(cmd)+2,adam_task);
+  StrCpy(arg,title);
+  StrCpy(arg+n+1,cmd);
+  return Spawn(&DeskTermTask,arg,"Terminal Window");
+}
+
+//***** Message box *****
+
+class CDeskMsgBox
+{
+  U8	*title,*text,*ok,*cancel;
+  I64	res;			//1 OK, 0 cancel, -1 still open
+  CGfxSurf *icon;
+};
+
+U0 DeskMsgBoxDraw(CWnd *w,CDeskMsgBox *mb,I64 sel)
+{
+  CGfxSurf *s=&w->client;
+  I64 sc=gfx.ui_scale,ss=gfx.sm_scale,bw=10*FONT_WIDTH*sc,
+	bh=FONT_HEIGHT*sc+8*sc,by=s->h-bh-8*sc,bx,tx=12*sc;
+  GfxClear(s,wnd.client_bg);
+  if (mb->icon) {
+    GfxBlitAlpha(s,12*sc,12*sc,mb->icon);
+    tx+=mb->icon->w+12*sc;
+  }
+  GfxText(s,tx,12*sc,mb->text,0x241A33,ss,255,3*ss);
+  bx=s->w-bw-12*sc;
+  GfxRoundRect(s,bx,by,bw,bh,4*sc,0x6F42A8);
+  if (sel==1)
+    GfxRoundFrame(s,bx-2,by-2,bw+4,bh+4,4*sc,0x3E1D66);
+  GfxText(s,bx+(bw-GfxTextW(mb->ok,sc))/2,by+4*sc,mb->ok,0xFFFFFF,sc);
+  if (mb->cancel) {
+    bx-=bw+8*sc;
+    GfxRoundRect(s,bx,by,bw,bh,4*sc,0xD8D2E0);
+    if (sel==0)
+      GfxRoundFrame(s,bx-2,by-2,bw+4,bh+4,4*sc,0x3E1D66);
+    GfxText(s,bx+(bw-GfxTextW(mb->cancel,sc))/2,by+4*sc,mb->cancel,
+	  0x241A33,sc);
+  }
+  WndUpdate(w);
+}
+
+I64 DeskMsgBoxHit(CWnd *w,CDeskMsgBox *mb,I64 x,I64 y)
+{//1 on OK, 0 on Cancel, -1 elsewhere.
+  I64 sc=gfx.ui_scale,bw=10*FONT_WIDTH*sc,bh=FONT_HEIGHT*sc+8*sc,
+	by=w->client.h-bh-8*sc,bx=w->client.w-bw-12*sc;
+  if (!(by<=y<by+bh)) return -1;
+  if (bx<=x<bx+bw) return 1;
+  bx-=bw+8*sc;
+  if (mb->cancel && bx<=x<bx+bw) return 0;
+  return -1;
+}
+
+U0 DeskMsgBoxTask(CDeskMsgBox *mb)
+{
+  CWndEvt e;
+  CWnd *w;
+  I64 sc=gfx.ui_scale,ss=gfx.sm_scale,cw,ch,lines=1,sel=1,i,ih=0;
+  U8 *ptr=mb->text;
+  while (*ptr)
+    if (*ptr++=='\n')
+      lines++;
+  cw=GfxTextW(mb->text,ss)+24*sc;
+  if (mb->icon)
+    cw+=mb->icon->w+12*sc;
+  cw=MaxI64(cw,24*FONT_WIDTH*sc);
+  if (mb->icon)
+    ih=mb->icon->h;
+  ch=MaxI64(lines*(FONT_HEIGHT+3)*ss,ih)+FONT_HEIGHT*sc+40*sc;
+  w=WndNew(mb->title,(gfx.w-cw)/2,(gfx.h-ch)/3,cw,ch,
+	WND_DFT_FLAGS|WNDF_CLOSE_MSG);
+  if (!w) {
+    mb->res=0;
+    return;
+  }
+  DeskMsgBoxDraw(w,mb,sel);
+  while (TRUE) {
+    WndEvtGet(&e);
+    switch (e.code) {
+      case MSG_KEY_DOWN:
+	if (e.ch=='\n' || e.ch==CH_SPACE) {
+	  mb->res=sel;
+	  goto mb_done;
+	}
+	if (e.ch==CH_ESC) {
+	  mb->res=0;
+	  goto mb_done;
+	}
+	if (mb->cancel && (e.sc&0xFF==SC_TAB || e.sc&0xFF==SC_CURSOR_LEFT ||
+	      e.sc&0xFF==SC_CURSOR_RIGHT)) {
+	  sel=1-sel;
+	  DeskMsgBoxDraw(w,mb,sel);
+	}
+	break;
+      case MSG_MS_L_UP:
+	if ((i=DeskMsgBoxHit(w,mb,e.x,e.y))>=0) {
+	  mb->res=i;
+	  goto mb_done;
+	}
+	break;
+      case WND_MSG_CLOSE:
+	mb->res=0;
+	goto mb_done;
+    }
+  }
+mb_done:
+  WndDel(w);
+}
+
+public I64 DeskMsgBox(U8 *title,U8 *text,U8 *ok="OK",U8 *cancel=NULL,
+	CGfxSurf *icon=NULL,Bool wait=FALSE)
+{//Show a message in a window. With wait, returns 1 for ok, 0 for cancel.
+  CDeskMsgBox *mb=CAlloc(sizeof(CDeskMsgBox),adam_task);
+  CTask *task;
+  I64 res;
+  mb->title=StrNew(title,adam_task);
+  mb->text=StrNew(text,adam_task);
+  mb->ok=StrNew(ok,adam_task);
+  if (cancel)
+    mb->cancel=StrNew(cancel,adam_task);
+  mb->icon=icon;
+  mb->res=-1;
+  task=Spawn(&DeskMsgBoxTask,mb,"Message");
+  if (!wait)
+    return -1; //The box frees nothing: mb is small and stays
+  while (mb->res<0 && TaskValidate(task))
+    Sleep(20);
+  res=mb->res;
+  return res;
+}
+
+//***** Image viewer *****
+
+U0 DeskImgViewTask(U8 *path)
+{
+  CGfxSurf *img=GfxImgLoad(path);
+  CWnd *w;
+  CWndEvt e;
+  U8 *name;
+  if (!img) {
+    name=MStrPrint("Not a GFX image:\n%s",path);
+    DeskMsgBox("Image",name);
+    Free(name);
+    Free(path);
+    return;
+  }
+  name=StrLastOcc(path,"/");
+  if (name) name++; else name=path;
+  w=WndNew(name,WND_AUTO,WND_AUTO,MinI64(img->w,gfx.w-40),
+	MinI64(img->h,gfx.h-80),WND_DFT_FLAGS|WNDF_CLOSE_MSG,0);
+  if (w) {
+    GfxBlitAlpha(&w->client,0,0,img);
+    WndUpdate(w);
+    do WndEvtGet(&e);
+    while (e.code!=WND_MSG_CLOSE && !(e.code==MSG_KEY_DOWN && e.ch==CH_ESC));
+    WndDel(w);
+  }
+  GfxSurfDel(img);
+  Free(path);
+}
+
+//***** Opening things *****
+
+extern CTask *DeskFilesNew(U8 *dir);
+
+U8 *DeskBaseName(U8 *path)
+{//The part after the last '/'.
+  U8 *res=StrLastOcc(path,"/");
+  if (res)
+    return res+1;
+  return path;
+}
+
+public U0 DeskOpen(U8 *path,I64 kind,Bool run=FALSE)
+{//What a double click does: open a folder, show a file, run code.
+  U8 *cmd;
+  switch (kind) {
+    case DIK_TERM:
+      DeskTermNew;
+      break;
+    case DIK_HOME:
+      DeskFilesNew("~");
+      break;
+    case DIK_ROOT:
+      DeskFilesNew("/");
+      break;
+    case DIK_DIR:
+      DeskFilesNew(path);
+      break;
+    case DIK_IMG:
+      Spawn(&DeskImgViewTask,StrNew(path,adam_task),"Image Viewer");
+      break;
+    case DIK_CODE:
+      if (run) {
+	cmd=MStrPrint("#include \"%Q\";\n",path);
+	DeskTermNew(cmd,DeskBaseName(path));
+	Free(cmd);
+	break;
+      }
+    case DIK_TEXT:
+      cmd=MStrPrint("\"%%F\\n\",\"%Q\";\n",path);
+      DeskTermNew(cmd,DeskBaseName(path));
+      Free(cmd);
+      break;
+    default:
+      cmd=MStrPrint("Anokos doesn't know how to open\n%s",path);
+      DeskMsgBox("Open",cmd,,,desk.img[DIK_FILE]);
+      Free(cmd);
+  }
+}
+
+//***** Files window *****
+
+#define FILES_ITEMS_MAX	512
+
+class CFilesWin
+{
+  CWnd	*w;
+  U8	dir[512];
+  CDirEntry *lst;
+  CDirEntry *items[FILES_ITEMS_MAX];
+  I64	n,sel,top,rows,row_h,head_h;
+};
+
+U0 FilesLoad(CFilesWin *fw,U8 *dir)
+{//List directory dir (sorted, folders first).
+  CDirEntry *de;
+  U8 *mask,*abs;
+  I64 pass;
+  if (fw->lst) {
+    DirTreeDel(fw->lst);
+    fw->lst=NULL;
+  }
+  fw->n=0;
+  fw->sel=0;
+  fw->top=0;
+  abs=DirNameAbs(dir);
+  StrCpy(fw->dir,abs);
+  Free(abs);
+  mask=MStrPrint("%s/*",fw->dir);
+  if (fw->dir[StrLen(fw->dir)-1]=='/')
+    StrCpy(mask+StrLen(mask)-2,"*");
+  try
+    fw->lst=FilesFind(mask);
+  catch
+    Fs->catch_except=TRUE;
+  Free(mask);
+  for (pass=0;pass<2;pass++) {
+    de=fw->lst;
+    while (de && fw->n<FILES_ITEMS_MAX) {
+      if (de->name[0]!='.' && (pass==0)==((de->attr&RS_ATTR_DIR)!=0))
+	fw->items[fw->n++]=de;
+      de=de->next;
+    }
+  }
+  WndTitleSet(fw->w,fw->dir);
+}
+
+U0 FilesDraw(CFilesWin *fw)
+{
+  CGfxSurf *s=&fw->w->client;
+  I64 i,y,ss=gfx.sm_scale,k,tw;
+  CDirEntry *de;
+  U8 buf[64];
+  U32 fg;
+  GfxClear(s,wnd.client_bg);
+//Path bar with an Up button
+  GfxGradV(s,0,0,s->w,fw->head_h,0xEDE7F6,0xDCD3EA);
+  GfxFill(s,0,fw->head_h-1,s->w,1,0xC3B6D6);
+  GfxRoundRect(s,4*ss,3*ss,FONT_WIDTH*4*ss+8*ss,fw->head_h-6*ss,3*ss,0x7A4CBF);
+  GfxText(s,8*ss,(fw->head_h-FONT_HEIGHT*ss)/2,"Up",0xFFFFFF,ss);
+  GfxTextFit(s,FONT_WIDTH*6*ss+16*ss,(fw->head_h-FONT_HEIGHT*ss)/2,fw->dir,
+	0x241A33,ss,s->w-FONT_WIDTH*6*ss-24*ss);
+  if (!fw->n)
+    GfxText(s,16*ss,fw->head_h+8*ss,"(empty folder)",0x857C92,ss);
+  for (i=0;i<fw->rows && fw->top+i<fw->n;i++) {
+    de=fw->items[fw->top+i];
+    y=fw->head_h+i*fw->row_h;
+    fg=0x241A33;
+    if (fw->top+i==fw->sel) {
+      GfxFill(s,0,y,s->w,fw->row_h,0x7A4CBF);
+      fg=0xFFFFFF;
+    } else if (i&1)
+      GfxFill(s,0,y,s->w,fw->row_h,0xEFEAF5);
+    k=DeskFileKind(de->name,(de->attr&RS_ATTR_DIR)!=0);
+    GfxBlitAlpha(s,4*ss,y+(fw->row_h-desk.sm[k]->h)/2,desk.sm[k]);
+    GfxTextFit(s,24*ss,y+(fw->row_h-FONT_HEIGHT*ss)/2,de->name,fg,ss,
+	  s->w-24*ss-30*FONT_WIDTH*ss);
+    if (!(de->attr&RS_ATTR_DIR)) {
+      StrPrint(buf,"%d",de->size);
+      tw=GfxTextW(buf,ss);
+      GfxText(s,s->w-19*FONT_WIDTH*ss-tw,y+(fw->row_h-FONT_HEIGHT*ss)/2,buf,
+	    fg,ss);
+    }
+    StrPrint(buf,"%D %T",de->datetime,de->datetime);
+    GfxTextFit(s,s->w-17*FONT_WIDTH*ss,y+(fw->row_h-FONT_HEIGHT*ss)/2,buf,
+	  fg,ss,17*FONT_WIDTH*ss);
+  }
+  WndUpdate(fw->w);
+}
+
+U0 FilesUp(CFilesWin *fw)
+{
+  U8 buf[512];
+  StrCpy(buf,fw->dir);
+  if (StrLen(buf)<=3) return; //"T:/"
+  StrLastRem(buf,"/");
+  if (StrLen(buf)<3) CatPrint(buf,"/");
+  FilesLoad(fw,buf);
+}
+
+U0 FilesOpenSel(CFilesWin *fw)
+{
+  CDirEntry *de;
+  if (!(0<=fw->sel<fw->n)) return;
+  de=fw->items[fw->sel];
+  if (de->attr&RS_ATTR_DIR)
+    FilesLoad(fw,de->full_name);
+  else
+    DeskOpen(de->full_name,DeskFileKind(de->name));
+}
+
+U0 FilesSelShow(CFilesWin *fw)
+{
+  fw->sel=ClampI64(fw->sel,0,MaxI64(fw->n-1,0));
+  if (fw->sel<fw->top) fw->top=fw->sel;
+  if (fw->sel>=fw->top+fw->rows) fw->top=fw->sel-fw->rows+1;
+}
+
+U0 DeskFilesTask(U8 *dir)
+{//A simple file manager: one folder per window, like Thunar's list view.
+  CFilesWin *fw=CAlloc(sizeof(CFilesWin));
+  CWndEvt e;
+  CDeskMenu m;
+  I64 ss=gfx.sm_scale,i,id;
+  fw->row_h=MaxI64(FONT_HEIGHT*ss+8*ss,16*ss+4);
+  fw->head_h=FONT_HEIGHT*ss+12*ss;
+  fw->rows=20;
+  fw->w=WndNew("Files",WND_AUTO,WND_AUTO,72*FONT_WIDTH*ss,
+	fw->head_h+fw->rows*fw->row_h,WND_DFT_FLAGS|WNDF_CLOSE_MSG);
+  if (!fw->w) goto fl_done;
+  FilesLoad(fw,dir);
+  FilesDraw(fw);
+  while (TRUE) {
+    WndEvtGet(&e);
+    switch (e.code) {
+      case MSG_KEY_DOWN:
+	switch (e.sc&0xFF) {
+	  case SC_CURSOR_UP:	fw->sel--;		break;
+	  case SC_CURSOR_DOWN:	fw->sel++;		break;
+	  case SC_PAGE_UP:	fw->sel-=fw->rows;	break;
+	  case SC_PAGE_DOWN:	fw->sel+=fw->rows;	break;
+	  case SC_HOME:		fw->sel=0;		break;
+	  case SC_END:		fw->sel=fw->n-1;	break;
+	  case SC_ENTER:	FilesOpenSel(fw);	break;
+	  case SC_BACKSPACE:	FilesUp(fw);		break;
+	  case SC_F5:		FilesLoad(fw,fw->dir);	break;
+	  case SC_ESC:		goto fl_close;
+	}
+	FilesSelShow(fw);
+	FilesDraw(fw);
+	break;
+      case MSG_MS_L_DOWN:
+      case MSG_MS_L_D_DOWN:
+	if (e.y<fw->head_h) {
+	  if (e.code==MSG_MS_L_DOWN && e.x<FONT_WIDTH*6*ss+12*ss)
+	    FilesUp(fw);
+	} else {
+	  i=fw->top+(e.y-fw->head_h)/fw->row_h;
+	  if (i<fw->n) {
+	    fw->sel=i;
+	    if (e.code==MSG_MS_L_D_DOWN)
+	      FilesOpenSel(fw);
+	  }
+	}
+	FilesSelShow(fw);
+	FilesDraw(fw);
+	break;
+      case MSG_MS_R_DOWN:
+	MenuInit(&m);
+	MenuAdd(&m,"Open",1);
+	MenuAdd(&m,"Open Terminal Here",2,desk.sm[DIK_TERM]);
+	MenuAdd(&m,"Up",3);
+	MenuAdd(&m,"Refresh",4);
+	if (e.y>=fw->head_h) {
+	  i=fw->top+(e.y-fw->head_h)/fw->row_h;
+	  if (i<fw->n) {
+	    fw->sel=i;
+	    FilesDraw(fw);
+	  }
+	}
+	id=MenuRun(&m,fw->w->x+fw->w->cl_x+e.x,fw->w->y+fw->w->cl_y+e.y);
+	switch (id) {
+	  case 1: FilesOpenSel(fw); break;
+	  case 2:
+	    m.title=MStrPrint("Cd(\"%Q\");",fw->dir);
+	    DeskTermNew(m.title);
+	    Free(m.title);
+	    break;
+	  case 3: FilesUp(fw); break;
+	  case 4: FilesLoad(fw,fw->dir); break;
+	}
+	FilesSelShow(fw);
+	FilesDraw(fw);
+	break;
+      case WND_MSG_WHEEL:
+	fw->top=ClampI64(fw->top+3*e.x,0,MaxI64(fw->n-fw->rows,0));
+	FilesDraw(fw);
+	break;
+      case WND_MSG_CLOSE:
+	goto fl_close;
+    }
+  }
+fl_close:
+  WndDel(fw->w);
+fl_done:
+  if (fw->lst)
+    DirTreeDel(fw->lst);
+  Free(fw);
+  Free(dir);
+}
+
+CTask *DeskFilesNew(U8 *dir)
+{//Open a Files window on dir.
+  if (!wnd.running)
+    return NULL;
+  return Spawn(&DeskFilesTask,StrNew(dir,adam_task),"Files");
+}

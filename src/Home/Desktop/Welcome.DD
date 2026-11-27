@@ -1,0 +1,19 @@
+Welcome to the Anokos desktop.
+
+Double-click an icon to open it. Drag on the wallpaper to select
+several icons. Right-click the wallpaper for the desktop menu, and
+middle-click it for the list of open windows.
+
+Keys:
+  Ctrl+Alt+T        new terminal window
+  Windows key       desktop menu (also Ctrl+Esc)
+  Menu key          menu for the selected icon (also Shift+F10)
+  Alt+Tab           next window
+  Alt+F4            close the window
+  Arrows, Enter     move between icons and open one
+
+Files in ~/Desktop (T:/Home/Desktop) show up as icons. Use
+"Reload Desktop Folder" in the menu after adding some.
+
+Type Desktop; in the full-screen terminal to start the desktop, and
+choose Leave Desktop in the menu to get back.
