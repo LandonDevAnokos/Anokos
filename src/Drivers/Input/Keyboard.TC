@@ -22,7 +22,7 @@ CTRL_KEY_SCAN_DECODE_TABLE::
 }
 
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/KbdCtrl"
+#include "/Drivers/Arm64/KbdCtrl"
 #else
 U0 KbdCmdSend(I64 port, U8 val)
 {
@@ -390,7 +390,7 @@ U0 KbdBuildSC(U8 raw_byte,Bool in_irq,U8 *_last_raw_byte,I64 *_last_sc)
 }
 
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/Keyboard"
+#include "/Drivers/Arm64/Keyboard"
 #else
 U0 KbdPktRead()
 {
@@ -498,3 +498,12 @@ I64 KbdMsEvtTime()
   else
     return kbd.new_key_timestamp;
 }
+
+#ifndef ARCH_ARM64
+U0 Ps2KbdDrvrReg()
+{//KMain starts it with KbdInit, after the drives are mounted.
+  CDrvr *d=DrvrNew("ps2-kbd","PS/2 keyboard on the 8042 controller",
+	DRVT_INPUT,NULL,DRVRF_BOOT);
+  DrvrMatchAdd(d,DMK_HWID,,,"PNP0303");
+}
+#endif

@@ -23,7 +23,9 @@
 #exe {Option(OPTf_EXTERNS_TO_IMPORTS,OFF);};
 #exe {Option(OPTf_KEEP_PRIVATE,OFF);};
 #include "KernelB.TH"
+#include "/Drivers/DrvA.TH"
 #include "KExts"
+#include "/Drivers/DrvExts"
 #include "StrA"
 #include "KGlbls"
 #include "KMathB"
@@ -42,7 +44,7 @@
 #include "StrPrint"
 #include "StrScan"
 #include "KDefine"
-#include "Display"
+#include "/Drivers/Video/Display"
 #include "KMisc"
 #include "KDbg"
 #include "KeyDev"
@@ -51,10 +53,12 @@
 #include "QSort"
 #include "KTask"
 #include "Job"
-#include "PCIBIOS"
+#include "/Drivers/Bus/PCIBIOS"
+#include "/Drivers/Bus/PCI"
 #include "MultiProc"
 #include "EdLite"
 #include "BlkDev/MakeBlkDev"
+#include "/Drivers/MakeDrivers"
 #include "FunSeg"
 #include "KMain"
 

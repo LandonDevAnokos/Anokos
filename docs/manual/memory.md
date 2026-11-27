@@ -118,11 +118,15 @@ runs first thing in `KMain`. It picks a code heap limit from `BIOSTotalMem`:
 | 2 to 4 GiB | a quarter of it |
 | over 4 GiB | 2 GiB |
 
+The limit is then lowered to the end of the E820 type 1 (usable) range that holds 16 MiB, so the
+code heap never covers ACPI tables, ACPI NVS memory or reserved ranges. (TempleOS ran it up to the
+BIOS total; on a 2 GiB VirtualBox VM that is past the start of the ACPI tables at the top of RAM,
+and heap allocations overwrote the FADT and DSDT. Fixed in Starved Rock 1.0.0.)
+
 It adds 16 MiB up to that limit to `sys_code_bp` and sets `mem_heap_limit`. Then each E820 type 1
 range above the limit goes to the data pool. The first range becomes the pool itself
 (`BlkPoolInit`), and Adam's `data_heap` is switched to a new `CHeapCtrl` on it. Later ranges are
-added with `BlkPoolAdd`. Finally it sets `RLf_FULL_HEAPS`. The code pool part assumes RAM is
-contiguous from 16 MiB to the limit.
+added with `BlkPoolAdd`. Finally it sets `RLf_FULL_HEAPS`. Only type 1 ranges ever go into a pool.
 
 ### Allocating pags
 
@@ -342,7 +346,7 @@ space without touching page tables. `ArmMemInit` sets `mem_page_size` to 1 GiB a
 
 **Framebuffer.** On a Pi, the firmware puts the framebuffer in GiB 0, which is mapped as cacheable
 RAM. `ArmFbUncache` in
-[Arm64/Video.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Arm64/Video.TC)
+[Arm64/Video.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Arm64/Video.TC)
 cleans the cache over the framebuffer, then rewrites each of its 2 MiB L2 entries with MAIR
 index 2 (Normal non-cacheable). It clears each entry and flushes the TLB before writing the new
 one, the "break before make" order ARM requires. It only works in a GiB that is split into 2 MiB

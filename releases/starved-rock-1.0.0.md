@@ -136,7 +136,7 @@ the same time.
 | 0 | Done: Bible and Tour removed, `src/Demo` moved to `Examples/`, `Downloads` emptied, Terry's personal writings removed (third-party credits kept in `CREDITS.md`), TempleOS renamed to Anokos in `src/` |
 | 1 | x86-64 done: `tools/terryc/` builds the compiler and kernel with every function, patch table entry and MAP identical to the in-OS build (only bytes the in-OS compiler leaves uninitialized differ). ARM64 compiles; needs comparing against an in-OS ARM64 build on a QEMU host. |
 | 2 | Done: `src/Anokos/Gr`, the window manager, GUI, DolDoc editor and renderer, sound engine, `Psalmody` and `GrModels` removed; kernel sound, 640x480 VGA mode and graphics types removed; the terminal runs in 80x25 VGA text mode without VBE; DolDoc data model kept |
-| 3 | Not started |
+| 3 | Done: `src/Drivers` (storage, file systems, input, PCI, video, timers, power, ARM64 board drivers, moved byte-for-byte); PCI/PCIe enumeration through ECAM or ports 0xCF8/0xCFC with BARs and capabilities (`PciRep`); CPU, ACPI, SMBIOS and firmware detection (`HwRep`); a driver registry that binds drivers to PCI, legacy and ACPI devices (`DrvrRep`); machine profiles for a generic PC, VirtualBox, QEMU and the Chromebook 3180 (`MachineRep`); ACPI power off and reset (`PowerOff`, `Reboot`). Fixed: the code heap overwrote the ACPI tables, `Kill(task,,TRUE)` broke the caller, CMOS 12-hour clocks, HPET enable on non-ICH chipsets, BootDVDProbe leak |
 | 4 | Not started |
 | 5 | Not started |
 | 6 | Not started |
