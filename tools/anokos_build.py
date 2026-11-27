@@ -1,17 +1,18 @@
 """Anokos build driver.
 
-TerryC can only be compiled by its own compiler, which runs inside the OS.
-So the compiler and kernel are bootstrapped in an x86-64 virtual machine,
-either QEMU (any host, including Apple Silicon Macs) or VirtualBox (x86 hosts):
-
-  stage 1  Boot stock TempleOS (from TempleOS/TempleOS.ISO) with the Anokos
-           compiler and kernel sources added (under TempleOS's .HC/.HH names).
-           It compiles src/Compiler and src/Kernel and sends both binaries
-           back over the VM's serial port.
+  stage 1  Compile src/Compiler/Compiler.PRJ and src/Kernel/Kernel.PRJ.
+           By default with terryc, the TerryC compiler ported to Python
+           (tools/terryc/), which produces the same binaries as the
+           compiler inside the OS.  With --compiler vm: boot stock TempleOS
+           (from TempleOS/TempleOS.ISO) in an x86-64 virtual machine, QEMU
+           (any host, including Apple Silicon Macs) or VirtualBox (x86
+           hosts), with the Anokos compiler and kernel sources added (under
+           TempleOS's .HC/.HH names); it compiles them and sends both
+           binaries back over the VM's serial port.
   stage 2  Build Anokos.ISO from src/ with the new compiler and kernel.
 
 Usage (from the repository root):
-  python tools/anokos_build.py kernel      # stage 1, needs QEMU or VirtualBox
+  python tools/anokos_build.py kernel      # stage 1 (terryc; --compiler vm: QEMU or VirtualBox)
   python tools/anokos_build.py iso         # stage 2
   python tools/anokos_build.py all         # kernel + iso
   python tools/anokos_build.py run [iso]   # boot an ISO in the test VM and screenshot it
@@ -24,6 +25,8 @@ src/Kernel/KernelArm64.PRJ with the Anokos compiler's ARM64 back end, and
 receives the boot image over the serial port as build/arm64/kernel8.img.
 
 Options:
+  --compiler     stage 1 compiler: python (default, tools/terryc) or vm
+                 (the compiler inside TempleOS, in a VM)
   --update-src   after `kernel`, copy the new kernel binary and map into src/
   --vm-backend   qemu or vbox (default: VirtualBox on x86 hosts that have it,
                  otherwise QEMU)
@@ -180,6 +183,36 @@ def map_to_terryc(raw):
     """Maps built in stage 1 point at the legacy .HC/.HH copies; point them at .TC/.TH."""
     text = raw.decode("latin-1")
     return TC_PATH.sub(lambda m: ".TC" if m.group(1) == "HC" else ".TH", text).encode("latin-1")
+
+
+def stage1_python(update_src):
+    """Stage 1 with terryc (tools/terryc), the compiler ported to Python."""
+    outdir = os.path.join(BUILD, "kernel")
+    os.makedirs(outdir, exist_ok=True)
+    terryc = os.path.join(HERE, "terryc", "terryc.py")
+    outputs = [  # project, BIN name, MAP name, BIN path in src/, MAP path in src/
+        ("Compiler/Compiler.PRJ", "Compiler.BIN", "Compiler.MAP",
+         os.path.join("Compiler", "Compiler.BIN"), os.path.join("Compiler", "Compiler.MAP")),
+        ("Kernel/Kernel.PRJ", "Kernel.BIN.C", "Kernel.MAP",
+         KERNEL_REL, os.path.join("Kernel", "Kernel.MAP")),
+    ]
+    print("stage 1: compiling the compiler and kernel with terryc (Python)...")
+    t0 = time.time()
+    for prj, bin_name, map_name, bin_src, map_src in outputs:
+        out = os.path.join(outdir, bin_name)
+        mp = os.path.join(outdir, map_name)
+        r = subprocess.run([sys.executable, terryc, os.path.join(SRC, *prj.split("/")),
+                            "-o", out, "--map", mp])
+        if r.returncode:
+            raise SystemExit(f"{prj}: terryc failed (exit {r.returncode})")
+        for name, path in ((bin_name, out), (map_name, mp)):
+            print(f"{name}: {path} ({os.path.getsize(path)} bytes)")
+        if update_src:
+            shutil.copy(out, os.path.join(SRC, bin_src))
+            shutil.copy(mp, os.path.join(SRC, map_src))
+    print(f"stage 1 finished in {time.time() - t0:.0f}s")
+    if update_src:
+        print("updated the kernel and compiler binaries and maps in src/")
 
 
 def stage1(vm, timeout, update_src, backend):
@@ -438,15 +471,21 @@ def main():
     ap.add_argument("--wait", type=int, default=40, help="seconds before the `run` screenshot")
     ap.add_argument("--update-src", action="store_true")
     ap.add_argument("--vm-backend", choices=["auto", "qemu", "vbox"], default="auto")
+    ap.add_argument("--compiler", choices=["python", "vm"], default="python",
+                    help="stage 1: terryc (Python, default) or the compiler inside TempleOS in a VM")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--board", choices=sorted(ARM64_MACHINES), default="virt")
     ap.add_argument("--keys", help="run-arm64: type this on the serial console after boot "
                     "(Python escapes, e.g. 'Mem;\\r'), then screenshot")
     a = ap.parse_args()
     os.makedirs(BUILD, exist_ok=True)
-    backend = pick_backend(a.vm_backend)
+    uses_vm = a.cmd == "run" or (a.cmd in ("kernel", "all") and a.compiler == "vm")
+    backend = pick_backend(a.vm_backend) if uses_vm else None
     if a.cmd in ("kernel", "all"):
-        stage1(a.vm, a.timeout, a.update_src, backend)
+        if a.compiler == "python":
+            stage1_python(a.update_src)
+        else:
+            stage1(a.vm, a.timeout, a.update_src, backend)
     if a.cmd in ("iso", "all"):
         stage2(a.iso)
     if a.cmd == "run":
