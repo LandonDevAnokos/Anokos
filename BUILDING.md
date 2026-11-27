@@ -34,13 +34,15 @@ socket in `build/`.
 
 ## How the build works
 
-TerryC is only compiled by its own compiler, which runs inside the OS itself, so the compiler and
-kernel are bootstrapped in an x86-64 VM (QEMU or VirtualBox):
+TerryC's compiler runs inside the OS, and also as terryc, a port of it to Python
+([tools/terryc](tools/terryc/README.md)) that produces the same binaries on any host:
 
-1. **Stage 1** (`anokos_build.py kernel`): builds an ISO of stock TempleOS with `src/Compiler` and
-   `src/Kernel` added under TempleOS's `.HC`/`.HH` file names, boots it headless in VirtualBox,
-   compiles the compiler and the kernel there, and receives both binaries over the VM's serial port.
-   `build/stage1_serial.log` has the full compiler output. With `--update-src` the results are
+1. **Stage 1** (`anokos_build.py kernel`): compiles the compiler and the kernel, by default with
+   terryc (no VM; `python tools/terryc/verify.py` checks the output against `src/`). With
+   `--compiler vm` it builds an ISO of stock TempleOS with `src/Compiler` and `src/Kernel` added
+   under TempleOS's `.HC`/`.HH` file names, boots it headless in VirtualBox or QEMU, compiles the
+   compiler and the kernel there, and receives both binaries over the VM's serial port
+   (`build/stage1_serial.log` has the full compiler output). With `--update-src` the results are
    copied into `src/0000Boot/`, `src/Compiler/` and `src/Kernel/`.
 2. **Stage 2** (`anokos_build.py iso`): writes `build/Anokos.ISO` from `src/` with the new
    compiler and kernel.
