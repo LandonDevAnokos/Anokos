@@ -27,6 +27,5 @@ public U0 BootDVDIns(U8 drv_let=0)
     Move("/Kernel/Kernel.BIN.Z",BOOT_DIR_KERNEL_BIN_C);
   } catch {
     PutExcept;
-    Beep;
   }
 }

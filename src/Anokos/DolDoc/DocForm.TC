@@ -206,25 +206,73 @@ U0 DocDataScan(CDoc *doc,CDocEntry *doc_e)
 }
 
 #help_index "DolDoc/Input;StdIn/DolDoc"
+U0 DocFormAsk(CDoc *doc,CDocEntry *doc_e)
+{//Ask for one form field on the terminal.
+  U8 *st,*lbl;
+  I64 i;
+  CHashDefineStr *tmph;
+  if (doc_e->type_u8==DOCT_CHECK_BOX) {
+    if (doc_e->de_flags&DOCEF_CHECKED_COLLAPSED)
+      "%s (Y/N) [Y]:",doc_e->tag+3;
+    else
+      "%s (Y/N) [N]:",doc_e->tag+3;
+    st=GetStr;
+    if (*st=='y' || *st=='Y')
+      doc_e->de_flags|=DOCEF_CHECKED_COLLAPSED;
+    else if (*st=='n' || *st=='N')
+      doc_e->de_flags&=~DOCEF_CHECKED_COLLAPSED;
+    Free(st);
+  } else if (doc_e->de_flags & DOCEF_LST) {
+    if (doc_e->de_flags & DOCEF_DEFINE && (tmph=HashFind(doc_e->define_str,
+	  doc->win_task->hash_table,HTT_DEFINE_STR))) {
+      for (i=0;i<tmph->cnt;i++)
+	"  %d) %s\n",i,tmph->sub_idx[i];
+      "Choice %s:",doc_e->tag;
+      st=GetStr;
+      if (*st && 0<=(i=Str2I64(st))<tmph->cnt) {
+	Free(doc_e->tag);
+	doc_e->tag=MStrPrint("[%s]",tmph->sub_idx[i]);
+      }
+      Free(st);
+    }
+  } else if (doc_e->type_u8==DOCT_DATA) {
+    "%s",doc_e->tag;
+    "\n  New value (Enter keeps it):";
+    st=GetStr;
+    if (*st) {
+      lbl=doc_e->tag;
+      i=doc_e->min_col;
+      doc_e->tag=MAlloc(i+StrLen(st)+doc_e->len+8,doc->mem_task);
+      MemCpy(doc_e->tag,lbl,i);
+      StrCpy(doc_e->tag+i,st);
+      if (doc_e->de_flags & DOCEF_HAS_TERMINATOR)
+	CatPrint(doc_e->tag,"_");
+      Free(lbl);
+    }
+    Free(st);
+  }
+  DocDataScan(doc,doc_e);
+  DocDataFmt(doc,doc_e);
+}
+
 public Bool DocForm(U8 *_d,U8 *class_name=lastclass,
     I64 dof_flags=0,U8 *header=NULL,U8 *footer=NULL)
 {//User input. Supply a class name that has format definitions.
+//Anokos asks for each field on the terminal, one per line.
 //See Examples/DolDoc/Form.TC and Examples/LastClass.TC.
   CMemberLst *ml;
   CDocEntry *doc_e;
-  U8 *format;
+  U8 *format,*st;
   CHashClass *tmpc,*tmpc2;
   CDoc *doc;
   Bool res=FALSE;
-  I64 old_border_src=Fs->border_src,has_action;
+  no_warn dof_flags;
   if (!(tmpc=HashFind(class_name,Fs->hash_table,HTT_CLASS)))
     return FALSE;
   doc=DocNew;
   doc->desc='Form';
-  if (header) DocPrint(doc,"%s",header);
-  doc->flags|=DOCF_OVERSTRIKE|DOCF_FORM;
-  if (dof_flags&DOF_SIZE_MIN)
-    doc->flags|=DOCF_SIZE_MIN;
+  doc->flags|=DOCF_FORM;
+  if (header) "%s\n",header;
   ml=tmpc->member_lst_and_root;
   while (ml) {
     if ((format=MemberMetaData("format",ml)) &&
@@ -256,22 +304,18 @@ public Bool DocForm(U8 *_d,U8 *class_name=lastclass,
 	doc_e->data=_d+ml->offset;
       doc_e->my_fmt_data=MemberMetaData("data",ml);
       DocDataFmt(doc,doc_e);
+      if (doc_e->type_u8==DOCT_DATA || doc_e->type_u8==DOCT_CHECK_BOX ||
+	    doc_e->de_flags&DOCEF_LST)
+	DocFormAsk(doc,doc_e);
     }
     ml=ml->next;
   }
-  if (footer) DocPrint(doc,"%s",footer);
+  if (footer) "%s\n",footer;
   if (doc->head.next!=doc)	{
-    Fs->border_src=BDS_CONST;
-    DocRecalc(doc);
-    if (DocEd(doc,dof_flags)) {
-      doc_e=doc->cur_entry;
-      res=TRUE;
-      if (doc_e!=doc) {
-	if (DocEntryRun(doc,doc_e,TRUE,&has_action)==DOCM_CANCEL && has_action)
-	  res=FALSE;
-	DocUnlock(doc);
-      }
-    }
+    "OK (Y/N)?";
+    st=GetStr;
+    res=*st!='n' && *st!='N';
+    Free(st);
   }
   doc_e=doc->head.next;
   while (doc_e!=doc) {
@@ -282,63 +326,11 @@ public Bool DocForm(U8 *_d,U8 *class_name=lastclass,
     doc_e=doc_e->next;
   }
   DocDel(doc);
-  Fs->border_src=old_border_src;
   return res;
-}
-
-U0 DocMenuEndTaskCB()
-{
-  WinToTop;
-  throw;
-}
-
-public I64 DocMenu(CDoc *m,I64 dof_flags=0)
-{//Run menu chooser doc. Returns menu doc unlocked.
-  U8 *old_end_cb=Fs->task_end_cb;
-  Bool old_break_shift_esc=LBts(&Fs->task_flags,TASKf_BREAK_TO_SHIFT_ESC);
-  CDocEntry *doc_e;
-  I64 old_border_src=Fs->border_src,res=DOCM_CANCEL,has_action;
-  Fs->task_end_cb=&DocMenuEndTaskCB;
-  try {
-    if (m) {
-      m->desc='Menu';
-      Fs->border_src=BDS_CONST;
-dm_restart:
-      if (DocEd(m,dof_flags)) {
-	doc_e=m->cur_entry;
-	if (doc_e!=m) {
-	  res=DocEntryRun(m,doc_e,TRUE,&has_action);
-	  DocUnlock(m);
-	  if (!has_action) {
-	    res=DOCM_CANCEL;
-	    dof_flags|=DOF_DONT_HOME;
-	    goto dm_restart;
-	  }
-	}
-      }
-    }
-  } catch {
-    if (!Fs->except_ch) {
-      if (!(dof_flags & DOF_INTERCEPT_TASK_END))
-	Exit;
-      Fs->catch_except=TRUE;
-    }
-  }
-  LBEqu(&Fs->task_flags,TASKf_BREAK_TO_SHIFT_ESC,old_break_shift_esc);
-  Fs->border_src=old_border_src;
-  Fs->task_end_cb=old_end_cb;
-  return res;
-}
-
-public I64 PopUpMenu(CDoc *doc,I64 dof_flags=0)
-{//Run menu chooser doc in PopUp win task.
-  doc->flags|=DOCF_SIZE_MIN | DOCF_FORM;
-  return PopUpPrint("DocMenu(0x%X,0x%X);",doc,dof_flags);
 }
 
 public Bool PopUpForm(U8 *_d,U8 *class_name=lastclass,
 	I64 dof_flags=DOF_SIZE_MIN,U8 *header=NULL,U8 *footer=NULL)
-{//See Examples/DolDoc/Form.TC and Examples/LastClass.TC.
-  return PopUpPrint("DocForm(0x%X,0x%X,0x%X,0x%X,0x%X);",_d,class_name,
-	dof_flags,header,footer);
+{//Same as $LK,"DocForm",A="MN:DocForm"$(). (Anokos has no pop-up windows.)
+  return DocForm(_d,class_name,dof_flags,header,footer);
 }

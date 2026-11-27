@@ -55,6 +55,5 @@ public U0 BootHDIns(U8 drv_let=0)
     }
   } catch {
     PutExcept;
-    Beep;
   }
 }
