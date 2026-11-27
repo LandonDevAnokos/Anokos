@@ -1,0 +1,116 @@
+//Anokos self-hosted compiler check. Runs inside Anokos (booted from the
+//ISO made by tools/anokos_build.py selfcheck): the Anokos compiler
+//compiles its own source and the kernel's, like AnokosBuild.HC does in
+//stock TempleOS, then the ARM64 kernel, and sends the binaries to the
+//host over COM1. The host compares them with what terryc (tools/terryc)
+//made from the same source.
+
+#define SER_BASE	0x3F8
+
+U0 SCSerInit()
+{//115200 8N1, FIFOs on.
+  OutU8(SER_BASE+1,0);
+  OutU8(SER_BASE+3,0x80);
+  OutU8(SER_BASE+0,1);
+  OutU8(SER_BASE+1,0);
+  OutU8(SER_BASE+3,3);
+  OutU8(SER_BASE+2,0xC7);
+  OutU8(SER_BASE+4,0x0B);
+}
+
+U0 SCSerPutC(U8 ch)
+{
+  I64 i=0;
+  while (!(InU8(SER_BASE+5)&0x20) && i++<1000000);
+  OutU8(SER_BASE,ch);
+}
+
+U0 SCSerPutS(U8 *st)
+{
+  while (*st)
+    SCSerPutC(*st++);
+}
+
+U0 SCSerPrint(U8 *fmt,...)
+{
+  U8 *buf=StrPrintJoin(NULL,fmt,argc,argv);
+  SCSerPutS(buf);
+  Free(buf);
+}
+
+Bool SCMirrorPutKey(I64 ch,I64)
+{//Copy all screen output to the serial log.
+  if (ch) SCSerPutC(ch);
+  return FALSE;
+}
+
+Bool SCMirrorPutS(U8 *st)
+{
+  SCSerPutS(st);
+  return FALSE;
+}
+
+Bool SCSendFile(U8 *filename,U8 *tag)
+{
+  I64 size,i;
+  U8 *buf,*hex="0123456789ABCDEF";
+  if (!FileFind(filename) || !(buf=FileRead(filename,&size))) {
+    SCSerPrint("\n@@NOFILE %s %s\n",tag,filename);
+    return FALSE;
+  }
+  SCSerPrint("\n@@BEGIN %s %d\n",tag,size);
+  for (i=0;i<size;i++) {
+    SCSerPutC(hex[buf[i]>>4]);
+    SCSerPutC(hex[buf[i]&15]);
+    if ((i&63)==63)
+      SCSerPutC('\n');
+  }
+  SCSerPrint("\n@@END %s\n",tag);
+  Free(buf);
+  return TRUE;
+}
+
+I64 sc_errs=-1,sc_arm_errs=-1;
+SCSerInit;
+KeyDevAdd(&SCMirrorPutKey,&SCMirrorPutS,0x10000000,FALSE);
+SCSerPrint("\n@@SELFCHECK START\n");
+try {
+  DelTree("B:/Kernel");
+  DelTree("B:/Compiler");
+  CopyTree("::/Kernel","B:/Kernel");
+  CopyTree("::/Compiler","B:/Compiler");
+  DelTree("B:/Anokos");
+  CopyTree("::/Anokos","B:/Anokos"); //KernelArm64.PRJ includes /Anokos/Term
+//Old outputs (the ISO's binaries) must not be sent by mistake.
+  Del("B:/Compiler/Compiler.BIN*");
+  Del("B:/Compiler/Compiler.MAP*");
+  Del("B:/Kernel/Kernel.MAP*");
+  Del("B:/Kernel.MAP*");
+  Del("B:/Kernel/KernelArm64.IMG*");
+  Cd("B:/");
+  sc_errs=Cmp("/Compiler/Compiler","Compiler",,':');
+  if (!sc_errs) {
+    Cd("B:/");
+//The distro's kernel configuration answers, as in AnokosBuild.HC.
+    In("TB\nScale2Mem(2048,0x40000)\nT\n\n\n\n\n");
+    sc_errs=Cmp("/Kernel/Kernel","Kernel",,':');
+  }
+} catch
+  PutExcept;
+try {
+  Cd("B:/");
+  sc_arm_errs=Cmp("/Kernel/KernelArm64");
+} catch
+  PutExcept;
+SCSerPrint("\n@@ERRORS %d\n",sc_errs);
+if (!sc_errs) {
+  SCSendFile("B:/Compiler/Compiler.BIN.Z","COMPILER");
+  SCSendFile("B:/Compiler/Compiler.MAP.Z","CMAP");
+  SCSendFile("B:/Kernel/Kernel.BIN.Z","KERNEL");
+  if (!SCSendFile("B:/Kernel/Kernel.MAP.Z","MAP"))
+    SCSendFile("B:/Kernel.MAP.Z","MAP");
+}
+SCSerPrint("\n@@ARM64 ERRORS %d\n",sc_arm_errs);
+if (!sc_arm_errs)
+  SCSendFile("B:/Kernel/KernelArm64.IMG","IMAGE");
+SCSerPrint("\n@@SELFCHECK DONE\n");
