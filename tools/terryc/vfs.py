@@ -13,6 +13,9 @@ src/Kernel/StrA.TC, reduced to what the compiler needs.
 import os
 
 _root = None
+# "::" is the boot drive.  The in-OS build boots TempleOS from the VM's CD
+# drive, T:, which shows up in names such as #help_file entries in the MAP.
+BOOT_DRV = ord("T")
 _cur_drv = ord("B")
 _cur_dir = b"/"
 
@@ -48,7 +51,7 @@ def FileNameAbs(name):
     drv = _cur_drv
     if len(name) >= 2 and name[1:2] == b":":
         if name[0:1] == b":":
-            drv = ord("B")     # "::" is the boot drive; the build uses B:
+            drv = BOOT_DRV
         else:
             drv = name[0]
         name = name[2:]

@@ -5,9 +5,15 @@ and compares the results with the binaries the in-OS compiler built and
 that are checked in (src/Compiler/Compiler.BIN, src/0000Boot/0000Kernel.BIN.C).
 The kernel's compile timestamp (SYS_COMPILE_TIME) is masked.
 
-For the first difference it prints the module offset, the function and
-source line it belongs to (from the checked-in MAP files) and the bytes
-around it.
+Some bytes of the in-OS binaries are heap garbage: the compiler copies
+each function's code in 8-byte units from a MAlloc'd buffer and copies
+string initializers past their end.  terryc lists those bytes (--undef)
+and differences there are reported separately, not as failures.  The MAP
+files are compared too.
+
+For the first real difference it prints the module offset, the function
+and source line it belongs to (from the checked-in MAP files) and the
+bytes around it.
 
     python tools/terryc/verify.py                 # both projects
     python tools/terryc/verify.py compiler        # one of them
@@ -230,6 +236,16 @@ def main():
         und_path = os.path.join(OUT, key + ".undef.json")
         undef = json.load(open(und_path)) if os.path.exists(und_path) else []
         ok = compare(key, data, oracle, oracle_map, undef) and ok
+        our_map = os.path.join(OUT, os.path.basename(map_rel))
+        if os.path.exists(our_map):
+            m = open(our_map, "rb").read()
+            if m == oracle_map:
+                print(f"  MAP: identical ({len(m)} bytes)")
+            else:
+                k = next((i for i in range(min(len(m), len(oracle_map))) if m[i] != oracle_map[i]),
+                         min(len(m), len(oracle_map)))
+                print(f"  MAP: differs at byte {k} (ours {len(m)} / in-OS {len(oracle_map)} bytes)")
+                ok = False
     sys.exit(0 if ok else 1)
 
 

@@ -21,7 +21,7 @@ LEX_ZEROS = b""      # &lex_zeros: reads as 0
 class Glbl:
     """Kernel/compiler globals the lexer reads."""
     sys_run_level_doc = True       # Bt(&sys_run_level,RLf_DOC)
-    tmp_filename = b"B:/Home/Tmp.DD.Z"   # blkdev.tmp_filename
+    tmp_filename = b"~/Tmp.DD.Z"   # blkdev.tmp_filename (KMain.TC)
     quiet = False
 
 
