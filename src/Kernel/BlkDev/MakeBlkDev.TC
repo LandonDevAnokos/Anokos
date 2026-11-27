@@ -2,10 +2,10 @@
 #include "DskStrA"
 #include "DskCache"
 #ifdef ARCH_ARM64 //IDE/ATA is x86 PCs. ARM64 storage drivers come later.
-#include "/Kernel/Arm64/Ata"
+#include "/Drivers/Arm64/Ata"
 #else
-#include "DskATA"
-#include "DskATAId"
+#include "/Drivers/Storage/DskATA"
+#include "/Drivers/Storage/DskATAId"
 #endif
 #include "DskBlkDev"
 #include "DskDrv"
@@ -14,14 +14,14 @@
 #include "DskStrB"
 #include "DskAddDev"
 #include "DskDirA"
-#include "FileSysRedSea"
-#include "FileSysFAT"
+#include "/Drivers/FileSys/FileSysRedSea"
+#include "/Drivers/FileSys/FileSysFAT"
 #include "DskDirContext"
 #include "DskFind"
 #include "DskDirB"
 #include "DskFile"
 #include "DskCFile"
 #include "DskCopy"
-#include "DskCDDVD"
+#include "/Drivers/Storage/DskCDDVD"
 #include "DskFmt"
 #exe {Cd("..");};

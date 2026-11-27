@@ -22,7 +22,7 @@ CTRL_KEY_SCAN_DECODE_TABLE::
 }
 
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/KbdCtrl"
+#include "/Drivers/Arm64/KbdCtrl"
 #else
 U0 KbdCmdSend(I64 port, U8 val)
 {
@@ -390,7 +390,7 @@ U0 KbdBuildSC(U8 raw_byte,Bool in_irq,U8 *_last_raw_byte,I64 *_last_sc)
 }
 
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/Keyboard"
+#include "/Drivers/Arm64/Keyboard"
 #else
 U0 KbdPktRead()
 {

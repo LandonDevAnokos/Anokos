@@ -198,7 +198,7 @@ devices.
   `ArmIrq` checks the timer bit in `LOCAL_IRQ_SRC0`.
 
 Which one is used, and its address, comes from `arm_board`. `ArmBoardInit` in
-[Arm64/Board.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Arm64/Board.TC)
+[Arm64/Board.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Arm64/Board.TC)
 fills it in from a per-board table, chosen by the memory layout the boot code detected.
 
 ### The IRQ path

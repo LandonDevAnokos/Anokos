@@ -158,7 +158,7 @@ them unchanged.
 
 ### Framebuffer and terminal
 
-`src/Kernel/Arm64/Video.TC` does what VBE in `KStart16` and `SysGrInit` do on x86. It sets up a
+`src/Drivers/Arm64/Video.TC` does what VBE in `KStart16` and `SysGrInit` do on x86. It sets up a
 32-bit framebuffer and fills in the same `vbe` globals, so the kernel's raw console
 (`VbeRawPutChar`) and the Anokos terminal work unchanged.
 
@@ -191,7 +191,7 @@ and Meta (Esc then a key = Alt) work.
 ## Boards and the Raspberry Pi
 
 One image runs on every board. `KStart` picks a memory layout from where it was loaded and the
-CPU part number. `src/Kernel/Arm64/Board.TC` then fills in a `CArmBoard` with the UART, the
+CPU part number. `src/Drivers/Arm64/Board.TC` then fills in a `CArmBoard` with the UART, the
 peripheral window, the mailbox base and the reset/power-off method.
 
 | Board | Layout | UART | Display | Tested |

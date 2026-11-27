@@ -64,7 +64,7 @@ U0 MsInit()
 }
 
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/MsHard"
+#include "/Drivers/Arm64/MsHard"
 #else
 U0 MsHardPktRead()
 {
@@ -283,7 +283,7 @@ U0 KbdMsRst()
 }
 
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/Mouse"
+#include "/Drivers/Arm64/Mouse"
 #else
 Bool MsHardDrvrInstall(I64 dummy=0) //can be spawned
 {

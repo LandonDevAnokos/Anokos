@@ -221,6 +221,7 @@ def stage1(vm, timeout, update_src, backend):
     copytree(stock_tree(), tree)
     copy_as_legacy(os.path.join(SRC, "Kernel"), os.path.join(tree, "AnokosSrc", "Kernel"))
     copy_as_legacy(os.path.join(SRC, "Compiler"), os.path.join(tree, "AnokosSrc", "Compiler"))
+    copy_as_legacy(os.path.join(SRC, "Drivers"), os.path.join(tree, "AnokosSrc", "Drivers"))
     shutil.copy(os.path.join(HERE, "stage1", "AnokosBuild.HC"), tree)
     shutil.copy(os.path.join(HERE, "stage1", "HomeSys.HC"), tree)
     iso = os.path.join(BUILD, "stage1.iso")

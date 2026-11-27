@@ -129,7 +129,7 @@ compiler on ARM64 yet to load it from StartOS. Differences, all in `#ifdef ARCH_
 - Output is mirrored to the serial console (`TermRawChar` and the newline cases call
   `ArmSerPutChar`), and `TermSerEdit` redraws the line being edited on serial with VT100
   save/restore-cursor sequences. That makes the terminal usable from a terminal on the host.
-- The keyboard is the serial console: `src/Kernel/Arm64/Keyboard.TC` turns its bytes into PS/2
+- The keyboard is the serial console: `src/Drivers/Arm64/Keyboard.TC` turns its bytes into PS/2
   scan codes, so the pump task and line editor work unchanged.
 - The framebuffer comes from ramfb (QEMU virt) or the VideoCore mailbox (Raspberry Pi), see
   [ARM64](arm64.md). With no framebuffer `AnoTermStart` returns at once (there is no VGA text

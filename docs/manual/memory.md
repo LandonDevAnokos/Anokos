@@ -342,7 +342,7 @@ space without touching page tables. `ArmMemInit` sets `mem_page_size` to 1 GiB a
 
 **Framebuffer.** On a Pi, the firmware puts the framebuffer in GiB 0, which is mapped as cacheable
 RAM. `ArmFbUncache` in
-[Arm64/Video.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Arm64/Video.TC)
+[Arm64/Video.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Arm64/Video.TC)
 cleans the cache over the framebuffer, then rewrites each of its 2 MiB L2 entries with MAIR
 index 2 (Normal non-cacheable). It clears each entry and flushes the TLB before writing the new
 one, the "break before make" order ARM requires. It only works in a GiB that is split into 2 MiB

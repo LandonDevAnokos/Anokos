@@ -22,7 +22,7 @@ shared file, an x86-only part is wrapped like this:
 
 The ARM64 version keeps the x86 labels and function names, so callers and `_extern`
 declarations don't change. Small differences are inline `#ifdef` blocks instead (for example
-`RawPutChar` in `src/Kernel/Display.TC` also writes to the serial port). Files with nothing
+`RawPutChar` in `src/Drivers/Video/Display.TC` also writes to the serial port). Files with nothing
 x86-specific are compiled unchanged; that's most of the kernel.
 
 ## The compiler side
@@ -77,7 +77,7 @@ serial console and halts.
 
 ## Boards
 
-One image runs on every board. `ArmBoardInit` (`src/Kernel/Arm64/Board.TC`) fills in
+One image runs on every board. `ArmBoardInit` (`src/Drivers/Arm64/Board.TC`) fills in
 `arm_board` (a `CArmBoard`): UART, peripheral base, mailbox, interrupt controller and RTC
 addresses, and how to reboot and power off.
 
