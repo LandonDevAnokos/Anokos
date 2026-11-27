@@ -5,6 +5,11 @@
 //windows.  Commands are TerryC, run by the stock compiler through
 //$LK,"UserTaskCont",A="MN:UserTaskCont"$(); only the screen and the line editor are new.
 //
+//Each terminal is a $LK,"CAnoTerm",A="MN:CAnoTerm"$ that draws into a render target: a pixel
+//base, a pitch and a font scale.  The global $LK,"term",A="MN:term"$ is the full-screen
+//terminal on the framebuffer.  $LK,"TermNew",A="MN:TermNew"$() makes more, for example inside a
+//desktop window; $LK,"TermOf",A="MN:TermOf"$() picks the one a task prints to.
+//
 //Note: inside TerryC source, a literal dollar sign is written as two.
 
 #help_index "Anokos/Terminal"
@@ -16,8 +21,9 @@
 #define TERM_BLINK	0.5
 #define TERM_PRIORITY	0x50000000 //StdOut hook: after input filter, before raw
 
-class CAnoTerm
+public class CAnoTerm
 {
+  CAnoTerm *next;		//List of extra terminals ($LK,"term_lst",A="MN:term_lst"$)
   I64	cols,rows,		//Text grid in chars
 	cx,cy,			//Cursor, cx==cols means wrap is pending
 	top,			//Ring buffer: physical row shown at screen row 0
@@ -25,72 +31,99 @@ class CAnoTerm
 	anchor_x,anchor_y,	//Start of line being edited
 	drawn_cy,		//Screen row the cursor was last drawn on
 	dollar_len,
-	hist_cnt;
+	hist_cnt,
+	pitch,			//Render target: bytes per pixel row
+	scale;			//Render target: font scale
+  U32	*fb;			//Render target: top left pixel
   U8	*chars;			//rows*cols, physical row order
   Bool	*dirty;			//Per physical row
   U32	*line_buf;		//One scan line of pixels
   U32	fg,bg;
   F64	last_draw,last_blink;
   CTask	*task,*pump_task;
-  Bool	active,all_dirty,cursor_vis,in_dollar,was_dbg;
+  U0	(*drawn)(CAnoTerm *t,I64 y,I64 h); //Pixel rows y..y+h-1 were redrawn
+  U8	*user_data;
+  Bool	active,all_dirty,cursor_vis,in_dollar,was_dbg,
+	paused,			//Don't draw (something else owns the screen)
+	focused;		//Blink the cursor (only one terminal has the keyboard)
   U8	dollar[TERM_DOLLAR_MAX];
   U8	*hist[TERM_HIST_MAX];
 };
 
-public CAnoTerm term;
+public CAnoTerm term;		//The full-screen terminal
+public CAnoTerm *term_lst=NULL;	//Other terminals, see $LK,"TermOf",A="MN:TermOf"$()
+public U0 (*fp_term_autorun)()=NULL; //Run by the Terminal task before its prompt
 
-U0 TermLock()
+U0 TermLock(CAnoTerm *t)
 {
-  while (LBts(&term.lock,0))
+  while (LBts(&t->lock,0))
     Yield;
 }
 
-U0 TermUnlock()
+U0 TermUnlock(CAnoTerm *t)
 {
-  LBtr(&term.lock,0);
+  LBtr(&t->lock,0);
 }
 
-I64 TermPhys(I64 y)
+public CAnoTerm *TermOf(CTask *task=NULL)
+{//The terminal a task prints to: one attached to it or to one of its
+//parents, else the full-screen terminal.
+  CAnoTerm *t;
+  I64 depth=0;
+  if (!task) task=Fs;
+  while (TaskValidate(task) && depth++<32) {
+    t=term_lst;
+    while (t) {
+      if (t->task==task && t->active)
+	return t;
+      t=t->next;
+    }
+    task=task->parent_task;
+  }
+  return &term;
+}
+
+I64 TermPhys(CAnoTerm *t,I64 y)
 {//Screen row to physical row.
-  return (term.top+y)%term.rows;
+  return (t->top+y)%t->rows;
 }
 
-U8 *TermCell(I64 x,I64 y)
+U8 *TermCell(CAnoTerm *t,I64 x,I64 y)
 {
-  return term.chars+TermPhys(y)*term.cols+x;
+  return t->chars+TermPhys(t,y)*t->cols+x;
 }
 
-U0 TermDirty(I64 y)
+U0 TermDirty(CAnoTerm *t,I64 y)
 {
-  if (0<=y<term.rows)
-    term.dirty[TermPhys(y)]=TRUE;
+  if (0<=y<t->rows)
+    t->dirty[TermPhys(t,y)]=TRUE;
 }
 
-U0 TermDrawRow(I64 y)
-{//Render one text row into the framebuffer.
-  I64 x,i,j,k,s=vbe.scale,cw=FONT_WIDTH*vbe.scale,
-	row_bytes=term.cols*cw*sizeof(U32);
-  U8 *src=term.chars+TermPhys(y)*term.cols,bits,*dst;
+U0 TermDrawRow(CAnoTerm *t,I64 y)
+{//Render one text row into the render target.
+  I64 x,i,j,k,s=t->scale,cw=FONT_WIDTH*t->scale,
+	row_bytes=t->cols*cw*sizeof(U32);
+  U8 *src=t->chars+TermPhys(t,y)*t->cols,bits,*dst;
   U32 *p,c;
-  Bool cur=term.cursor_vis && term.cy==y && term.cx<term.cols;
+  Bool cur=t->cursor_vis && t->cy==y && t->cx<t->cols;
   for (i=0;i<FONT_HEIGHT;i++) {
-    p=term.line_buf;
-    for (x=0;x<term.cols;x++) {
+    p=t->line_buf;
+    for (x=0;x<t->cols;x++) {
       bits=text.font[src[x]].u8[i];
-      if (cur && x==term.cx)
+      if (cur && x==t->cx)
 	bits=~bits;
       if (!bits) {
-	MemSetU32(p,term.bg,cw);
+	MemSetU32(p,t->bg,cw);
 	p+=cw;
       } else if (bits==0xFF) {
-	MemSetU32(p,term.fg,cw);
+	MemSetU32(p,t->fg,cw);
 	p+=cw;
       } else
 	for (j=0;j<FONT_WIDTH;j++) {
 	  if (Bt(&bits,j))
-	    c=term.fg;
+	    c=t->fg;
 	  else
-	    c=term.bg;
+	    c=t->bg;
 	  if (s==1)
 	    *p++=c;
 	  else {
@@ -99,97 +132,104 @@ U0 TermDrawRow(I64 y)
 	  }
 	}
     }
-    dst=vbe.fb(U8 *)+(y*FONT_HEIGHT*s+i*s)*vbe.pitch;
+    dst=t->fb(U8 *)+(y*FONT_HEIGHT*s+i*s)*t->pitch;
     for (k=0;k<s;k++) {
-      MemCpy(dst,term.line_buf,row_bytes);
-      dst+=vbe.pitch;
+      MemCpy(dst,t->line_buf,row_bytes);
+      dst+=t->pitch;
     }
   }
 }
 
-U0 TermRender()
+U0 TermRender(CAnoTerm *t)
 {//Draw rows that changed. Call with lock held.
-  I64 y;
-  if (term.drawn_cy!=term.cy) {
-    TermDirty(term.drawn_cy);
-    TermDirty(term.cy);
+  I64 y,y0=I64_MAX,y1=-1;
+  if (t->paused)
+    return; //Rows stay dirty until the terminal shows again
+  if (t->drawn_cy!=t->cy) {
+    TermDirty(t,t->drawn_cy);
+    TermDirty(t,t->cy);
   }
-  for (y=0;y<term.rows;y++)
-    if (term.all_dirty || term.dirty[TermPhys(y)]) {
-      TermDrawRow(y);
-      term.dirty[TermPhys(y)]=FALSE;
+  for (y=0;y<t->rows;y++)
+    if (t->all_dirty || t->dirty[TermPhys(t,y)]) {
+      TermDrawRow(t,y);
+      t->dirty[TermPhys(t,y)]=FALSE;
+      if (y<y0) y0=y;
+      y1=y;
     }
-  term.all_dirty=FALSE;
-  term.drawn_cy=term.cy;
-  term.last_draw=tS;
+  t->all_dirty=FALSE;
+  t->drawn_cy=t->cy;
+  t->last_draw=tS;
+  if (t->drawn && y1>=0)
+    (*t->drawn)(t,y0*FONT_HEIGHT*t->scale,(y1-y0+1)*FONT_HEIGHT*t->scale);
 }
 
-U0 TermMaybeRender()
+U0 TermMaybeRender(CAnoTerm *t)
 {//Redraw at most TERM_FPS times a second while output is streaming.
 //The pump task flushes the rest as soon as the printing task yields.
-  if (tS-term.last_draw>1.0/TERM_FPS)
-    TermRender;
+  if (tS-t->last_draw>1.0/TERM_FPS)
+    TermRender(t);
 }
 
-U0 TermClsNoLock()
+U0 TermClsNoLock(CAnoTerm *t)
 {
-  MemSet(term.chars,CH_SPACE,term.rows*term.cols);
-  term.top=0;
-  term.cx=term.cy=0;
-  term.anchor_x=term.anchor_y=0;
-  term.all_dirty=TRUE;
+  MemSet(t->chars,CH_SPACE,t->rows*t->cols);
+  t->top=0;
+  t->cx=t->cy=0;
+  t->anchor_x=t->anchor_y=0;
+  t->all_dirty=TRUE;
 }
 
 public U0 Cls()
 {//Clear the Anokos terminal.
-  TermLock;
-  TermClsNoLock;
-  TermRender;
-  TermUnlock;
+  CAnoTerm *t=TermOf;
+  TermLock(t);
+  TermClsNoLock(t);
+  TermRender(t);
+  TermUnlock(t);
 }
 
-U0 TermScroll()
+U0 TermScroll(CAnoTerm *t)
 {
-  MemSet(term.chars+term.top*term.cols,CH_SPACE,term.cols);
-  term.top=(term.top+1)%term.rows;
-  term.anchor_y--;
-  term.all_dirty=TRUE;
+  MemSet(t->chars+t->top*t->cols,CH_SPACE,t->cols);
+  t->top=(t->top+1)%t->rows;
+  t->anchor_y--;
+  t->all_dirty=TRUE;
 }
 
-U0 TermNewLine()
+U0 TermNewLine(CAnoTerm *t)
 {
-  TermDirty(term.cy);
-  term.cx=0;
-  if (++term.cy>=term.rows) {
-    TermScroll;
-    term.cy=term.rows-1;
+  TermDirty(t,t->cy);
+  t->cx=0;
+  if (++t->cy>=t->rows) {
+    TermScroll(t);
+    t->cy=t->rows-1;
   }
 }
 
-U0 TermRawChar(U8 ch)
+U0 TermRawChar(CAnoTerm *t,U8 ch)
 {//Put a glyph at the cursor and advance.
-  if (term.cx>=term.cols)
-    TermNewLine;
-  *TermCell(term.cx,term.cy)=ch;
-  TermDirty(term.cy);
-  term.cx++;
+  if (t->cx>=t->cols)
+    TermNewLine(t);
+  *TermCell(t,t->cx,t->cy)=ch;
+  TermDirty(t,t->cy);
+  t->cx++;
 #ifdef ARCH_ARM64
   ArmSerPutChar(ch); //The serial console shows the terminal's output too.
 #endif
 }
 
-U0 TermDollarCmd(U8 *cmd)
+U0 TermDollarCmd(CAnoTerm *t,U8 *cmd)
 {//DolDoc command: show the text of links and text widgets, drop the rest.
   U8 code[3],*ptr;
   if (!*cmd) {
-    TermRawChar('$$');
+    TermRawChar(t,'$$');
     return;
   }
   code[0]=ToUpper(cmd[0]);
   code[1]=ToUpper(cmd[1]);
   code[2]=0;
   if (!StrCmp(code,"CL")) {
-    TermClsNoLock;
+    TermClsNoLock(t);
     return;
   }
   if (LstMatch(code,"TX\0LK\0MA\0MU\0BT\0CB\0LS\0DA\0TR\0CK\0")<0)
@@ -199,139 +239,141 @@ U0 TermDollarCmd(U8 *cmd)
   ptr++;
   while (*ptr && *ptr!='"') {
     if (*ptr=='\\' && ptr[1]=='n') {
-      TermNewLine;
+      TermNewLine(t);
       ptr+=2;
     } else {
       if (*ptr=='\\' && ptr[1])
 	ptr++;
-      TermRawChar(*ptr++);
+      TermRawChar(t,*ptr++);
     }
   }
 }
 
-U0 TermPutChar(I64 ch)
+U0 TermPutChar(CAnoTerm *t,I64 ch)
 {//Output one char. Call with lock held.
   ch&=255;
-  if (term.in_dollar) {
+  if (t->in_dollar) {
     if (ch=='$$') {
-      term.dollar[term.dollar_len]=0;
-      term.in_dollar=FALSE;
-      TermDollarCmd(term.dollar);
-    } else if (term.dollar_len<TERM_DOLLAR_MAX-1)
-      term.dollar[term.dollar_len++]=ch;
+      t->dollar[t->dollar_len]=0;
+      t->in_dollar=FALSE;
+      TermDollarCmd(t,t->dollar);
+    } else if (t->dollar_len<TERM_DOLLAR_MAX-1)
+      t->dollar[t->dollar_len++]=ch;
     return;
   }
   switch (ch) {
     case '$$':
-      term.in_dollar=TRUE;
-      term.dollar_len=0;
+      t->in_dollar=TRUE;
+      t->dollar_len=0;
       break;
     case '\n':
-      TermNewLine;
+      TermNewLine(t);
 #ifdef ARCH_ARM64
       ArmSerPutChar(ch);
 #endif
       break;
     case '\r':
-      term.cx=0;
+      t->cx=0;
 #ifdef ARCH_ARM64
       ArmSerPutChar(ch);
 #endif
       break;
     case '\t':
-      do TermRawChar(CH_SPACE);
-      while (term.cx&7 && term.cx<term.cols);
+      do TermRawChar(t,CH_SPACE);
+      while (t->cx&7 && t->cx<t->cols);
       break;
     case CH_BACKSPACE:
-      if (term.cx>0) {
-	term.cx--;
-	*TermCell(term.cx,term.cy)=CH_SPACE;
-	TermDirty(term.cy);
+      if (t->cx>0) {
+	t->cx--;
+	*TermCell(t,t->cx,t->cy)=CH_SPACE;
+	TermDirty(t,t->cy);
       }
       break;
     default:
       if (ch>=CH_SPACE || Bt(char_bmp_displayable,ch))
-	TermRawChar(ch);
+	TermRawChar(t,ch);
   }
 }
 
-Bool TermOwnsOutput()
+Bool TermOwnsOutput(CAnoTerm *t)
 {//Debugger output stays on the raw kernel console.
-  return term.active && !IsDbgMode;
+  return t->active && !IsDbgMode;
 }
 
 Bool AnoTermPutKey(I64 ch,I64 sc)
 {
+  CAnoTerm *t=TermOf;
   no_warn sc;
-  if (!TermOwnsOutput)
+  if (!TermOwnsOutput(t))
     return FALSE;
   if (ch) {
-    TermLock;
-    TermPutChar(ch);
-    TermMaybeRender;
-    TermUnlock;
+    TermLock(t);
+    TermPutChar(t,ch);
+    TermMaybeRender(t);
+    TermUnlock(t);
   }
   return TRUE;
 }
 
 Bool AnoTermPutS(U8 *st)
 {
-  if (!TermOwnsOutput)
+  CAnoTerm *t=TermOf;
+  if (!TermOwnsOutput(t))
     return FALSE;
-  TermLock;
+  TermLock(t);
   while (*st)
-    TermPutChar(*st++);
-  TermMaybeRender;
-  TermUnlock;
+    TermPutChar(t,*st++);
+  TermMaybeRender(t);
+  TermUnlock(t);
   return TRUE;
 }
 
 //***** Line editor, used for every GetStr() and the command line *****
 
-U0 TermEditDraw(U8 *buf,I64 len,I64 pos,I64 erase)
+U0 TermEditDraw(CAnoTerm *t,U8 *buf,I64 len,I64 pos,I64 erase)
 {//Redraw the edited line from its anchor. Call with lock held.
-  I64 i,x=term.anchor_x,y=term.anchor_y,p;
+  I64 i,x=t->anchor_x,y=t->anchor_y,p;
   for (i=0;i<len+erase;i++) {
-    if (x>=term.cols) {
+    if (x>=t->cols) {
       x=0;
-      if (++y>=term.rows) {
-	TermScroll;
+      if (++y>=t->rows) {
+	TermScroll(t);
 	y--;
       }
     }
     if (y>=0) {
       if (i<len)
-	*TermCell(x,y)=buf[i];
+	*TermCell(t,x,y)=buf[i];
       else
-	*TermCell(x,y)=CH_SPACE;
-      TermDirty(y);
+	*TermCell(t,x,y)=CH_SPACE;
+      TermDirty(t,y);
     }
     x++;
   }
-  p=term.anchor_x+pos;
-  term.cy=term.anchor_y+p/term.cols;
-  term.cx=p%term.cols;
-  while (term.cy>=term.rows) {
-    TermScroll;
-    term.cy--;
+  p=t->anchor_x+pos;
+  t->cy=t->anchor_y+p/t->cols;
+  t->cx=p%t->cols;
+  while (t->cy>=t->rows) {
+    TermScroll(t);
+    t->cy--;
   }
-  term.cursor_vis=TRUE;
-  term.last_blink=tS;
-  TermRender;
+  t->cursor_vis=TRUE;
+  t->last_blink=tS;
+  TermRender(t);
 }
 
-U0 TermHistAdd(U8 *st)
+U0 TermHistAdd(CAnoTerm *t,U8 *st)
 {
   I64 i;
-  if (!*st || term.hist_cnt && !StrCmp(term.hist[term.hist_cnt-1],st))
+  if (!*st || t->hist_cnt && !StrCmp(t->hist[t->hist_cnt-1],st))
     return;
-  if (term.hist_cnt==TERM_HIST_MAX) {
-    Free(term.hist[0]);
+  if (t->hist_cnt==TERM_HIST_MAX) {
+    Free(t->hist[0]);
     for (i=1;i<TERM_HIST_MAX;i++)
-      term.hist[i-1]=term.hist[i];
-    term.hist_cnt--;
+      t->hist[i-1]=t->hist[i];
+    t->hist_cnt--;
   }
-  term.hist[term.hist_cnt++]=StrNew(st,adam_task);
+  t->hist[t->hist_cnt++]=StrNew(st,adam_task);
 }
 
 #ifdef ARCH_ARM64
@@ -361,16 +403,18 @@ U0 TermSerEdit(U8 *buf,I64 len,I64 pos,Bool start=FALSE)
 U8 *AnoGetStr2(I64 flags=0)
 {//Replaces the DolDoc line editor. Returns a MAlloc()ed string.
   U8 buf[TERM_LINE_MAX];
-  I64 i,ch,sc,len=0,pos=0,old_len,hist_i=term.hist_cnt;
+  I64 i,ch,sc,len=0,pos=0,old_len,hist_i;
+  CAnoTerm *t=TermOf;
   no_warn flags;
+  hist_i=t->hist_cnt;
   buf[0]=0;
-  TermLock;
-  if (term.cx>=term.cols)
-    TermNewLine;
-  term.anchor_x=term.cx;
-  term.anchor_y=term.cy;
-  TermEditDraw(buf,0,0,0);
-  TermUnlock;
+  TermLock(t);
+  if (t->cx>=t->cols)
+    TermNewLine(t);
+  t->anchor_x=t->cx;
+  t->anchor_y=t->cy;
+  TermEditDraw(t,buf,0,0,0);
+  TermUnlock(t);
 #ifdef ARCH_ARM64
   TermSerEdit(buf,0,0,TRUE);
 #endif
@@ -399,15 +443,15 @@ U8 *AnoGetStr2(I64 flags=0)
       case SC_CURSOR_UP:
 	if (hist_i>0) {
 	  hist_i--;
-	  StrCpy(buf,term.hist[hist_i]);
+	  StrCpy(buf,t->hist[hist_i]);
 	  len=pos=StrLen(buf);
 	}
 	goto ge_draw;
       case SC_CURSOR_DOWN:
-	if (hist_i<term.hist_cnt) {
+	if (hist_i<t->hist_cnt) {
 	  hist_i++;
-	  if (hist_i<term.hist_cnt)
-	    StrCpy(buf,term.hist[hist_i]);
+	  if (hist_i<t->hist_cnt)
+	    StrCpy(buf,t->hist[hist_i]);
 	  else
 	    *buf=0;
 	  len=pos=StrLen(buf);
@@ -416,12 +460,12 @@ U8 *AnoGetStr2(I64 flags=0)
     }
     switch (ch) {
       case '\n':
-	TermLock;
-	TermEditDraw(buf,len,len,0);
-	TermNewLine;
-	TermRender;
-	TermUnlock;
-	TermHistAdd(buf);
+	TermLock(t);
+	TermEditDraw(t,buf,len,len,0);
+	TermNewLine(t);
+	TermRender(t);
+	TermUnlock(t);
+	TermHistAdd(t,buf);
 #ifdef ARCH_ARM64
 	TermSerEdit(buf,len,len);
 	ArmSerPutChar('\n');
@@ -440,10 +484,10 @@ U8 *AnoGetStr2(I64 flags=0)
 	*buf=0;
 	break;
       case CH_CTRLL:
-	TermLock;
-	TermClsNoLock;
-	TermEditDraw(buf,len,pos,0);
-	TermUnlock;
+	TermLock(t);
+	TermClsNoLock(t);
+	TermEditDraw(t,buf,len,pos,0);
+	TermUnlock(t);
 	break;
       case '\t':
 	ch=CH_SPACE;
@@ -456,13 +500,93 @@ U8 *AnoGetStr2(I64 flags=0)
 	}
     }
 ge_draw:
-    TermLock;
-    TermEditDraw(buf,len,pos,MaxI64(0,old_len-len));
-    TermUnlock;
+    TermLock(t);
+    TermEditDraw(t,buf,len,pos,MaxI64(0,old_len-len));
+    TermUnlock(t);
 #ifdef ARCH_ARM64
     TermSerEdit(buf,len,pos);
 #endif
   }
+}
+
+//***** Terminals other than the full-screen one *****
+
+public U0 TermTick(CAnoTerm *t)
+{//Blink the cursor and draw what changed. The pump task does this for
+//the full-screen terminal; whoever owns another terminal calls it.
+  TermLock(t);
+  if (!t->focused) {
+    if (t->cursor_vis) {
+      t->cursor_vis=FALSE;
+      TermDirty(t,t->cy);
+    }
+  } else if (tS-t->last_blink>TERM_BLINK) {
+    t->cursor_vis=!t->cursor_vis;
+    t->last_blink=tS;
+    TermDirty(t,t->cy);
+  }
+  TermRender(t);
+  TermUnlock(t);
+}
+
+public CAnoTerm *TermNew(U32 *fb,I64 pitch,I64 cols,I64 rows,I64 scale=1,
+	U32 fg=0xFFFFFF,U32 bg=0x000000)
+{//A terminal drawing cols x rows chars at fb (pitch bytes per pixel row).
+//Attach it to a task with $LK,"TermAttach",A="MN:TermAttach"$() so the task prints to it.
+  CAnoTerm *t=CAlloc(sizeof(CAnoTerm),adam_task);
+  t->fb=fb;
+  t->pitch=pitch;
+  t->cols=cols;
+  t->rows=rows;
+  t->scale=scale;
+  t->chars=CAlloc(cols*rows,adam_task);
+  t->dirty=CAlloc(rows*sizeof(Bool),adam_task);
+  t->line_buf=CAlloc(cols*FONT_WIDTH*scale*sizeof(U32),adam_task);
+  t->fg=fg;
+  t->bg=bg;
+  t->cursor_vis=TRUE;
+  t->focused=TRUE;
+  TermClsNoLock(t);
+  return t;
+}
+
+public U0 TermAttach(CAnoTerm *t,CTask *task=NULL)
+{//Output of task (and its children) goes to t; its GetStr edits in t.
+  if (!task) task=Fs;
+  t->task=task;
+  t->active=TRUE;
+  PUSHFD
+  CLI
+  t->next=term_lst;
+  term_lst=t;
+  POPFD
+}
+
+public U0 TermDel(CAnoTerm *t)
+{//Detach and free a terminal made by $LK,"TermNew",A="MN:TermNew"$().
+  CAnoTerm *t1,**_t;
+  I64 i;
+  if (!t || t==&term)
+    return;
+  TermLock(t);
+  t->active=FALSE;
+  PUSHFD
+  CLI
+  _t=&term_lst;
+  while (t1=*_t) {
+    if (t1==t) {
+      *_t=t->next;
+      break;
+    }
+    _t=&t1->next;
+  }
+  POPFD
+  for (i=0;i<t->hist_cnt;i++)
+    Free(t->hist[i]);
+  Free(t->chars);
+  Free(t->dirty);
+  Free(t->line_buf);
+  Free(t);
 }
 
 //***** Tasks *****
@@ -471,24 +595,27 @@ U0 AnoTermPumpTask(I64)
 {//Feeds the keyboard to the focus task, blinks the cursor, flushes output.
   Bool dbg;
   while (TRUE) {
+    if (term.paused) //Another input pump (the desktop) is running
+      goto pump_sleep;
     KbdMsHndlr(FALSE,FALSE);
     if (!TaskValidate(sys_focus_task) && TaskValidate(term.task))
       sys_focus_task=term.task;
     KbdMsgsQue;
     dbg=IsDbgMode;
     if (!dbg) {
-      TermLock;
+      TermLock(&term);
       if (term.was_dbg)
 	term.all_dirty=TRUE; //Debugger drew over us
       if (tS-term.last_blink>TERM_BLINK) {
 	term.cursor_vis=!term.cursor_vis;
 	term.last_blink=tS;
-	TermDirty(term.cy);
+	TermDirty(&term,term.cy);
       }
-      TermRender;
-      TermUnlock;
+      TermRender(&term);
+      TermUnlock(&term);
     }
     term.was_dbg=dbg;
+pump_sleep:
     Sleep(15);
   }
 }
@@ -510,6 +637,8 @@ U0 AnoTermTask(I64)
   "Display %dx%d, %dx%d text. Commands are TerryC, e.g. Dir;\n",
 	vbe.width,vbe.height,term.cols,term.rows;
   "Ctrl+Alt+C stops a running command. Cls; clears the screen.\n\n";
+  if (fp_term_autorun) //For example, start the desktop
+    (*fp_term_autorun)();
   while (TRUE)
     UserTaskCont;
 #endif
@@ -526,14 +655,18 @@ public U0 AnoTermStart()
   MemSet(&term,0,sizeof(CAnoTerm)); //JIT globals are not zeroed
   term.cols=vbe.cols;
   term.rows=vbe.rows;
+  term.fb=vbe.fb;
+  term.pitch=vbe.pitch;
+  term.scale=vbe.scale;
   term.chars=CAlloc(term.cols*term.rows);
   term.dirty=CAlloc(term.rows*sizeof(Bool));
   term.line_buf=CAlloc(vbe.width*sizeof(U32));
   term.fg=0xFFFFFF;
   term.bg=0x000000;
   term.cursor_vis=TRUE;
-  TermClsNoLock;
-  TermRender;
+  term.focused=TRUE;
+  TermClsNoLock(&term);
+  TermRender(&term);
   term.active=TRUE;
   fp_getstr2=&AnoGetStr2;
   KeyDevAdd(&AnoTermPutKey,&AnoTermPutS,TERM_PRIORITY,FALSE);
