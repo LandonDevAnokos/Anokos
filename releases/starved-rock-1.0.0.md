@@ -141,3 +141,19 @@ the same time.
 | 5 | Not started |
 | 6 | Not started |
 | 7 | Not started |
+
+## Paused 2026-11-27 (resume notes)
+
+- Merged and verified on this branch: stages 0, 1, 2, 3 and the compiler bug fixes.
+- Stage 6 (desktop) is finished on `sr/stage6-desktop`; its agent was merging this branch into it
+  (to combine its `Term.TC` rewrite with Stage 2's text-mode fallback) when paused. Check that
+  worktree for uncommitted merge work before resuming.
+- Stage 4 (USB/disk images, UEFI) was in progress on `sr/stage4-boot` when paused; its worktree
+  may have uncommitted work. It also needs Stage 3's firmware hooks
+  (`src/Drivers/Firmware/FwHooks.TC`) and `KMain.TC` changes.
+- Float compares with 0.0 (-0.0 and NaN) were being fixed on `sr/stage1b-compiler-fixes` when
+  paused; check that worktree too.
+- Not started: Stage 5 (Chromebook 3180), Stage 7 (release docs, website, update history page,
+  version string).
+- ARM64 has not been boot-tested since the ARM64 port landed: run `anokos_build.py arm64` and
+  `run-arm64` on virt, rpi3 and rpi4 on a QEMU host.
