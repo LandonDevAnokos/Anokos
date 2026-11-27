@@ -1,0 +1,571 @@
+//Wnd: the Anokos window system.
+//
+//Each window ($LK,"CWnd",A="MN:CWnd"$) has its own Gfx surface, so moving or raising a
+//window never asks the owner to redraw.  The server task
+//($LK,"WndSrvTask",A="MN:WndSrvTask"$) reads the keyboard and mouse, moves the cursor, handles
+//title bars, and sends the rest to the owner task as messages; it then
+//composes the windows into the frame, bottom to top
+//($LK,"WndCompose",A="MN:WndCompose"$), and the Gfx compositor presents what changed.
+//
+//Messages to a window's owner task (read them with $LK,"WndEvtGet",A="MN:WndEvtGet"$()):
+//MSG_KEY_DOWN/UP (ch,scan code) go to the focus window's task.  Mouse
+//messages carry x,y in client coordinates packed in arg1 and the CWnd
+//in arg2.
+
+#help_index "Graphics/Windows"
+
+#define WND_MAX		64
+#define WND_TITLE_LEN	64
+#define WND_AUTO	I64_MIN	//WndNew(): place the window automatically
+#define WND_FRAME_MS	10	//Server loop period
+
+#define WNDF_DECOR	0x0001	//Title bar, border, minimize and close buttons
+#define WNDF_BOTTOM	0x0002	//Below normal windows (the desktop)
+#define WNDF_TOP	0x0004	//Above normal windows (the panel)
+#define WNDF_POPUP	0x0008	//Menu: above all; a click outside closes it
+#define WNDF_HIDDEN	0x0010	//Minimized
+#define WNDF_MOUSE	0x0020	//The owner wants mouse messages
+#define WNDF_NOFOCUS	0x0040	//Never gets the keyboard
+#define WNDF_SHADOW	0x0080	//Draw a drop shadow
+#define WNDF_CLOSE_MSG	0x0100	//Close sends WND_MSG_CLOSE (else the task is killed)
+#define WNDF_NOLIST	0x0200	//Not in the window list or the panel
+
+#define WND_DFT_FLAGS	(WNDF_DECOR|WNDF_SHADOW|WNDF_MOUSE)
+
+//Message codes besides the kernel's MSG_KEY_* and MSG_MS_*.
+#define WND_MSG_M_DOWN	13	//Middle button
+#define WND_MSG_M_UP	14
+#define WND_MSG_WHEEL	15	//arg1: wheel steps
+#define WND_MSG_CLOSE	16	//Close button, Alt+F4, or a click outside a popup
+#define WND_MSG_CMD	17	//arg1: WND_CMD_*
+
+#define WND_CMD_MENU	1	//Windows key or Ctrl+Esc: open the main menu
+#define WND_CMD_CONTEXT	2	//Menu key or Shift+F10: context menu
+#define WND_CMD_TERM	3	//Ctrl+Alt+T: new terminal
+
+#define WND_MSG_MASK	(1<<MSG_KEY_DOWN|1<<MSG_MS_MOVE|1<<MSG_MS_L_DOWN|1<<MSG_MS_L_UP|1<<MSG_MS_L_D_DOWN|1<<MSG_MS_R_DOWN|1<<MSG_MS_R_UP|1<<WND_MSG_M_DOWN|1<<WND_MSG_M_UP|1<<WND_MSG_WHEEL|1<<WND_MSG_CLOSE|1<<WND_MSG_CMD)
+
+//Parts of a window, from $LK,"WndPart",A="MN:WndPart"$().
+#define WHP_NONE	0
+#define WHP_CLIENT	1
+#define WHP_TITLE	2
+#define WHP_CLOSE	3
+#define WHP_MIN		4
+#define WHP_BORDER	5
+
+public class CWnd
+{
+  I64	x,y,w,h,	//Outer rectangle on the screen
+	flags,
+	id,
+	task_num,	//Owner's task number: notices a reused CTask
+	cl_x,cl_y;	//Client area inside the outer rectangle
+  CGfxSurf *surf;	//Outer surface: decorations and client
+  CGfxSurf client;	//View of the client area; apps draw here
+  CTask	*task;		//Owner, gets the messages
+  CWnd	*prev_focus;	//Focus goes back here when this closes
+  U8	*data;		//For the owner
+  U0	(*on_destroy)(CWnd *w); //Runs when the window goes away
+  U8	title[WND_TITLE_LEN];
+};
+
+public class CWndEvt
+{//An event, decoded by $LK,"WndEvtGet",A="MN:WndEvtGet"$().
+  I64	code,		//MSG_* or WND_MSG_*, MSG_NULL on timeout
+	x,y,		//Mouse: client coordinates. Wheel: x=steps
+	ch,sc,		//Keys: ASCII and scan code
+	cmd;		//WND_MSG_CMD: WND_CMD_*
+  CWnd	*w;		//Window the event is for (keys: the focus window)
+};
+
+public class CWndGlbls
+{
+  CWnd	*z[WND_MAX];	//Stacking order, bottom first
+  I64	cnt,lock,next_id,cascade,
+	change_cnt,	//Changes when windows open, close, focus or rename
+	title_h,border,bttn_sz,shadow,
+	ms_x,ms_y,
+	pre_x,pre_y,pre_z, //Last kernel mouse position seen
+	drag_dx,drag_dy,grab_bttn,
+	click_x,click_y;
+  F64	click_t;
+  CWnd	*focus,*grab,*drag,*hover,*click_wnd,
+	*root;		//The desktop: gets WND_MSG_CMD
+  CTask	*srv_task;
+  U0	(*tick)();	//Called by the server every frame
+  U32	bg,client_bg,title_a0,title_a1,title_i0,title_i1,
+	border_a,border_i,text_a,text_i,bttn_a,bttn_i;
+  Bool	running,was_dbg,ms_pending,
+	bttn[3],k_bttn[3]; //Our button state, kernel's last seen
+};
+
+public CWndGlbls wnd;
+MemSet(&wnd,0,sizeof(CWndGlbls)); //JIT globals are not zeroed
+
+U0 WndLock()
+{
+  while (LBts(&wnd.lock,0))
+    Yield;
+}
+
+U0 WndUnlock()
+{
+  LBtr(&wnd.lock,0);
+}
+
+public I64 WndMsgXY(I64 x,I64 y)
+{//Pack mouse coordinates into a message argument.
+  I64 res=0;
+  res.i32[0]=x;
+  res.i32[1]=y;
+  return res;
+}
+
+I64 WndIdx(CWnd *w)
+{
+  I64 i;
+  for (i=0;i<wnd.cnt;i++)
+    if (wnd.z[i]==w)
+      return i;
+  return -1;
+}
+
+public Bool WndValid(CWnd *w)
+{//Is w an open window?
+  return w && WndIdx(w)>=0;
+}
+
+I64 WndRank(CWnd *w)
+{
+  if (w->flags&WNDF_POPUP) return 3;
+  if (w->flags&WNDF_TOP) return 2;
+  if (w->flags&WNDF_BOTTOM) return 0;
+  return 1;
+}
+
+U0 WndZIns(CWnd *w)
+{//Put w on top of the windows of its rank. Call with lock held.
+  I64 i=wnd.cnt,r=WndRank(w);
+  while (i>0 && WndRank(wnd.z[i-1])>r) {
+    wnd.z[i]=wnd.z[i-1];
+    i--;
+  }
+  wnd.z[i]=w;
+  wnd.cnt++;
+}
+
+U0 WndZRem(CWnd *w)
+{//Call with lock held.
+  I64 i=WndIdx(w);
+  if (i<0) return;
+  wnd.cnt--;
+  for (;i<wnd.cnt;i++)
+    wnd.z[i]=wnd.z[i+1];
+}
+
+U0 WndBounds(CWnd *w,CGfxRect *r)
+{//Screen area a window covers, shadow included.
+  I64 s=0;
+  if (w->flags&WNDF_SHADOW)
+    s=wnd.shadow;
+  r->x0=w->x-s;
+  r->y0=w->y-s;
+  r->x1=w->x+w->w+s;
+  r->y1=w->y+w->h+s+s/2;
+}
+
+U0 WndDirtyBounds(CWnd *w)
+{
+  CGfxRect r;
+  WndBounds(w,&r);
+  GfxDirty(r.x0,r.y0,r.x1-r.x0,r.y1-r.y0);
+}
+
+public U0 WndDirtyOuter(CWnd *w,I64 x,I64 y,I64 ww,I64 hh)
+{//Part of the outer surface changed (outer coordinates).
+  if (!(w->flags&WNDF_HIDDEN))
+    GfxDirty(w->x+x,w->y+y,ww,hh);
+}
+
+public U0 WndDirty(CWnd *w,I64 x,I64 y,I64 ww,I64 hh)
+{//Part of the client area changed (client coordinates).
+  if (x<0) {
+    ww+=x;
+    x=0;
+  }
+  if (y<0) {
+    hh+=y;
+    y=0;
+  }
+  ww=MinI64(ww,w->client.w-x);
+  hh=MinI64(hh,w->client.h-y);
+  if (ww>0 && hh>0)
+    WndDirtyOuter(w,w->cl_x+x,w->cl_y+y,ww,hh);
+}
+
+public U0 WndUpdate(CWnd *w)
+{//The whole client area changed.
+  WndDirty(w,0,0,w->client.w,w->client.h);
+}
+
+//***** Decorations *****
+
+U0 WndBttnPos(CWnd *w,I64 part,I64 *_x,I64 *_y)
+{//Top left of the close or minimize button (outer coordinates).
+  I64 bs=wnd.bttn_sz,b=wnd.border;
+  *_y=(b+wnd.title_h-bs)/2;
+  *_x=w->w-b-bs-wnd.border*2;
+  if (part==WHP_MIN)
+    *_x-=bs+wnd.border*3;
+}
+
+U0 WndDecor(CWnd *w)
+{//Draw the border, title bar and buttons into the outer surface.
+  CGfxSurf *s=w->surf;
+  I64 b=wnd.border,th=wnd.title_h,bs=wnd.bttn_sz,x,y,i,sc=gfx.ui_scale,
+	t=MaxI64(1,sc);
+  Bool act=w==wnd.focus;
+  U32 c0,c1,bc,tc,bb;
+  if (!(w->flags&WNDF_DECOR))
+    return;
+  if (act) {
+    c0=wnd.title_a0; c1=wnd.title_a1; bc=wnd.border_a;
+    tc=wnd.text_a; bb=wnd.bttn_a;
+  } else {
+    c0=wnd.title_i0; c1=wnd.title_i1; bc=wnd.border_i;
+    tc=wnd.text_i; bb=wnd.bttn_i;
+  }
+  GfxClipAll(s);
+  GfxGradV(s,b,b,w->w-2*b,th-b,c0,c1);
+  GfxFrame(s,0,0,w->w,w->h,bc,b);
+  GfxTextShadow(s,b+4*sc,b+(th-b-FONT_HEIGHT*sc)/2,w->title,tc,sc,
+	GfxShade(c1,60),w->w-2*b-2*bs-16*sc);
+//Minimize: a bar
+  WndBttnPos(w,WHP_MIN,&x,&y);
+  GfxRoundRect(s,x,y,bs,bs,3,bb);
+  GfxFill(s,x+bs/4,y+bs*3/4-t,bs/2,t,tc);
+//Close: an X
+  WndBttnPos(w,WHP_CLOSE,&x,&y);
+  GfxRoundRect(s,x,y,bs,bs,3,bb);
+  for (i=0;i<bs/2;i++) {
+    GfxFill(s,x+bs/4+i,y+bs/4+i,t,t,tc);
+    GfxFill(s,x+bs*3/4-1-i-(t-1),y+bs/4+i,t,t,tc);
+  }
+}
+
+public U0 WndTitleSet(CWnd *w,U8 *title)
+{
+  I64 n=MinI64(StrLen(title),WND_TITLE_LEN-1);
+  MemCpy(w->title,title,n);
+  w->title[n]=0;
+  WndDecor(w);
+  WndDirtyOuter(w,0,0,w->w,wnd.title_h);
+  wnd.change_cnt++;
+}
+
+//***** Focus and stacking *****
+
+CWnd *WndTopFocusable()
+{
+  I64 i;
+  CWnd *w;
+  for (i=wnd.cnt-1;i>=0;i--) {
+    w=wnd.z[i];
+    if (!(w->flags&(WNDF_HIDDEN|WNDF_NOFOCUS|WNDF_POPUP)))
+      return w;
+  }
+  return NULL;
+}
+
+public U0 WndFocus(CWnd *w)
+{//Give w the keyboard.
+  CWnd *old=wnd.focus;
+  if (w && (w->flags&WNDF_NOFOCUS || !WndValid(w)))
+    return;
+  if (w)
+    sys_focus_task=w->task;
+  if (old==w)
+    return;
+  wnd.focus=w;
+  if (WndValid(old)) {
+    WndDecor(old);
+    if (old->flags&WNDF_DECOR)
+      WndDirtyOuter(old,0,0,old->w,old->h);
+  }
+  if (w) {
+    WndDecor(w);
+    if (w->flags&WNDF_DECOR)
+      WndDirtyOuter(w,0,0,w->w,w->h);
+  }
+  wnd.change_cnt++;
+}
+
+public U0 WndRaise(CWnd *w)
+{//Put w on top of the other windows of its kind.
+  if (!WndValid(w)) return;
+  WndLock;
+  WndZRem(w);
+  WndZIns(w);
+  WndUnlock;
+  WndDirtyBounds(w);
+}
+
+public U0 WndShow(CWnd *w,Bool show=TRUE)
+{//Show, or hide (minimize), a window.
+  if (!WndValid(w)) return;
+  if (show)
+    w->flags&=~WNDF_HIDDEN;
+  WndDirtyBounds(w);
+  if (!show) {
+    w->flags|=WNDF_HIDDEN;
+    if (wnd.focus==w)
+      WndFocus(WndTopFocusable);
+  }
+  wnd.change_cnt++;
+}
+
+public U0 WndActivate(CWnd *w)
+{//Show, raise and focus.
+  if (!WndValid(w)) return;
+  WndShow(w);
+  WndRaise(w);
+  WndFocus(w);
+}
+
+public U0 WndMove(CWnd *w,I64 x,I64 y)
+{
+  if (!WndValid(w) || x==w->x && y==w->y) return;
+  WndDirtyBounds(w);
+  w->x=x;
+  w->y=y;
+  WndDirtyBounds(w);
+}
+
+//***** Create and destroy *****
+
+public CWnd *WndNew(U8 *title,I64 x,I64 y,I64 cw,I64 ch,
+	I64 flags=WND_DFT_FLAGS,U32 bg=0xFFFFFFFF)
+{//New window with a cw x ch client area, owned by the current task.
+//x,y is the outer top left, or WND_AUTO.  bg 0xFFFFFFFF is the theme's.
+  CWnd *w;
+  I64 b=wnd.border,th=wnd.title_h;
+  if (!wnd.running || wnd.cnt>=WND_MAX)
+    return NULL;
+  w=CAlloc(sizeof(CWnd),adam_task);
+  w->flags=flags;
+  if (flags&WNDF_DECOR) {
+    w->cl_x=b;
+    w->cl_y=th;
+    w->w=cw+2*b;
+    w->h=ch+th+b;
+  } else {
+    w->w=cw;
+    w->h=ch;
+  }
+  if (x==WND_AUTO || y==WND_AUTO) {
+    x=gfx.w/6+wnd.cascade%8*(th+8);
+    y=gfx.h/10+wnd.cascade%8*(th+8);
+    wnd.cascade++;
+  }
+  w->x=ClampI64(x,0,MaxI64(0,gfx.w-w->w));
+  w->y=ClampI64(y,0,MaxI64(0,gfx.h-w->h));
+  w->surf=GfxSurfNew(w->w,w->h);
+  GfxSurfView(&w->client,w->surf,w->cl_x,w->cl_y,cw,ch);
+  if (bg==0xFFFFFFFF)
+    bg=wnd.client_bg;
+  GfxClear(&w->client,bg);
+  w->task=Fs;
+  w->task_num=Fs->task_num;
+  w->id=wnd.next_id++;
+  w->prev_focus=wnd.focus;
+  MemCpy(w->title,title,MinI64(StrLen(title),WND_TITLE_LEN-1));
+  WndLock;
+  WndZIns(w);
+  WndUnlock;
+  WndDecor(w);
+  if (!(flags&(WNDF_NOFOCUS|WNDF_HIDDEN)))
+    WndFocus(w);
+  WndDirtyBounds(w);
+  wnd.change_cnt++;
+  return w;
+}
+
+public U0 WndDel(CWnd *w)
+{//Close a window and free it.
+  I64 i;
+  CWnd *w1;
+  WndLock;
+  if (WndIdx(w)<0) {
+    WndUnlock;
+    return;
+  }
+  WndZRem(w);
+  WndUnlock;
+  if (wnd.grab==w) wnd.grab=NULL;
+  if (wnd.drag==w) wnd.drag=NULL;
+  if (wnd.hover==w) wnd.hover=NULL;
+  if (wnd.click_wnd==w) wnd.click_wnd=NULL;
+  if (wnd.root==w) wnd.root=NULL;
+  for (i=0;i<wnd.cnt;i++) {
+    w1=wnd.z[i];
+    if (w1->prev_focus==w)
+      w1->prev_focus=w->prev_focus;
+  }
+  if (!(w->flags&WNDF_HIDDEN))
+    WndDirtyBounds(w);
+  if (w->on_destroy)
+    (*w->on_destroy)(w);
+  if (wnd.focus==w) {
+    wnd.focus=NULL;
+    w1=w->prev_focus;
+    if (!WndValid(w1) || w1->flags&WNDF_HIDDEN)
+      w1=WndTopFocusable;
+    WndFocus(w1);
+  }
+  GfxSurfDel(w->surf);
+  Free(w);
+  wnd.change_cnt++;
+}
+
+public U0 WndCloseReq(CWnd *w)
+{//What the close button does: ask the owner, or end its task.
+  if (!WndValid(w)) return;
+  if (w->flags&WNDF_CLOSE_MSG || w->task==Fs)
+    TaskMsg(w->task,0,WND_MSG_CLOSE,0,w,0);
+  else
+    Kill(w->task,FALSE);
+}
+
+U0 WndReap()
+{//Close the windows of tasks that died.
+  I64 i;
+  CWnd *w;
+wr_again:
+  for (i=0;i<wnd.cnt;i++) {
+    w=wnd.z[i];
+    if (!TaskValidate(w->task) || w->task->task_num!=w->task_num) {
+      WndDel(w);
+      goto wr_again;
+    }
+  }
+}
+
+//***** Hit testing and composing *****
+
+public CWnd *WndAt(I64 x,I64 y)
+{//Top window at screen point x,y.
+  I64 i;
+  CWnd *w;
+  for (i=wnd.cnt-1;i>=0;i--) {
+    w=wnd.z[i];
+    if (!(w->flags&WNDF_HIDDEN) && w->x<=x<w->x+w->w && w->y<=y<w->y+w->h)
+      return w;
+  }
+  return NULL;
+}
+
+public I64 WndPart(CWnd *w,I64 x,I64 y)
+{//Which part of w screen point x,y is on: WHP_*.
+  I64 bx,by,bs=wnd.bttn_sz;
+  x-=w->x;
+  y-=w->y;
+  if (!(0<=x<w->w && 0<=y<w->h))
+    return WHP_NONE;
+  if (w->cl_x<=x<w->cl_x+w->client.w && w->cl_y<=y<w->cl_y+w->client.h)
+    return WHP_CLIENT;
+  if (!(w->flags&WNDF_DECOR))
+    return WHP_BORDER;
+  if (y<wnd.title_h) {
+    WndBttnPos(w,WHP_CLOSE,&bx,&by);
+    if (bx<=x<bx+bs && by<=y<by+bs)
+      return WHP_CLOSE;
+    WndBttnPos(w,WHP_MIN,&bx,&by);
+    if (bx<=x<bx+bs && by<=y<by+bs)
+      return WHP_MIN;
+    return WHP_TITLE;
+  }
+  return WHP_BORDER;
+}
+
+U0 WndShadow(CGfxSurf *f,CWnd *w)
+{//Soft shadow: rings fading out, a little lower than the window.
+  I64 i,s=wnd.shadow,d,x,y,ww,hh;
+  for (i=0;i<s;i++) {
+    d=s-i;
+    x=w->x-d;
+    y=w->y-d+s/2;
+    ww=w->w+2*d;
+    hh=w->h+2*d;
+    GfxBlend(f,x,y,ww,1,0,(i+1)*48/s);
+    GfxBlend(f,x,y+hh-1,ww,1,0,(i+1)*48/s);
+    GfxBlend(f,x,y+1,1,hh-2,0,(i+1)*48/s);
+    GfxBlend(f,x+ww-1,y+1,1,hh-2,0,(i+1)*48/s);
+  }
+}
+
+U0 WndCompose(CGfxSurf *f,CGfxRect *r)
+{//Draw the windows over region r of the frame (f is clipped to r).
+  I64 i,start=-1;
+  CWnd *w;
+  WndLock;
+  for (i=wnd.cnt-1;i>=0;i--) {//Start at the top window that covers r
+    w=wnd.z[i];
+    if (!(w->flags&WNDF_HIDDEN) && w->x<=r->x0 && w->y<=r->y0 &&
+	  w->x+w->w>=r->x1 && w->y+w->h>=r->y1) {
+      start=i;
+      break;
+    }
+  }
+  if (start<0)
+    GfxFill(f,r->x0,r->y0,r->x1-r->x0,r->y1-r->y0,wnd.bg);
+  else
+    GfxBlit(f,wnd.z[start]->x,wnd.z[start]->y,wnd.z[start]->surf);
+  for (i=start+1;i<wnd.cnt;i++) {
+    w=wnd.z[i];
+    if (!(w->flags&WNDF_HIDDEN)) {
+      if (w->flags&WNDF_SHADOW)
+	WndShadow(f,w);
+      GfxBlit(f,w->x,w->y,w->surf);
+    }
+  }
+  WndUnlock;
+}
+
+//***** Events for apps *****
+
+public I64 WndEvtGet(CWndEvt *e,F64 timeout=-1.0)
+{//Next window event for the current task. timeout<0: wait for one;
+//otherwise give up after timeout seconds and return MSG_NULL.
+  I64 a1,a2,code;
+  F64 t0=tS;
+  MemSet(e,0,sizeof(CWndEvt));
+  if (timeout<0)
+    code=GetMsg(&a1,&a2,WND_MSG_MASK);
+  else
+    while (!(code=ScanMsg(&a1,&a2,WND_MSG_MASK))) {
+      if (tS-t0>=timeout)
+	return MSG_NULL;
+      Sleep(WND_FRAME_MS);
+    }
+  e->code=code;
+  switch (code) {
+    case MSG_KEY_DOWN:
+      e->ch=a1;
+      e->sc=a2;
+      e->w=wnd.focus;
+      break;
+    case WND_MSG_WHEEL:
+      e->x=a1;
+      e->w=a2;
+      break;
+    case WND_MSG_CMD:
+      e->cmd=a1;
+      e->w=a2;
+      break;
+    default:
+      e->x=a1.i32[0];
+      e->y=a1.i32[1];
+      e->w=a2;
+  }
+  return code;
+}

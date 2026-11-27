@@ -29,4 +29,5 @@ LBts(&sys_run_level,RLf_DOC);
 #include "Host"
 #include "Term"
 #include "Gfx/MakeGfx"
+#include "Wnd/MakeWnd"
 Cd("..");;

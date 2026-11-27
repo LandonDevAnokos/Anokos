@@ -1,0 +1,5 @@
+//Wnd: the Anokos window system, on Gfx. See $LK,"CWnd",A="MN:CWnd"$.
+Cd(__DIR__);;
+#include "Wnd"
+#include "WndSrv"
+Cd("..");;
