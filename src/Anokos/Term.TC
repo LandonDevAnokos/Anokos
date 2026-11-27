@@ -1,8 +1,9 @@
 //Anokos terminal.
 //A full-screen, black and white text console drawn straight onto the
-//VBE linear framebuffer at the display's native resolution.  It
-//replaces the Anokos window manager, wallpaper and DolDoc terminal
-//windows.  Commands are TerryC, run by the stock compiler through
+//VBE linear framebuffer at the display's native resolution, or into
+//80x25 VGA text mode memory when there is no framebuffer.  It is the
+//only user interface: Anokos has no windows.  Commands are TerryC, run
+//by the stock compiler through
 //$LK,"UserTaskCont",A="MN:UserTaskCont"$(); only the screen and the line editor are new.
 //
 //Note: inside TerryC source, a literal dollar sign is written as two.
@@ -15,6 +16,8 @@
 #define TERM_FPS	30
 #define TERM_BLINK	0.5
 #define TERM_PRIORITY	0x50000000 //StdOut hook: after input filter, before raw
+#define TERM_TEXT_ATTR		(BLACK<<4+WHITE)  //VGA text mode cell colors
+#define TERM_TEXT_ATTR_CURSOR	(LTGRAY<<4+BLACK)
 
 class CAnoTerm
 {
@@ -24,6 +27,7 @@ class CAnoTerm
 	lock,
 	anchor_x,anchor_y,	//Start of line being edited
 	drawn_cy,		//Screen row the cursor was last drawn on
+	raw_col_seen,		//text.raw_col when we last drew everything
 	dollar_len,
 	hist_cnt;
   U8	*chars;			//rows*cols, physical row order
@@ -32,7 +36,8 @@ class CAnoTerm
   U32	fg,bg;
   F64	last_draw,last_blink;
   CTask	*task,*pump_task;
-  Bool	active,all_dirty,cursor_vis,in_dollar,was_dbg;
+  Bool	active,all_dirty,cursor_vis,in_dollar,was_dbg,
+	text_mode;		//80x25 VGA text mode, no framebuffer
   U8	dollar[TERM_DOLLAR_MAX];
   U8	*hist[TERM_HIST_MAX];
 };
@@ -66,6 +71,20 @@ U0 TermDirty(I64 y)
     term.dirty[TermPhys(y)]=TRUE;
 }
 
+U0 TermDrawRowText(I64 y)
+{//Copy one text row into VGA text memory: a char and attribute per cell.
+  I64 x;
+  U8 *src=term.chars+TermPhys(y)*term.cols,
+	*dst=text.vga_text_alias+y*term.cols*2;
+  for (x=0;x<term.cols;x++) {
+    *dst++=src[x];
+    if (term.cursor_vis && term.cy==y && x==term.cx)
+      *dst++=TERM_TEXT_ATTR_CURSOR;
+    else
+      *dst++=TERM_TEXT_ATTR;
+  }
+}
+
 U0 TermDrawRow(I64 y)
 {//Render one text row into the framebuffer.
   I64 x,i,j,k,s=vbe.scale,cw=FONT_WIDTH*vbe.scale,
@@ -73,6 +92,10 @@ U0 TermDrawRow(I64 y)
   U8 *src=term.chars+TermPhys(y)*term.cols,bits,*dst;
   U32 *p,c;
   Bool cur=term.cursor_vis && term.cy==y && term.cx<term.cols;
+  if (term.text_mode) {
+    TermDrawRowText(y);
+    return;
+  }
   for (i=0;i<FONT_HEIGHT;i++) {
     p=term.line_buf;
     for (x=0;x<term.cols;x++) {
@@ -478,8 +501,12 @@ U0 AnoTermPumpTask(I64)
     dbg=IsDbgMode;
     if (!dbg) {
       TermLock;
-      if (term.was_dbg)
-	term.all_dirty=TRUE; //Debugger drew over us
+//The debugger or other raw output drew over us. (The debugger runs with
+      //interrupts off, so this task may never see IsDbgMode set.)
+      if (term.was_dbg || text.raw_col!=term.raw_col_seen) {
+	term.all_dirty=TRUE;
+	term.raw_col_seen=text.raw_col;
+      }
       if (tS-term.last_blink>TERM_BLINK) {
 	term.cursor_vis=!term.cursor_vis;
 	term.last_blink=tS;
@@ -507,37 +534,50 @@ U0 AnoTermTask(I64)
 #else
   Cd("~");
   "Anokos V%5.3f\n",sys_os_version;
-  "Display %dx%d, %dx%d text. Commands are TerryC, e.g. Dir;\n",
-	vbe.width,vbe.height,term.cols,term.rows;
+  if (term.text_mode)
+    "VGA text mode, %dx%d text. Commands are TerryC, e.g. Dir;\n",
+	  term.cols,term.rows;
+  else
+    "Display %dx%d, %dx%d text. Commands are TerryC, e.g. Dir;\n",
+	  vbe.width,vbe.height,term.cols,term.rows;
   "Ctrl+Alt+C stops a running command. Cls; clears the screen.\n\n";
   while (TRUE)
     UserTaskCont;
 #endif
 }
 
-U0 AnoNop(I64)
-{
-}
-
 public U0 AnoTermStart()
-{//Take over the screen and start the terminal. Needs a VBE framebuffer.
+{//Take over the screen and start the terminal: on the VBE framebuffer,
+//or, on x86 without one, in 80x25 VGA text mode.
+#ifdef ARCH_ARM64
   if (!Bt(&sys_run_level,RLf_VBE))
-    return;
+    return; //The kernel runs the serial console instead.
+#endif
   MemSet(&term,0,sizeof(CAnoTerm)); //JIT globals are not zeroed
-  term.cols=vbe.cols;
-  term.rows=vbe.rows;
+  if (Bt(&sys_run_level,RLf_VBE)) {
+    term.cols=vbe.cols;
+    term.rows=vbe.rows;
+    term.line_buf=CAlloc(vbe.width*sizeof(U32));
+  } else {
+    term.text_mode=TRUE;
+    term.cols=text.cols;
+    term.rows=text.rows;
+#ifndef ARCH_ARM64
+    OutU8(VGAP_CRTC_INDEX,0x0A); //Hide the VGA hardware cursor;
+    OutU8(VGAP_CRTC_DATA,0x20);  //the terminal draws its own.
+#endif
+  }
   term.chars=CAlloc(term.cols*term.rows);
   term.dirty=CAlloc(term.rows*sizeof(Bool));
-  term.line_buf=CAlloc(vbe.width*sizeof(U32));
   term.fg=0xFFFFFF;
   term.bg=0x000000;
   term.cursor_vis=TRUE;
   TermClsNoLock;
   TermRender;
+  term.raw_col_seen=text.raw_col;
   term.active=TRUE;
   fp_getstr2=&AnoGetStr2;
   KeyDevAdd(&AnoTermPutKey,&AnoTermPutS,TERM_PRIORITY,FALSE);
-  CtrlAltCBSet('T',&AnoNop,"Cmd/(no windows in Anokos)");
   term.pump_task=Spawn(&AnoTermPumpTask,NULL,"Term Pump");
   term.task=Spawn(&AnoTermTask,NULL,"Terminal");
 }
