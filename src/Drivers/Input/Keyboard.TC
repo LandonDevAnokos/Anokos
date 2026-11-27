@@ -498,3 +498,12 @@ I64 KbdMsEvtTime()
   else
     return kbd.new_key_timestamp;
 }
+
+#ifndef ARCH_ARM64
+U0 Ps2KbdDrvrReg()
+{//KMain starts it with KbdInit, after the drives are mounted.
+  CDrvr *d=DrvrNew("ps2-kbd","PS/2 keyboard on the 8042 controller",
+	DRVT_INPUT,NULL,DRVRF_BOOT);
+  DrvrMatchAdd(d,DMK_HWID,,,"PNP0303");
+}
+#endif

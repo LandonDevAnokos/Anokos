@@ -259,6 +259,7 @@ U0 ArmShellHelp()
   "  Mem       memory and heaps\n";
   "  Tasks     tasks on this CPU\n";
   "  Date      date and time\n";
+  "  DrvrRep   devices and drivers\n";
   "  SelfTest  code generator self test\n";
   "  Reboot    restart\n";
   "  PowerOff  power off\n";
@@ -311,6 +312,8 @@ Bool ArmShellCmd(U8 *line)
 	  arm_irq_cnt,arm_irq_spurious,Gs->idle_pt_hits;
   } else if (!StrICmp(buf,"Date"))
     "%D %T\n",Now,Now;
+  else if (!StrICmp(buf,"DrvrRep"))
+    DrvrRep;
   else if (!StrICmp(buf,"SelfTest"))
     "Self test: %d failures\n",ArmSelfTest;
   else if (!StrICmp(buf,"Reboot")) {
@@ -453,6 +456,7 @@ U0 KMainArm64B()
   MsInit;
   KbdInit; //Keyboard: the serial console
   Spawn(&MsHardDrvrInstall);
+  DrvrsInit; //The board's devices in the driver model, see /Drivers/Arm64/Platform
 
   "\nAnokos ARM64 V%5.3f\t%D %T\n",
 	sys_os_version,sys_compile_time,sys_compile_time;

@@ -1,0 +1,20 @@
+//Oracle VirtualBox with the default "Other/Unknown (64-bit)" settings
+//that tools/anokos_build.py uses: PIIX3/PIIX4 chipset, IDE CD/DVD, VBoxVGA.
+
+U0 MachVirtualBoxReg()
+{
+  CMachine *m=MachineNew("VirtualBox","innotek GmbH\0Oracle Corporation\0",
+	"VirtualBox\0",NULL,"Oracle VirtualBox virtual machine.");
+  MachNeedAdd(m,"IDE controller (PIIX4)","ata",
+	DMK_PCI_ID,0x80867111,0xFFFFFFFF,NULL,"Disks and the CD/DVD");
+  MachNeedAdd(m,"Display (VBoxVGA/VMSVGA)","vbe-fb",
+	DMK_PCI_CLASS,0x030000,0xFF0000,NULL,NULL);
+  MachNeedAdd(m,"PS/2 keyboard","ps2-kbd",0,0,0,"PNP0303",NULL);
+  MachNeedAdd(m,"PS/2 mouse","ps2-mouse",0,0,0,"PNP0F13",NULL);
+  MachNeedAdd(m,"SATA controller (AHCI)","ahci",
+	DMK_PCI_CLASS,0x010601,0xFFFFFF,NULL,
+	"Only if the VM has a SATA controller; no driver yet");
+  MachNeedAdd(m,"Guest service device",NULL,
+	DMK_PCI_ID,0x80EECAFE,0xFFFFFFFF,NULL,"Guest Additions; not needed");
+  MachNeedAdd(m,"ACPI power off and reset","acpi-pm",0,0,0,"ACPI-PM",NULL);
+}

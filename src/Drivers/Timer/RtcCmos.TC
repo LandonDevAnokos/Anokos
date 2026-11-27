@@ -3,9 +3,9 @@
 
 U0 NowDateTimeStruct(CDateStruct *_ds)
 {
-  I64 i;
+  I64 i,mode;
   U8 *b=_ds;
-  Bool is_bcd;
+  Bool is_bcd,pm=FALSE;
 
   MemSet(_ds,0,sizeof(CDateStruct));
   PUSHFD
@@ -38,16 +38,26 @@ U0 NowDateTimeStruct(CDateStruct *_ds)
   } while (InU8(0x71) & 0x80);
 
   OutU8(0x70,0x0B);
-  if (InU8(0x71) & 4)
+  mode=InU8(0x71);
+  if (mode & 4)
     is_bcd=FALSE;
   else
     is_bcd=TRUE;
+  if (!(mode & 2)) {//12-hour clock: bit 7 of the hour is PM. TempleOS ignored it.
+    pm=ToBool(b[4]&0x80);
+    b[4]&=0x7F;
+  }
 
   LBtr(&sys_semas[SEMA_SYS_DATE],0);
   POPFD
   if (is_bcd)
     for (i=2;i<9;i++)
       b[i]=Bcd2Bin(b[i]);
+  if (!(mode & 2)) {
+    b[4]%=12;
+    if (pm)
+      b[4]+=12;
+  }
 
   if (_ds->year>255)	_ds->year=255;
   _ds->year+=2000;
@@ -59,3 +69,16 @@ U0 NowDateTimeStruct(CDateStruct *_ds)
   if (_ds->sec>59)	_ds->sec=59;
 }
 
+
+Bool CmosRtcDrvrInit(CHwDev *hd)
+{//Nothing to set up: Now() reads the clock when asked.
+  no_warn hd;
+  return TRUE;
+}
+
+U0 CmosRtcDrvrReg()
+{
+  CDrvr *d=DrvrNew("cmos-rtc","CMOS real-time clock (date and time)",
+	DRVT_TIMER,&CmosRtcDrvrInit);
+  DrvrMatchAdd(d,DMK_HWID,,,"PNP0B00");
+}

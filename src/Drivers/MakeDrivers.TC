@@ -1,7 +1,20 @@
-//Drivers compiled into the kernel after the block device layer.
-//The other kernel drivers are included where the kernel needs them
-//first; see $LK,"Kernel.PRJ",A="FI:::/Kernel/Kernel.PRJ"$ and ::/Drivers/README.md.
+//Drivers compiled into the kernel after the block device layer: the
+//driver model, firmware tables, hardware detection, machine profiles,
+//timers and power. The other kernel drivers are included where the kernel
+//needs them first; see $LK,"Kernel.PRJ",A="FI:::/Kernel/Kernel.PRJ"$ and ::/Drivers/README.md.
 //Paths are absolute, so this works from any current directory.
 
+#include "/Drivers/DrvModel"
+#ifdef ARCH_ARM64
+#include "/Drivers/Arm64/Platform"
+#else
+#include "/Drivers/Firmware/FwHooks"
+#include "/Drivers/Firmware/ACPI"
+#include "/Drivers/Firmware/SMBIOS"
+#include "/Drivers/Firmware/HwDetect"
+#include "/Drivers/Machines/Machines"
 #include "/Drivers/Timer/Timers"
 #include "/Drivers/Power/Power"
+#include "/Drivers/Bus/PCIRep"
+#include "/Drivers/DrvList"
+#endif

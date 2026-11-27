@@ -40,11 +40,13 @@
 #exe {Option(OPTf_EXTERNS_TO_IMPORTS,OFF);};
 #exe {Option(OPTf_KEEP_PRIVATE,OFF);};
 #include "KernelB.TH"
+#include "/Drivers/DrvA.TH"
 #include "Arm64/KMathSoft"	//TerryC for what x87 did in KMathA
 #include "/Drivers/Arm64/Board"
 #include "/Drivers/Arm64/Serial"
 #include "Arm64/Fault"
 #include "KExts"
+#include "/Drivers/DrvExts"
 #include "StrA"
 #include "KGlbls"
 #include "KMathB"
@@ -76,6 +78,7 @@
 #include "MultiProc"
 #include "EdLite"
 #include "BlkDev/MakeBlkDev"
+#include "/Drivers/MakeDrivers"
 #include "FunSeg"
 #include "/Drivers/Arm64/Video"		//x86: VBE in KStart16, SysGrInit
 #include "/Anokos/Term"		//x86: loaded by StartOS

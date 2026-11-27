@@ -1,0 +1,180 @@
+//Machine profiles (x86). A profile names a machine by its SMBIOS strings
+//and lists the devices it has and the drivers they need, so it is clear
+//what works on it and what is missing. $LK,"MachineDetect",A="MN:MachineDetect"$() picks the
+//profile at boot; unknown machines get the generic PC profile, and every
+//machine's devices are matched to drivers the same way ($LK,"DrvrsBind",A="MN:DrvrsBind"$).
+//$LK,"MachineRep",A="MN:MachineRep"$() prints the chosen profile and what was found.
+//
+//To add a machine: a file in ::/Drivers/Machines with a function that
+//calls $LK,"MachineNew",A="MN:MachineNew"$() and $LK,"MachNeedAdd",A="MN:MachNeedAdd"$(), included and called from
+//$LK,"MachinesReg",A="MN:MachinesReg"$() below.
+
+class CMachGlbls
+{
+  CMachine head;
+  I64	cnt;
+  Bool	inited,pad[7];
+};
+CMachGlbls machines;
+
+public CMachine *MachineNew(U8 *name,U8 *sys_vendor,U8 *sys_product,
+	U8 *board_product,U8 *desc,I64 prio=0,I64 flags=0)
+{//Add a machine profile. sys_vendor, sys_product and board_product are
+//'\0'-separated lists ending in an empty string; NULL matches anything.
+  CMachine *m=ACAlloc(sizeof(CMachine)),*q;
+  if (!machines.inited) {
+    QueInit(&machines.head);
+    machines.inited=TRUE;
+  }
+  m->name=name;
+  m->sys_vendor=sys_vendor;
+  m->sys_product=sys_product;
+  m->board_product=board_product;
+  m->desc=desc;
+  m->prio=prio;
+  m->flags=flags;
+  q=machines.head.next;
+  while (q!=&machines.head && q->prio>=prio)
+    q=q->next;
+  QueIns(m,q->last);
+  machines.cnt++;
+  return m;
+}
+
+public U0 MachNeedAdd(CMachine *m,U8 *what,U8 *drvr_name,
+	I64 kind,I64 val,I64 mask,U8 *id,U8 *note)
+{//A device the machine has: how to find it (kind,val,mask as in
+//$LK,"DrvrMatchAdd",A="MN:DrvrMatchAdd"$, plus an id for $LK,"DMK_HWID",A="MN:DMK_HWID"$, either can find it), the driver
+//it needs (NULL if none is planned yet) and a note.
+  CMachNeed *n;
+  if (m->need_cnt>=MACH_NEEDS_NUM)
+    return;
+  n=&m->need[m->need_cnt++];
+  n->what=what;
+  n->drvr_name=drvr_name;
+  n->kind=kind;
+  n->val=val;
+  n->mask=mask;
+  n->id=id;
+  n->note=note;
+}
+
+Bool MachStrMatch(U8 *str,U8 *lst)
+{//Is str one of the '\0'-separated strings in lst? NULL lst matches anything.
+  if (!lst)
+    return TRUE;
+  if (!str)
+    return FALSE;
+  while (*lst) {
+    if (!StrICmp(str,lst))
+      return TRUE;
+    lst+=StrLen(lst)+1;
+  }
+  return FALSE;
+}
+
+public Bool MachineMatches(CMachine *m)
+{
+  if (m->flags&MACHF_GENERIC)
+    return TRUE;
+  return MachStrMatch(smbios.sys_vendor,m->sys_vendor) &&
+	MachStrMatch(smbios.sys_product,m->sys_product) &&
+	MachStrMatch(smbios.board_product,m->board_product);
+}
+
+public CHwDev *MachNeedDev(CMachNeed *n)
+{//The device that fills this need, or NULL.
+  CHwDev *hd=drvrs.dev_head.next;
+  while (hd!=&drvrs.dev_head) {
+    if (n->kind && DrvrMatchTest(n->kind,n->val,n->mask,NULL,hd) ||
+	  n->id && DrvrMatchTest(DMK_HWID,0,0,n->id,hd))
+      return hd;
+    hd=hd->next;
+  }
+  return NULL;
+}
+
+#include "/Drivers/Machines/Generic"
+#include "/Drivers/Machines/VirtualBox"
+#include "/Drivers/Machines/QEMU"
+#include "/Drivers/Machines/Chromebook3180"
+
+U0 MachinesReg()
+{//Every known machine.
+  MachGenericReg;
+  MachVirtualBoxReg;
+  MachQEMUReg;
+  MachChromebook3180Reg;
+}
+
+public CMachine *MachineDetect()
+{//The profile for this machine: the first one, highest prio first, whose
+//SMBIOS strings match. The generic PC profile matches anything.
+  CMachine *m;
+  if (!machines.inited)
+    MachinesReg;
+  m=machines.head.next;
+  while (m!=&machines.head) {
+    if (MachineMatches(m))
+      return m;
+    m=m->next;
+  }
+  return NULL;
+}
+
+public CMachine *MachineFind(U8 *name)
+{//Profile by name, like "Dell Chromebook 3180".
+  CMachine *m;
+  if (!machines.inited)
+    MachinesReg;
+  m=machines.head.next;
+  while (m!=&machines.head) {
+    if (!StrICmp(m->name,name))
+      return m;
+    m=m->next;
+  }
+  return NULL;
+}
+
+public U0 MachineLst()
+{//The known machine profiles.
+  CMachine *m;
+  if (!machines.inited)
+    MachinesReg;
+  m=machines.head.next;
+  while (m!=&machines.head) {
+    "%-22s %s\n",m->name,m->desc;
+    m=m->next;
+  }
+}
+
+public U0 MachineRep(CMachine *m=NULL)
+{//A machine profile: each device it lists, if it was found and which
+//driver serves it.
+  I64 i;
+  CMachNeed *n;
+  CHwDev *hd;
+  if (!m && !(m=hw_info.mach)) {
+    "No machine profile.\n";
+    return;
+  }
+  "$$PURPLE$$Machine profile$$FG$$: %s\n",m->name;
+  if (m->desc)
+    "%s\n",m->desc;
+  for (i=0;i<m->need_cnt;i++) {
+    n=&m->need[i];
+    "  %-34ts ",n->what;
+    if (hd=MachNeedDev(n)) {
+      if (hd->state==HWS_BOUND)
+	"$$GREEN$$%s$$FG$$",hd->drvr->name;
+      else if (n->drvr_name)
+	"$$RED$$needs %s$$FG$$",n->drvr_name;
+      else
+	"$$RED$$no driver$$FG$$";
+    } else
+      "not found";
+    if (n->note)
+      "\n    %s",n->note;
+    '\n';
+  }
+}

@@ -28,3 +28,8 @@ Bool RAMDskWBlks(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt)
   MemCpy(bd->RAM_dsk+blk<<BLK_SIZE_BITS,buf,cnt<<BLK_SIZE_BITS);
   return TRUE;
 }
+
+U0 RAMDskDrvrReg()
+{//No device to match: RAM drives are made by mounting A or B.
+  DrvrNew("ram-disk","RAM disk (drives A, B)",DRVT_STORAGE,NULL);
+}

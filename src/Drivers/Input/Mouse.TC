@@ -360,3 +360,12 @@ U0 KbdMsInit()
   ms_hard.pos.y=MsScrnHeight>>1;
   MemCpy(&ms_hard_last,&ms_hard,sizeof(CMsHardStateGlbls));
 }
+
+#ifndef ARCH_ARM64
+U0 Ps2MsDrvrReg()
+{//KMain spawns MsHardDrvrInstall, which resets and detects the mouse.
+  CDrvr *d=DrvrNew("ps2-mouse","PS/2 mouse on the 8042 aux port",
+	DRVT_INPUT,NULL,DRVRF_BOOT);
+  DrvrMatchAdd(d,DMK_HWID,,,"PNP0F13");
+}
+#endif

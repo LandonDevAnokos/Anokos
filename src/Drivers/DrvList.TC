@@ -1,0 +1,148 @@
+//The x86 kernel's drivers and devices, put together at boot by
+//$LK,"DrvrsInit",A="MN:DrvrsInit"$(). A new driver adds its registration call to
+//$LK,"DrvrsRegister",A="MN:DrvrsRegister"$(). See ::/Drivers/README.md.
+
+Bool DrvrBootInit(CHwDev *hd)
+{//For drivers whose device the kernel's own boot code starts.
+  no_warn hd;
+  return TRUE;
+}
+
+U0 DrvrsRegister()
+{//Every built-in driver.
+  CDrvr *d;
+  PciDrvrsReg;		//Bus/PCI
+  AtaDrvrReg;		//Storage/DskATAId
+  RAMDskDrvrReg;	//Storage/RAMDsk
+  RedSeaDrvrReg;	//FileSys/FileSysRedSea
+  FAT32DrvrReg;		//FileSys/FileSysFAT
+  Ps2KbdDrvrReg;	//Input/Keyboard
+  Ps2MsDrvrReg;		//Input/Mouse
+  DisplayDrvrsReg;	//Video/Display
+  TimerDrvrsReg;	//Timer/Timers
+  CmosRtcDrvrReg;	//Timer/RtcCmos
+  AcpiPmDrvrReg;	//Power/Power
+//Interrupt controllers the kernel drives itself (KInts.TC, MultiProc.TC).
+  d=DrvrNew("pic-8259","8259 PICs: IRQs 0-15",DRVT_INTCTRL,&DrvrBootInit,
+	DRVRF_BOOT);
+  DrvrMatchAdd(d,DMK_HWID,,,"PNP0000");
+  d=DrvrNew("lapic","Local APIC: timer IPIs and starting the other cores",
+	DRVT_INTCTRL,&DrvrBootInit,DRVRF_BOOT);
+  DrvrMatchAdd(d,DMK_HWID,,,"LAPIC");
+}
+
+U0 HwPciDevsAdd()
+{//One device per PCI function.
+  CPCIDev *p=dev.pci_head.next;
+  CHwDev *hd,*parent;
+  I64 i;
+  while (p!=&dev.pci_head) {
+    if (p->parent)
+      parent=p->parent->hw_dev;
+    else
+      parent=NULL;
+    hd=HwDevAdd(PciClassName(p->base_code,p->sub_code,p->prog_if),
+	  HWB_PCI,NULL,parent);
+    hd->pci=p;
+    p->hw_dev=hd;
+    if (p->int_pin && p->int_line!=0xFF)
+      hd->irq=p->int_line;
+    for (i=0;i<PCI_BARS_NUM;i++) {
+      if (p->bar_type[i]==PCIBT_IO && !hd->io_base)
+	hd->io_base=p->bar[i];
+      else if (p->bar_type[i]&0x7F>=PCIBT_MEM32 && !hd->mmio_base) {
+	hd->mmio_base=p->bar[i];
+	hd->mmio_size=p->bar_size[i];
+      }
+    }
+    p=p->next;
+  }
+}
+
+I64 HwPciClassCnt(I64 class_sub)
+{//How many PCI functions have this class and subclass (prog_if any).
+  CPCIDev *p=dev.pci_head.next;
+  I64 res=0;
+  while (p!=&dev.pci_head) {
+    if (p->base_code<<8|p->sub_code==class_sub)
+      res++;
+    p=p->next;
+  }
+  return res;
+}
+
+Bool HwComPortThere(I64 base)
+{//A 16550 UART answers on its scratch register.
+  OutU8(base+7,0x5A);
+  if (InU8(base+7)!=0x5A)
+    return FALSE;
+  OutU8(base+7,0xA5);
+  return InU8(base+7)==0xA5;
+}
+
+CHwDev *HwLegacyDevAdd(U8 *name,U8 *id,I64 io_base,I64 io_base2=0,I64 irq=-1,
+	I64 bus=HWB_LEGACY)
+{
+  CHwDev *hd=HwDevAdd(name,bus,id);
+  hd->io_base=io_base;
+  hd->io_base2=io_base2;
+  hd->irq=irq;
+  return hd;
+}
+
+U0 HwLegacyDevsAdd()
+{//The fixed PC devices, and what the ACPI tables list.
+  CHwDev *hd;
+  HwLegacyDevAdd("8259 PICs","PNP0000",0x20,0xA0);
+  HwLegacyDevAdd("8254 PIT","PNP0100",0x40,0,0);
+  if (!Bt(&acpi.boot_arch,ACPI_BOOTf_NO_CMOS_RTC))
+    HwLegacyDevAdd("CMOS real-time clock","PNP0B00",0x70,0,8);
+  if (hw_info.i8042) {
+    HwLegacyDevAdd("PS/2 keyboard port","PNP0303",0x60,0x64,1);
+    HwLegacyDevAdd("PS/2 mouse port","PNP0F13",0x60,0x64,12);
+  }
+  if (!HwPciClassCnt(0x0101)) {
+//No PCI IDE controller: ATARep() tries the legacy ports, so list them.
+    HwLegacyDevAdd("IDE channel 0","PNP0600",0x1F0,0x3F6,14);
+    HwLegacyDevAdd("IDE channel 1","PNP0600",0x170,0x376,15);
+  }
+  if (!HwPciClassCnt(0x0300) && !Bt(&acpi.boot_arch,ACPI_BOOTf_NO_VGA))
+    HwLegacyDevAdd("Display","PNP0900",0x3C0);
+  if (HwComPortThere(0x3F8))
+    HwLegacyDevAdd("Serial port COM1","PNP0501",0x3F8,0,4);
+  if (HwComPortThere(0x2F8))
+    HwLegacyDevAdd("Serial port COM2","PNP0501",0x2F8,0,3);
+  hd=HwLegacyDevAdd("Local APIC","LAPIC",0,0,-1,HWB_ACPI);
+  if (acpi.lapic_base)
+    hd->mmio_base=acpi.lapic_base;
+  else
+    hd->mmio_base=LAPIC_BASE;
+  if (acpi.ioapic_cnt) {
+    hd=HwLegacyDevAdd("I/O APIC","PNP0003",0,0,-1,HWB_ACPI);
+    hd->mmio_base=acpi.ioapic_base;
+  }
+  if (acpi.hpet || cnts.HPET_freq) {
+    hd=HwLegacyDevAdd("HPET","PNP0103",0,0,-1,HWB_ACPI);
+    if (acpi.hpet_base)
+      hd->mmio_base=acpi.hpet_base;
+    else
+      hd->mmio_base=HPET_GCAP_ID;
+  }
+  if (acpi.fadt)
+    HwLegacyDevAdd("ACPI power management","ACPI-PM",
+	  acpi.pm1a_cnt,acpi.pm1b_cnt,acpi.sci_irq,HWB_ACPI);
+}
+
+public U0 DrvrsInit()
+{//Register the drivers, list the devices and bind them. KMain calls it
+//after $LK,"HwDetect",A="MN:HwDetect"$, before the drives are mounted.
+  I64 bound;
+  DrvrsRegister;
+  HwPciDevsAdd;
+  HwLegacyDevsAdd;
+  bound=DrvrsBind;
+  "Devices: %d found, %d with drivers",drvrs.dev_cnt,bound;
+  if (hw_info.mach)
+    ", machine: %s",hw_info.mach->name;
+  '\n';
+}

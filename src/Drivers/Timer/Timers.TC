@@ -12,12 +12,18 @@ U0 TimersInit()
   OutU8(0x40,SYS_TIMER0_PERIOD>>8);
 
   //High Precision Event Timer
-  if (PCIReadU16(0,31,0,0)==0x8086) {//Intel?
-//D31 F0, cfg 0xF0=RCBA of PCI-LPC Bridge
-    _d=PCIReadU32(0,31,0,0xF0)(U8 *)&~0x3FFF+0x3404; //HPET cfg
-//7	enable
-    //1:0 HPET is at 0xFED00000,0xFED01000, 0xFED02000 or 0xFED03000.
-    *_d=*_d&3|0x80;
+//Firmware that lists the HPET in ACPI has turned it on. Otherwise try the
+//Intel ICH/PCH way: D31 F0 is the LPC bridge, cfg 0xF0=RCBA, and RCBA+0x3404
+//is the HPET config (bit 7 enable; bits 1:0 HPET at 0xFED00000,0xFED01000,
+//0xFED02000 or 0xFED03000). TempleOS did this on every Intel machine, through
+//a cacheable pointer, without checking that D31 F0 is an LPC bridge.
+  if (!acpi.hpet && PCIReadU16(0,31,0,PCIR_VENDOR)==0x8086 &&
+	PCIReadU8(0,31,0,PCIR_BASE_CODE)==6 && PCIReadU8(0,31,0,PCIR_SUB_CODE)==1) {
+    i=PCIReadU32(0,31,0,0xF0)&~0x3FFF;
+    if (0<i<0xFFFFC000 && dev.uncached_alias) {
+      _d=dev.uncached_alias+i+0x3404;
+      *_d=*_d&3|0x80;
+    }
   }
 
   _q=dev.uncached_alias+HPET_GCAP_ID;
@@ -35,3 +41,19 @@ U0 TimersInit()
   }
 }
 
+
+Bool TimerDrvrInit(CHwDev *hd)
+{//TimersInit() set them up already.
+  no_warn hd;
+  return TRUE;
+}
+
+U0 TimerDrvrsReg()
+{
+  CDrvr *d;
+  d=DrvrNew("pit","8253/8254 PIT: the 1000 Hz jiffy interrupt",
+	DRVT_TIMER,&TimerDrvrInit,DRVRF_BOOT);
+  DrvrMatchAdd(d,DMK_HWID,,,"PNP0100");
+  d=DrvrNew("hpet","HPET: precise time",DRVT_TIMER,&TimerDrvrInit,DRVRF_BOOT);
+  DrvrMatchAdd(d,DMK_HWID,,,"PNP0103");
+}
