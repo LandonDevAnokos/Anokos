@@ -532,6 +532,10 @@ def A64IntCond(code, is_unsigned):
 
 def A64FloatCond(code):
     """Conditions after FCMP that are false for NaNs."""
+    if code in (IC_EQU_EQU, IC_BR_EQU_EQU):
+        return A64C_EQ
+    if code in (IC_NOT_EQU, IC_BR_NOT_EQU):
+        return A64C_NE
     if code in (IC_LESS, IC_BR_LESS):
         return A64C_MI
     if code in (IC_GREATER_EQU, IC_BR_GREATER_EQU):
@@ -590,7 +594,9 @@ def A64CmpBranch(has_res, is_float):
 
 
 def A64TestBranch(v, nz):
-    A64I(A64Cbz(v, A64LabelOff(a64.tmpi.ic_data), nz))
+    """A chain's pushing compare (a<b<c, F64) lands on the label's pop."""
+    adj = 4 if a64.tmpi.ic_flags & ICF_PUSH_CMP else 8
+    A64I(A64Cbz(v, A64LabelOff(a64.tmpi.ic_data, adj), nz))
 
 
 def A64AndBranch(nz):
@@ -1036,7 +1042,7 @@ def A64Ic(reg_offsets):
         A64Res(A64_T2)
 
     elif code in (IC_EQU_EQU, IC_NOT_EQU):
-        A64Compare(False)
+        A64Compare(bool(tmpi.ic_flags & ICF_USE_F64) and not (tmpi.ic_flags & ICF_USE_INT))
     elif code in (IC_LESS, IC_GREATER_EQU, IC_GREATER, IC_LESS_EQU):
         A64Compare(not (tmpi.ic_flags & ICF_USE_INT))
     elif code in (IC_AND_AND, IC_OR_OR, IC_XOR_XOR):

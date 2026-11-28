@@ -565,10 +565,16 @@ cc->pass==10 is final pass, code is placed into buf.
 	    ICFSub(cc,tmpi,buf,rip2);
 	  break;
 	case IC_EQU_EQU:
-	  ICCmp(tmpi,0x75,0x75,rip2);
+	  if (tmpi->ic_flags&ICF_USE_F64 && !(tmpi->ic_flags&ICF_USE_INT))
+	    ICFCmpEqu(tmpi,FALSE,rip2);
+	  else
+	    ICCmp(tmpi,0x75,0x75,rip2);
 	  break;
 	case IC_NOT_EQU:
-	  ICCmp(tmpi,0x74,0x74,rip2);
+	  if (tmpi->ic_flags&ICF_USE_F64 && !(tmpi->ic_flags&ICF_USE_INT))
+	    ICFCmpEqu(tmpi,TRUE,rip2);
+	  else
+	    ICCmp(tmpi,0x74,0x74,rip2);
 	  break;
 	case IC_LESS:
 	  if (tmpi->ic_flags&ICF_USE_INT)

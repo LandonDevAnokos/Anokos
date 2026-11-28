@@ -168,7 +168,7 @@ I64 COCFloatConstFind(CCmpCtrl *cc,F64 d)
   while (cm!=&cc->coc.coc_next_misc) {
     if (cm->type==CMT_FLOAT_CONSTS) {
       for (i=0;i<cm->num_consts;i++)
-	if (cm->float_consts[i]==d)
+	if (cm->float_consts[i](I64)==d(I64)) //Same bits: -0.0 isn't 0.0
 	  return cm->addr+i*sizeof(F64);
       if (cm->num_consts<CM_CONSTS_NUM)  {
 	cm->float_consts[cm->num_consts++]=d;

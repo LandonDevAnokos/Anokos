@@ -70,10 +70,46 @@ Bool SCSendFile(U8 *filename,U8 *tag)
   return TRUE;
 }
 
-I64 sc_errs=-1,sc_arm_errs=-1;
+I64 SCFCmp(F64 *p)
+{//Regression test: F64 compares with 0.0, value and branch forms.
+  I64 r=0;
+  F64 v=*p;
+  if (*p==0.0) r|=1;
+  if (*p!=0.0) r|=2;
+  if (*p<0.0) r|=4;
+  if (*p<=0.0) r|=8;
+  if (*p>0.0) r|=16;
+  if (*p>=0.0) r|=32;
+  r|=(v==0.0)<<6|(v!=0.0)<<7|(0.0>v)<<8|(0.0>=v)<<9|(0.0<v)<<10|(0.0<=v)<<11;
+  if (!(v<0.0)) r|=1<<12;
+  return r;
+}
+
+I64 SCFCmp2(F64 a,F64 b)
+{//NaN-safe compares of two F64s.
+  I64 r=0;
+  if (a<b) r|=1;
+  if (a<=b) r|=2;
+  if (a>b) r|=4;
+  if (a>=b) r|=8;
+  if (a==b) r|=16;
+  if (a!=b) r|=32;
+  return r;
+}
+
+I64 sc_errs=-1,sc_arm_errs=-1,sc_nan_bits=0x7FF8000000000000,
+	sc_nnan_bits=0xFFF8000000000000;
+F64 sc_f[6];
+sc_f[0]=-0.0;  sc_f[1]=0.0; sc_f[2]=1.0; sc_f[3]=-1.0;
+sc_f[4]=sc_nan_bits(F64); sc_f[5]=sc_nnan_bits(F64);
 SCSerInit;
 KeyDevAdd(&SCMirrorPutKey,&SCMirrorPutS,0x10000000,FALSE);
 SCSerPrint("\n@@SELFCHECK START\n");
+SCSerPrint("\n@@FCMP %d %d %d %d %d %d %d %d %d %d\n",
+      SCFCmp(&sc_f[0]),SCFCmp(&sc_f[1]),SCFCmp(&sc_f[2]),
+      SCFCmp(&sc_f[3]),SCFCmp(&sc_f[4]),SCFCmp(&sc_f[5]),
+      SCFCmp2(sc_f[4],sc_f[2]),SCFCmp2(sc_f[2],sc_f[4]),
+      SCFCmp2(sc_f[0],sc_f[1]),SCFCmp2(sc_f[3],sc_f[2]));
 try {
   DelTree("B:/Kernel");
   DelTree("B:/Compiler");

@@ -422,9 +422,14 @@ def _h_sub(tmpi, g):
 
 def _cmp(us, s, tpl):
     """IC_LESS & co: integer ICCmp or F64 ICFCmp template.  tpl None means
-    integer only (EQU_EQU, NOT_EQU)."""
+    EQU_EQU/NOT_EQU: ICFCmpEqu for F64."""
     def h(tmpi, g):
-        if tpl is None or tmpi.ic_flags & ICF_USE_INT:
+        if tpl is None:
+            if tmpi.ic_flags & ICF_USE_F64 and not (tmpi.ic_flags & ICF_USE_INT):
+                ICFCmpEqu(tmpi, us == 0x74, g.rip2)
+            else:
+                ICCmp(tmpi, us, s, g.rip2)
+        elif tmpi.ic_flags & ICF_USE_INT:
             ICCmp(tmpi, us, s, g.rip2)
         else:
             ICFCmp(g.cc, tmpi, tpl, g.rip2)

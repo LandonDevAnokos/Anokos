@@ -426,10 +426,14 @@ def OptPass012(cc):
             i = OptFixupBinaryOp1(tmpi, tmpi1, tmpi2, is_unsigned)
             if code == IC_EQU_EQU or code == IC_NOT_EQU:
                 if i:
-                    if code == IC_EQU_EQU:
-                        tmpi.ic_data = 1 if tmpi1.ic_data == tmpi2.ic_data else 0
+                    if i == FBO1_F64:
+                        a, b = _F(tmpi1.ic_data), _F(tmpi2.ic_data)
                     else:
-                        tmpi.ic_data = 1 if tmpi1.ic_data != tmpi2.ic_data else 0
+                        a, b = tmpi1.ic_data, tmpi2.ic_data
+                    if code == IC_EQU_EQU:
+                        tmpi.ic_data = 1 if a == b else 0
+                    else:
+                        tmpi.ic_data = 1 if a != b else 0
                     tmpi.ic_code = IC_IMM_I64
                 elif tmpi.ic_class.raw_type == RT_F64:
                     tmpi.ic_flags |= ICF_USE_F64

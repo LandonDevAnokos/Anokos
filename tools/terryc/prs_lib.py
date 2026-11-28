@@ -5,6 +5,8 @@ code-control stack (COCPush/COCPop/COCAppend), misc data, and COCCompile,
 which runs the optimizer passes and the back end over one function or
 statement.
 """
+import struct
+
 from consts import *  # noqa: F401,F403
 from structs import *  # noqa: F401,F403
 from rt import *  # noqa: F401,F403
@@ -158,6 +160,10 @@ def COCGoToLabelFind(cc, name):
     return None
 
 
+def _bits(d):
+    return struct.unpack("<q", struct.pack("<d", d))[0]
+
+
 def COCFloatConstFind(cc, d):
     """Address (misc-relative, see OptPass789A) of an F64 constant slot.
     Returns the CCodeMisc and index as cm.addr+i*8 once addresses are set;
@@ -166,7 +172,7 @@ def COCFloatConstFind(cc, d):
     while cm is not cc.coc.misc:
         if cm.type == CMT_FLOAT_CONSTS:
             for i in range(cm.num_consts):
-                if cm.float_consts[i] == d:
+                if _bits(cm.float_consts[i]) == _bits(d):   # same bits: -0.0 isn't 0.0
                     return cm.addr + i * 8
             if cm.num_consts < CM_CONSTS_NUM:
                 i = cm.num_consts

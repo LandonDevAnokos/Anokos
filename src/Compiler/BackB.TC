@@ -665,8 +665,12 @@ U0 ICTestAndBranch(CIntermediateCode *tmpi,I64 rip,I64 is,U8 *buf,I64 rip2)
   short_jmp=ToBool(tmpi->ic_flags&ICF_SHORT_JMP);
   if (!buf && lb->addr!=INVALID_PTR) {
     i=lb->addr-(rip+2);
-    if (lb->flags&CMF_POP_CMP)
-      i+=8;
+    if (lb->flags&CMF_POP_CMP) {
+      if (tmpi->ic_flags&ICF_PUSH_CMP)
+	i+=4;
+      else
+	i+=8;
+    }
     if (I8_MIN<=i<=I8_MAX)
       short_jmp=TRUE;
   }
@@ -674,14 +678,22 @@ U0 ICTestAndBranch(CIntermediateCode *tmpi,I64 rip,I64 is,U8 *buf,I64 rip2)
   if (short_jmp) {
     tmpi->ic_flags|=ICF_SHORT_JMP;
     i=lb->addr-(rip+2);
-    if (lb->flags&CMF_POP_CMP)
-      i+=8;
+    if (lb->flags&CMF_POP_CMP) {
+      if (tmpi->ic_flags&ICF_PUSH_CMP)
+	i+=4;
+      else
+	i+=8;
+    }
     ICU16(tmpi,i<<8+is.u8[2]);
   } else {
     tmpi->ic_flags&=~ICF_SHORT_JMP;
     i=lb->addr-(rip+6);
-    if (lb->flags&CMF_POP_CMP)
-      i+=8;
+    if (lb->flags&CMF_POP_CMP) {
+      if (tmpi->ic_flags&ICF_PUSH_CMP)
+	i+=4;
+      else
+	i+=8;
+    }
     ICU16(tmpi,is.u16[0]);
     ICU32(tmpi,i);
   }
