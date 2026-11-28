@@ -1,0 +1,766 @@
+//Anokos UEFI loader, /EFI/BOOT/BOOTX64.EFI on the EFI system partition.
+//tools/build_iso.py compiles $LK,"BootEFI.PRJ",A="FI:::/Boot/BootEFI.PRJ"$ with terryc and tools/mkefi.py
+//wraps the BIN file in a PE32+ EFI application. See $LK,"Boot.TH",A="FI:::/Boot/Boot.TH"$.
+//
+//1. $LK,"EFI_ENTRY",A="MN:EFI_ENTRY"$: TerryC code uses 32-bit absolute addresses, so the module
+//   copies itself below 2 GiB, applies its patch table and calls $LK,"EfiMain",A="MN:EfiMain"$.
+//2. Finds the disk it was loaded from (the parent of the EFI system
+//   partition or El Torito image) and reads the $LK,"CBootDiskDesc",A="MN:CBootDiskDesc"$.
+//3. Reads image blocks [0,ramdsk_blks), the RedSea file system with the
+//   system files, into memory above 16 MiB: the RAM disk. Anokos needs no
+//   driver for the boot device (USB, SATA, NVMe, eMMC, CD).
+//4. Picks a GOP mode (the monitor's native size from EDID, else the
+//   largest up to 1920x1080, 32-bit BGRX), and finds ACPI and SMBIOS.
+//5. ExitBootServices(), turns the UEFI memory map into E820 entries,
+//   copies the kernel to BOOT_RAM_BASE, fills in its $LK,"CKernel",A="MN:CKernel"$ boot
+//   information and jumps to $LK,"CORE0_64BIT_INIT",A="MN:CORE0_64BIT_INIT"$.
+//
+//The module is self-contained: it can't call kernel functions.
+
+asm {
+USE64
+//TerryC passes arguments on the stack and callees keep RSI, RDI and
+//R10-R15. UEFI uses the Microsoft x64 convention: RCX, RDX, R8, R9, then
+//the stack above 32 bytes of shadow space, RSP 16-byte aligned at the
+//CALL, and callees keep RBX, RBP, RSI, RDI and R12-R15.
+_EFI_CALL::	//I64 EfiCall(U8 *fn,I64 a1,..,I64 a6)
+	PUSH	RBP
+	MOV	RBP,RSP
+	PUSH	RSI
+	PUSH	RDI
+	PUSH	R10
+	PUSH	R11
+	PUSH	RBX
+	MOV	RBX,RSP
+	AND	RSP,-16
+	SUB	RSP,48
+	MOV	RAX,U64 SF_ARG6[RBP]
+	MOV	U64 32[RSP],RAX
+	MOV	RAX,U64 SF_ARG7[RBP]
+	MOV	U64 40[RSP],RAX
+	MOV	RCX,U64 SF_ARG2[RBP]
+	MOV	RDX,U64 SF_ARG3[RBP]
+	MOV	R8,U64 SF_ARG4[RBP]
+	MOV	R9,U64 SF_ARG5[RBP]
+	MOV	RAX,U64 SF_ARG1[RBP]
+	CALL	RAX
+	MOV	RSP,RBX
+	POP	RBX
+	POP	R11
+	POP	R10
+	POP	RDI
+	POP	RSI
+	POP	RBP
+	RET1	56
+
+_EFI_OUT_U8::	//U0 EfiOutU8(I64 port,I64 val)
+	PUSH	RBP
+	MOV	RBP,RSP
+	MOV	RDX,U64 SF_ARG1[RBP]
+	MOV	RAX,U64 SF_ARG2[RBP]
+	OUT	DX,AL
+	POP	RBP
+	RET1	16
+
+_EFI_IN_U8::	//I64 EfiInU8(I64 port)
+	PUSH	RBP
+	MOV	RBP,RSP
+	MOV	RDX,U64 SF_ARG1[RBP]
+	XOR	EAX,EAX
+	IN	AL,DX
+	POP	RBP
+	RET1	8
+
+_EFI_MEM_CPY::	//U0 EfiMemCpy(U8 *dst,U8 *src,I64 cnt)
+	PUSH	RBP
+	MOV	RBP,RSP
+	PUSH	RSI
+	PUSH	RDI
+	CLD
+	MOV	RDI,U64 SF_ARG1[RBP]
+	MOV	RSI,U64 SF_ARG2[RBP]
+	MOV	RCX,U64 SF_ARG3[RBP]
+	REP_MOVSB
+	POP	RDI
+	POP	RSI
+	POP	RBP
+	RET1	24
+
+_EFI_MEM_SET::	//U0 EfiMemSet(U8 *dst,I64 val,I64 cnt)
+	PUSH	RBP
+	MOV	RBP,RSP
+	PUSH	RDI
+	CLD
+	MOV	RDI,U64 SF_ARG1[RBP]
+	MOV	RAX,U64 SF_ARG2[RBP]
+	MOV	RCX,U64 SF_ARG3[RBP]
+	REP_STOSB
+	POP	RDI
+	POP	RBP
+	RET1	24
+
+_EFI_JMP_KERNEL::	//U0 EfiJmpKernel(U8 *entry), doesn't return
+	MOV	RAX,U64 8[RSP]
+	CLI
+	JMP	RAX
+}
+
+_extern _EFI_CALL I64 EfiCall(U8 *fn,I64 a1=0,I64 a2=0,I64 a3=0,I64 a4=0,
+	I64 a5=0,I64 a6=0);
+_extern _EFI_OUT_U8 U0 EfiOutU8(I64 port,I64 val);
+_extern _EFI_IN_U8 I64 EfiInU8(I64 port);
+_extern _EFI_MEM_CPY U0 EfiMemCpy(U8 *dst,U8 *src,I64 cnt);
+_extern _EFI_MEM_SET U0 EfiMemSet(U8 *dst,I64 val,I64 cnt);
+_extern _EFI_JMP_KERNEL U0 EfiJmpKernel(U8 *entry);
+
+#define EFI_E820_MAX	512	//Entries before sorting and merging
+#define EFI_READ_CHUNK	0x400000
+#define EFI_COM1	0x3F8
+
+U8 *efi_image=NULL,*efi_st=NULL,*efi_bs=NULL,*efi_con_out=NULL,
+	*efi_bio=NULL;
+I64 efi_blk_size=0,efi_media_id=0;
+Bool efi_from_cd=FALSE;
+I64 efi_guid[2]={0,0};
+U16 efi_wbuf[256];
+U8 efi_dp_buf[1024];
+
+I64 EfiMin(I64 a,I64 b)
+{
+  if (a<b) return a;
+  return b;
+}
+
+I64 EfiMax(I64 a,I64 b)
+{
+  if (a>b) return a;
+  return b;
+}
+
+U8 *BsFn(I64 offset)
+{//A boot services function.
+  return *(efi_bs+offset)(U8 **);
+}
+
+I64 *Guid(I64 lo,I64 hi)
+{
+  efi_guid[0]=lo;
+  efi_guid[1]=hi;
+  return efi_guid;
+}
+
+U0 EfiPutChar(I64 ch)
+{//COM1, for logs of VMs. Firmware usually copies its console there, so
+//this is only used after ExitBootServices().
+  I64 i;
+  for (i=0;i<10000 && !(EfiInU8(EFI_COM1+5)&0x20);i++);
+  EfiOutU8(EFI_COM1,ch);
+}
+
+U0 EfiPuts(U8 *st)
+{//Print on the firmware's console and on COM1.
+  I64 n=0,ch;
+  while (ch=*st++) {
+    if (ch=='\n') {
+      efi_wbuf[n++]='\r';
+      if (!efi_con_out)
+	EfiPutChar('\r');
+    }
+    efi_wbuf[n++]=ch;
+    if (!efi_con_out)
+      EfiPutChar(ch);
+    if (n>=250 || !*st) {
+      efi_wbuf[n]=0;
+      if (efi_con_out)
+	EfiCall(*(efi_con_out+EFI_TXT_OUTPUT_STRING)(U8 **),efi_con_out,efi_wbuf);
+      n=0;
+    }
+  }
+}
+
+U0 EfiPutNum(I64 num,I64 base=10)
+{
+  U8 buf[24],*st=buf+23;
+  I64 d;
+  *st=0;
+  do {
+    d=num%base;
+    if (d<0) d=-d;
+    if (d<10)
+      *--st='0'+d;
+    else
+      *--st='A'+d-10;
+    num/=base;
+  } while (num);
+  if (base==16) {
+    *--st='x';
+    *--st='0';
+  }
+  EfiPuts(st);
+}
+
+U0 EfiHex(U8 *msg,I64 num)
+{
+  EfiPuts(msg);
+  EfiPutNum(num,16);
+}
+
+U0 EfiDec(U8 *msg,I64 num)
+{
+  EfiPuts(msg);
+  EfiPutNum(num,10);
+}
+
+U8 *EfiPagesAlloc(I64 size,I64 type=EFI_ALLOCATE_MAX_ADDRESS,
+	U8 *addr=0xFFFFFFFF)
+{//Pages below 4 GiB by default. Returns NULL if there's no room.
+  U8 *res=addr;
+  if (EfiCall(BsFn(EFI_BS_ALLOCATE_PAGES),type,EFI_LOADER_DATA,
+	(size+0xFFF)>>12,&res))
+    return NULL;
+  return res;
+}
+
+Bool EfiRead(U8 *buf,I64 byte_offset,I64 size)
+{//Read from the boot disk. Offset and size are multiples of its block size.
+  return !EfiCall(*(efi_bio+EFI_BIO_READ_BLOCKS)(U8 **),efi_bio,
+	efi_media_id,byte_offset/efi_blk_size,size,buf);
+}
+
+Bool EfiDiskSet(U8 *handle)
+{//Use this handle's Block I/O, if it's a whole disk with media.
+  U8 *bio,*media;
+  if (EfiCall(BsFn(EFI_BS_HANDLE_PROTOCOL),handle,
+	Guid(EFI_GUID_BLOCK_IO_LO,EFI_GUID_BLOCK_IO_HI),&bio))
+    return FALSE;
+  media=*(bio+EFI_BIO_MEDIA)(U8 **);
+  if (!media[EFI_MEDIA_PRESENT] || media[EFI_MEDIA_LOGICAL_PRT])
+    return FALSE;
+  efi_bio=bio;
+  efi_media_id=*(media+EFI_MEDIA_ID)(U32 *);
+  efi_blk_size=*(media+EFI_MEDIA_BLK_SIZE)(U32 *);
+  efi_from_cd=efi_blk_size==2048;
+  return 512<=efi_blk_size<=4096;
+}
+
+Bool EfiDescGood(CBootDiskDesc *d)
+{
+  return d->signature==BOOT_DESC_SIGNATURE && d->version==BOOT_DESC_VERSION;
+}
+
+Bool EfiDiskFindByPath()
+{//The loader came from a partition (or El Torito image) of the boot disk.
+//Take the partition node off its device path to get the disk.
+  U8 *li,*dp,*n,*last=NULL,*p,*handle;
+  I64 size;
+  if (EfiCall(BsFn(EFI_BS_HANDLE_PROTOCOL),efi_image,
+	Guid(EFI_GUID_LOADED_IMAGE_LO,EFI_GUID_LOADED_IMAGE_HI),&li))
+    return FALSE;
+  if (EfiCall(BsFn(EFI_BS_HANDLE_PROTOCOL),
+	*(li+EFI_LI_DEVICE_HANDLE)(U8 **),
+	Guid(EFI_GUID_DEVICE_PATH_LO,EFI_GUID_DEVICE_PATH_HI),&dp))
+    return FALSE;
+  n=dp;
+  while (n[0]!=EFI_DP_END) {
+    last=n;
+    n+=*(n+2)(U16 *);
+  }
+  size=n+4-dp;
+  if (!last || size>sizeof(efi_dp_buf) || last[0]!=EFI_DP_MEDIA ||
+	last[1]!=EFI_DP_MEDIA_HD && last[1]!=EFI_DP_MEDIA_CDROM)
+    return FALSE;
+  EfiMemCpy(efi_dp_buf,dp,size);
+  p=efi_dp_buf+(last-dp); //End node in place of the partition node
+  p[0]=EFI_DP_END;
+  p[1]=0xFF;
+  *(p+2)(U16 *)=4;
+  p=efi_dp_buf;
+  if (EfiCall(BsFn(EFI_BS_LOCATE_DEVICE_PATH),
+	Guid(EFI_GUID_BLOCK_IO_LO,EFI_GUID_BLOCK_IO_HI),&p,&handle) ||
+	p[0]!=EFI_DP_END)
+    return FALSE;
+  return EfiDiskSet(handle);
+}
+
+Bool EfiDiskFindByScan(CBootDiskDesc *buf)
+{//Fallback: the first whole disk with an Anokos boot descriptor.
+  U8 **handles;
+  I64 i,cnt;
+  if (EfiCall(BsFn(EFI_BS_LOCATE_HANDLE_BUFFER),EFI_LOCATE_BY_PROTOCOL,
+	Guid(EFI_GUID_BLOCK_IO_LO,EFI_GUID_BLOCK_IO_HI),NULL,&cnt,&handles))
+    return FALSE;
+  for (i=0;i<cnt;i++)
+    if (EfiDiskSet(handles[i]) && EfiRead(buf,0,4096) &&
+	  EfiDescGood(buf(U8 *)+BOOT_DESC_BLK*BLK_SIZE))
+      return TRUE;
+  efi_bio=NULL;
+  return FALSE;
+}
+
+U8 *EfiRAMDskAlloc(I64 size)
+{//Free memory at or above BOOT_RAMDSK_MIN_ADDR, below 4 GiB if possible.
+  U8 *map,*m,*res;
+  I64 map_size=0x10000,key,desc_size,desc_ver,lo,hi,pass;
+  CEfiMemDesc *d;
+  if (!(map=EfiPagesAlloc(map_size)))
+    return NULL;
+  if (EfiCall(BsFn(EFI_BS_GET_MEMORY_MAP),&map_size,map,&key,
+	&desc_size,&desc_ver))
+    return NULL;
+  size=(size+0x1FFFFF)&~0x1FFFFF;
+  for (pass=0;pass<2;pass++)
+    for (m=map;m<map+map_size;m+=desc_size) {
+      d=m;
+      if (d->type==EFI_CONVENTIONAL_MEMORY) {
+	lo=(EfiMax(d->phys_start,BOOT_RAMDSK_MIN_ADDR)+0x1FFFFF)&~0x1FFFFF;
+	hi=d->phys_start+d->pages<<12;
+	if (lo+size<=hi && (pass || lo+size<=0x100000000) &&
+	      (res=EfiPagesAlloc(size,EFI_ALLOCATE_ADDRESS,lo)))
+	  return res;
+      }
+    }
+  return NULL;
+}
+
+U0 EfiEdidPref(I64 *_w,I64 *_h)
+{//The monitor's native size from the first detailed timing of its EDID.
+  U8 **handles,*edid,*e;
+  I64 cnt,w,h;
+  *_w=*_h=0;
+  if (EfiCall(BsFn(EFI_BS_LOCATE_HANDLE_BUFFER),EFI_LOCATE_BY_PROTOCOL,
+	Guid(EFI_GUID_GOP_LO,EFI_GUID_GOP_HI),NULL,&cnt,&handles) || !cnt)
+    return;
+  if (EfiCall(BsFn(EFI_BS_HANDLE_PROTOCOL),handles[0],
+	Guid(EFI_GUID_EDID_ACTIVE_LO,EFI_GUID_EDID_ACTIVE_HI),&edid) &&
+	EfiCall(BsFn(EFI_BS_HANDLE_PROTOCOL),handles[0],
+	Guid(EFI_GUID_EDID_DISCOVERED_LO,EFI_GUID_EDID_DISCOVERED_HI),&edid))
+    return;
+  if (*(edid+EFI_EDID_SIZE)(U32 *)<128)
+    return;
+  e=*(edid+EFI_EDID_DATA)(U8 **);
+  if (*(e+4)(U32 *)!=0x00FFFFFF || !*(e+54)(U16 *))
+    return;
+  w=e[56]+(e[58]>>4)<<8;
+  h=e[59]+(e[61]>>4)<<8;
+  if (w && h) {
+    *_w=w;
+    *_h=h;
+  }
+}
+
+Bool EfiGopFmtGood(U8 *info)
+{//32-bit pixels laid out like a VBE 32-bit mode: 0x00RRGGBB.
+  I64 fmt=*(info+EFI_GOPI_PIXEL_FMT)(U32 *);
+  return fmt==EFI_PIXEL_BGRX || fmt==EFI_PIXEL_BIT_MASK &&
+	*(info+EFI_GOPI_RED_MASK)(U32 *)==0xFF0000 &&
+	*(info+EFI_GOPI_GREEN_MASK)(U32 *)==0xFF00 &&
+	*(info+EFI_GOPI_BLUE_MASK)(U32 *)==0xFF;
+}
+
+U0 EfiGopInit(CVbeBootInfo *vi)
+{//Pick and set a GOP mode, like $LK,"VBE_SET_MODE",A="MN:VBE_SET_MODE"$ does with VBE.
+  U8 *gop,*mode,*info;
+  I64 i,max,info_size,w,h,pw,ph,lim_w,lim_h,best=-1,best_w=0,best_h=0;
+  EfiMemSet(vi,0,sizeof(CVbeBootInfo));
+  if (EfiCall(BsFn(EFI_BS_LOCATE_PROTOCOL),
+	Guid(EFI_GUID_GOP_LO,EFI_GUID_GOP_HI),NULL,&gop)) {
+    EfiPuts("No UEFI graphics output (GOP).\n");
+    return;
+  }
+  EfiEdidPref(&pw,&ph);
+  vi->pref_width=pw;
+  vi->pref_height=ph;
+  if (pw) {
+    lim_w=pw;
+    lim_h=ph;
+  } else {
+    lim_w=VBE_DFT_MAX_WIDTH;
+    lim_h=VBE_DFT_MAX_HEIGHT;
+  }
+  mode=*(gop+EFI_GOP_MODE)(U8 **);
+  max=*(mode+EFI_GOPM_MAX_MODE)(U32 *);
+  for (i=0;i<max;i++)
+    if (!EfiCall(*(gop+EFI_GOP_QUERY_MODE)(U8 **),gop,i,&info_size,&info) &&
+	  EfiGopFmtGood(info)) {
+      w=*(info+EFI_GOPI_WIDTH)(U32 *);
+      h=*(info+EFI_GOPI_HEIGHT)(U32 *);
+      if (w<=lim_w && h<=lim_h && (w>best_w || w==best_w && h>best_h)) {
+	best=i;
+	best_w=w;
+	best_h=h;
+      }
+    }
+  if (best<0) {//None fits, keep the current mode if it's usable.
+    info=*(mode+EFI_GOPM_INFO)(U8 **);
+    if (!EfiGopFmtGood(info)) {
+      EfiPuts("No 32-bit GOP mode.\n");
+      return;
+    }
+  } else if (best!=*(mode+EFI_GOPM_MODE)(U32 *) &&
+	EfiCall(*(gop+EFI_GOP_SET_MODE)(U8 **),gop,best)) {
+    EfiPuts("GOP SetMode failed.\n");
+    return;
+  }
+  mode=*(gop+EFI_GOP_MODE)(U8 **);
+  info=*(mode+EFI_GOPM_INFO)(U8 **);
+  vi->mode=*(mode+EFI_GOPM_MODE)(U32 *);
+  vi->width=*(info+EFI_GOPI_WIDTH)(U32 *);
+  vi->height=*(info+EFI_GOPI_HEIGHT)(U32 *);
+  vi->pitch=*(info+EFI_GOPI_PITCH_PIXELS)(U32 *)*4;
+  vi->bpp=32;
+  vi->fb=*(mode+EFI_GOPM_FB_BASE)(U64 *);
+  vi->pad2=*(mode+EFI_GOPM_FB_BASE)(U64 *)>>32;
+}
+
+U0 EfiCfgTablesFind(U8 **_rsdp,U8 **_smbios)
+{//ACPI and SMBIOS from the configuration table.
+  U8 *t=*(efi_st+EFI_ST_CFG_TABLE)(U8 **),*v,*acpi1=NULL,*smbios3=NULL;
+  I64 i,n=*(efi_st+EFI_ST_NUM_TABLES)(I64 *),lo,hi;
+  *_rsdp=*_smbios=NULL;
+  for (i=0;i<n;i++,t+=EFI_CFG_TABLE_ENTRY_SIZE) {
+    lo=*t(I64 *);
+    hi=*(t+8)(I64 *);
+    v=*(t+16)(U8 **);
+    if (lo==EFI_GUID_ACPI20_LO && hi==EFI_GUID_ACPI20_HI)
+      *_rsdp=v;
+    else if (lo==EFI_GUID_ACPI10_LO && hi==EFI_GUID_ACPI10_HI)
+      acpi1=v;
+    else if (lo==EFI_GUID_SMBIOS_LO && hi==EFI_GUID_SMBIOS_HI)
+      *_smbios=v;
+    else if (lo==EFI_GUID_SMBIOS3_LO && hi==EFI_GUID_SMBIOS3_HI)
+      smbios3=v;
+  }
+  if (!*_rsdp)
+    *_rsdp=acpi1;
+  if (!*_smbios)
+    *_smbios=smbios3;
+}
+
+I64 EfiE820Type(I64 efi_type)
+{//0 means leave it out of the E820 map.
+  switch (efi_type) {
+    case EFI_LOADER_CODE:
+    case EFI_LOADER_DATA:
+    case EFI_BOOT_SERVICES_CODE:
+    case EFI_BOOT_SERVICES_DATA:
+    case EFI_CONVENTIONAL_MEMORY:
+      return 1;
+    case EFI_ACPI_RECLAIM_MEMORY:
+      return 3;
+    case EFI_ACPI_MEMORY_NVS:
+      return 4;
+    case EFI_UNUSABLE_MEMORY:
+      return 5;
+    case EFI_PERSISTENT_MEMORY:
+      return 7;
+    case EFI_MEMORY_MAPPED_IO:
+    case EFI_MEMORY_MAPPED_IO_PORT_SPACE:
+      return 0;
+    default:
+      return 2;
+  }
+}
+
+Bool EfiLowMemGood(U8 *map,I64 map_size,I64 desc_size,I64 lo,I64 hi)
+{//Is all of [lo,hi) free once boot services are gone?
+  CEfiMemDesc *d;
+  U8 *m;
+  I64 b,e,covered=lo;
+  Bool progress=TRUE;
+  while (covered<hi && progress) {
+    progress=FALSE;
+    for (m=map;m<map+map_size;m+=desc_size) {
+      d=m;
+      b=d->phys_start;
+      e=b+d->pages<<12;
+      if (b<=covered<e && EfiE820Type(d->type)==1) {
+	covered=e;
+	progress=TRUE;
+      }
+    }
+  }
+  return covered>=hi;
+}
+
+I64 EfiE820Make(U8 *map,I64 map_size,I64 desc_size,CMemE820 *tmp,
+	CKernel *k)
+{//Sort and merge the map into k->mem_E820. Returns the top address.
+  CEfiMemDesc *d;
+  CMemE820 t;
+  U8 *m;
+  I64 i,j,n=0,type,top=0,b,e,out;
+  for (m=map;m<map+map_size && n<EFI_E820_MAX;m+=desc_size) {
+    d=m;
+    if (type=EfiE820Type(d->type)) {
+      tmp[n].base=d->phys_start;
+      tmp[n].len=d->pages<<12;
+      tmp[n].type=type;
+      n++;
+    }
+  }
+  for (i=1;i<n;i++) //Insertion sort by base
+    for (j=i;j>0 && tmp[j-1].base>tmp[j].base;j--) {
+      EfiMemCpy(&t,&tmp[j],sizeof(CMemE820));
+      EfiMemCpy(&tmp[j],&tmp[j-1],sizeof(CMemE820));
+      EfiMemCpy(&tmp[j-1],&t,sizeof(CMemE820));
+    }
+  j=0;
+  for (i=0;i<n;i++) //Merge neighbors of the same type
+    if (j && tmp[j-1].type==tmp[i].type &&
+	  tmp[j-1].base(U8 *)+tmp[j-1].len==tmp[i].base)
+      tmp[j-1].len+=tmp[i].len;
+    else {
+      if (j!=i)
+	EfiMemCpy(&tmp[j],&tmp[i],sizeof(CMemE820));
+      j++;
+    }
+  n=j;
+  for (i=0;i<n;i++)
+    top=EfiMax(top,tmp[i].base(U8 *)+tmp[i].len);
+
+  EfiMemSet(k->mem_E820,0,sizeof(CMemE820)*MEM_E820_ENTRIES_NUM);
+  out=0; //One entry stays zero: the end of the table.
+  for (i=0;i<n && out<MEM_E820_ENTRIES_NUM-1;i++)
+    if (n<MEM_E820_ENTRIES_NUM || tmp[i].type==1) //Too many? Usable only.
+      EfiMemCpy(&k->mem_E820[out++],&tmp[i],sizeof(CMemE820));
+
+  b=0x100000; //E801: usable KiB from 1 MiB up, to 16 MiB, without a hole.
+  e=b;
+  for (i=0;i<n;i++)
+    if (tmp[i].type==1 && tmp[i].base(U8 *)<=e<tmp[i].base(U8 *)+tmp[i].len)
+      e=tmp[i].base(U8 *)+tmp[i].len;
+  e=EfiMin(e,SYS_16MEG_AREA_LIMIT);
+  k->mem_E801[0]=(e-b)>>10;
+  k->mem_E801[1]=0;
+  return top;
+}
+
+U0 EfiFail(U8 *msg)
+{
+  EfiPuts("\nAnokos: ");
+  EfiPuts(msg);
+  EfiPuts("\nReturning to the firmware in 10 seconds.\n");
+  EfiCall(BsFn(EFI_BS_STALL),10000000);
+}
+
+I64 EfiMain(U8 *image_handle,U8 *system_table)
+{//Called by $LK,"EFI_ENTRY",A="MN:EFI_ENTRY"$ once the module runs below 2 GiB.
+  CBootDiskDesc *desc;
+  CVbeBootInfo vi;
+  CKernel *k;
+  U8 *buf,*ramdsk,*rsdp,*smbios,*map,*e820_tmp;
+  I64 i,ramdsk_size,read_size,map_size,map_buf_size,key,desc_size,desc_ver,
+	kernel_size,top,status;
+
+  efi_image=image_handle;
+  efi_st=system_table;
+  efi_bs=*(efi_st+EFI_ST_BOOT_SERVICES)(U8 **);
+  efi_con_out=*(efi_st+EFI_ST_CON_OUT)(U8 **);
+  EfiCall(BsFn(EFI_BS_SET_WATCHDOG_TIMER),0,0,0,NULL);
+  EfiPuts("\nAnokos UEFI loader\n");
+
+//Keep the firmware's allocations out of the low memory the kernel uses
+//(the kernel at BOOT_RAM_BASE, its boot stack, the MP start-up page).
+  EfiPagesAlloc(MP_VECT_ADDR+0x1000-0x1000,EFI_ALLOCATE_ADDRESS,0x1000);
+
+  if (!(buf=EfiPagesAlloc(4096))) {
+    EfiFail("Out of memory.");
+    return EFI_ERROR_BIT|9;
+  }
+  desc=buf+BOOT_DESC_BLK*BLK_SIZE;
+  if (!EfiDiskFindByPath() || !EfiRead(buf,0,4096) || !EfiDescGood(desc)) {
+    EfiPuts("Looking for the Anokos disk...\n");
+    if (!EfiDiskFindByScan(buf)) {
+      EfiFail("Can't find the Anokos boot disk.");
+      return EFI_ERROR_BIT|14;
+    }
+  }
+  if (efi_from_cd)
+    EfiPuts("Booting from CD/DVD");
+  else
+    EfiPuts("Booting from disk/USB");
+  EfiDec(", block size ",efi_blk_size);
+  EfiPuts("\n");
+
+  kernel_size=desc->kernel_blks*BLK_SIZE;
+  if (BOOT_RAM_BASE+kernel_size>BOOT_DISK_KERNEL_LIMIT) {
+    EfiFail("Kernel too big.");
+    return EFI_ERROR_BIT|9;
+  }
+  ramdsk_size=desc->ramdsk_blks*BLK_SIZE;
+  read_size=(ramdsk_size+efi_blk_size-1)/efi_blk_size*efi_blk_size;
+  if (!(ramdsk=EfiRAMDskAlloc(read_size))) {
+    EfiFail("No room for the RAM disk.");
+    return EFI_ERROR_BIT|9;
+  }
+  EfiDec("Loading the system: ",ramdsk_size>>20);
+  EfiHex(" MiB to ",ramdsk);
+  EfiPuts(" ");
+  for (i=0;i<read_size;i+=EFI_READ_CHUNK) {
+    if (!EfiRead(ramdsk+i,i,EfiMin(EFI_READ_CHUNK,read_size-i))) {
+      EfiFail("Disk read error.");
+      return EFI_ERROR_BIT|7;
+    }
+    EfiPuts(".");
+  }
+  EfiPuts("\n");
+
+  EfiCfgTablesFind(&rsdp,&smbios);
+  EfiHex("ACPI RSDP ",rsdp);
+  EfiHex(", SMBIOS ",smbios);
+  EfiPuts("\n");
+
+  map_buf_size=0x20000;
+  if (!(map=EfiPagesAlloc(map_buf_size)) ||
+	!(e820_tmp=EfiPagesAlloc(EFI_E820_MAX*sizeof(CMemE820)))) {
+    EfiFail("Out of memory.");
+    return EFI_ERROR_BIT|9;
+  }
+
+  EfiGopInit(&vi);
+  if (vi.fb) {
+    EfiDec("Display ",vi.width);
+    EfiDec("x",vi.height);
+    EfiDec(", GOP mode ",vi.mode);
+    EfiHex(", framebuffer ",vi.fb);
+    EfiPuts("\n");
+  }
+  EfiPuts("Starting Anokos\n");
+
+  for (i=0;i<8;i++) {//The map changes if anything allocates in between.
+    map_size=map_buf_size;
+    status=EfiCall(BsFn(EFI_BS_GET_MEMORY_MAP),&map_size,map,&key,
+	  &desc_size,&desc_ver);
+    if (status) {
+      EfiFail("GetMemoryMap failed.");
+      return status;
+    }
+    if (!EfiCall(BsFn(EFI_BS_EXIT_BOOT_SERVICES),efi_image,key))
+      break;
+  }
+  if (i==8) {
+    EfiFail("ExitBootServices failed.");
+    return EFI_ERROR_BIT|1;
+  }
+
+//No firmware services from here: no printing on the console.
+  efi_con_out=NULL;
+  EfiPuts("Exited boot services\n");
+  if (!EfiLowMemGood(map,map_size,desc_size,0x1000,MP_VECT_ADDR+0x1000) ||
+	!EfiLowMemGood(map,map_size,desc_size,0x100000,0x400000))
+    EfiPuts("Warning: low memory isn't free\n");
+
+  k=BOOT_RAM_BASE;
+  EfiMemCpy(k,ramdsk+desc->kernel_blk*BLK_SIZE,kernel_size);
+  top=EfiE820Make(map,map_size,desc_size,e820_tmp,k);
+  top=EfiMax(top,0x100000000);
+  if (vi.fb)
+    top=EfiMax(top,vi.fb+vi.pad2<<32+vi.pitch*vi.height);
+  k->mem_physical_space=top;
+  if (efi_from_cd)
+    k->boot_src=BOOT_SRC_DVD;
+  else
+    k->boot_src=BOOT_SRC_HARDDRV;
+  k->boot_blk=0;
+  k->sys_pci_busses=256;
+  if (vi.fb)
+    k->sys_run_level=RLF_VBE;
+  else
+    k->sys_run_level=0;
+  EfiMemCpy(&k->sys_vbe_info,&vi,sizeof(CVbeBootInfo));
+  k->ramdsk_base=ramdsk;
+  k->ramdsk_size=ramdsk_size;
+  k->acpi_rsdp=rsdp;
+  k->smbios_entry=smbios;
+  k->boot_firmware=BOOT_FW_UEFI;
+  EfiHex("Kernel entry ",BOOT_RAM_BASE+sizeof(CBinFile)+k->boot_entry64);
+  EfiPuts("\n");
+  EfiJmpKernel(BOOT_RAM_BASE+sizeof(CBinFile)+k->boot_entry64);
+  return EFI_ERROR_BIT|1;
+}
+
+asm {
+USE64
+//PE entry point, called by the firmware with RCX=ImageHandle and
+//RDX=SystemTable (Microsoft x64). The firmware put this module anywhere,
+//maybe above 4 GiB, but TerryC code uses 32-bit absolute addresses. So
+//copy the BIN file (CBinFile header, code, patch table) to pages below
+//2 GiB, add the new base to each address in the patch table, like
+//$LK,"KStart32",A="FF:::/Kernel/KStart32.TC,Patch abs addresses"$ does for the kernel, and call EfiMain there. Until then
+//nothing here may use an absolute address: a label's value is still its
+//offset in the module.
+EFI_ENTRY::
+	PUSH	RBP
+	MOV	RBP,RSP
+	PUSH	RBX
+	PUSH	RSI
+	PUSH	RDI
+	PUSH	R12
+	PUSH	R13
+	PUSH	R14
+	PUSH	R15
+	CLD
+	MOV	R12,RCX
+	MOV	R13,RDX
+	CALL	EFI_ENTRY_RIP
+EFI_ENTRY_RIP:
+	POP	RBX
+	SUB	RBX,EFI_ENTRY_RIP		//RBX=start of the module's code
+	MOV	R14,U64 CBinFile.file_size-sizeof(CBinFile)[RBX]
+
+	PUSH	0x7FFFFFFF			//Max address
+	MOV	R9,RSP
+	MOV	R8,R14
+	ADD	R8,0xFFF
+	SHR	R8,12
+	MOV	EDX,EFI_LOADER_CODE
+	MOV	ECX,EFI_ALLOCATE_MAX_ADDRESS
+	MOV	RAX,U64 EFI_ST_BOOT_SERVICES[R13]
+	MOV	RAX,U64 EFI_BS_ALLOCATE_PAGES[RAX]
+	MOV	R15,RSP
+	AND	RSP,-16
+	SUB	RSP,32
+	CALL	RAX
+	MOV	RSP,R15
+	POP	RDI				//New place
+	TEST	RAX,RAX
+	JNZ	@@90
+
+	MOV	RSI,RBX
+	SUB	RSI,sizeof(CBinFile)
+	MOV	RCX,R14
+	PUSH	RDI
+	REP_MOVSB
+	POP	RDI
+
+	MOV	RDX,RDI
+	ADD	RDX,sizeof(CBinFile)		//New start of code
+	MOV	RSI,U64 CBinFile.patch_table_offset[RDI]
+	ADD	RSI,RDI
+	MOV	ECX,U32 CPatchTableAbsAddr.abs_addres_cnt[RSI]
+	ADD	RSI,CPatchTableAbsAddr.abs_addres
+	TEST	ECX,ECX
+	JZ	@@20
+@@10:	LODSD
+	MOV	R8,RAX
+	ADD	R8,RDX
+	ADD	U32 [R8],EDX
+	DEC	ECX
+	JNZ	@@10
+
+@@20:	MOV	EAX,&EfiMain
+	ADD	RAX,RDX
+	PUSH	R13
+	PUSH	R12
+	CALL	RAX
+
+@@90:	POP	R15
+	POP	R14
+	POP	R13
+	POP	R12
+	POP	RDI
+	POP	RSI
+	POP	RBX
+	POP	RBP
+	RET
+}

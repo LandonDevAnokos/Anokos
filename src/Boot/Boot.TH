@@ -1,0 +1,30 @@
+//Anokos boot disk layout. Shared by the BIOS disk loader $LK,"BootDisk",A="FI:::/Boot/BootDisk.TC"$,
+//the UEFI loader $LK,"BootEFI",A="FI:::/Boot/BootEFI.TC"$ and tools/build_iso.py, which writes the
+//image. See docs/manual/boot.md in the source repository.
+//
+//The image (Anokos.ISO and Anokos.img are the same bytes) in 512-byte blocks:
+//  0       MBR: BootDisk stage 1 and the partition table
+//  1..     BootDisk stage 2. Its first bytes are the $LK,"CBootDiskDesc",A="MN:CBootDiskDesc"$.
+//  64..87  ISO9660 descriptors, El Torito boot catalog, CD stage 1 (BootDVD)
+//  88..    RedSea file system with the system files (the boot drive)
+//  then    FAT EFI system partition with /EFI/BOOT/BOOTX64.EFI
+
+#define BOOT_DESC_SIGNATURE	'AnokosBD'
+#define BOOT_DESC_VERSION	1
+#define BOOT_DESC_BLK		1	//Byte 512 of the image
+#define BOOT_DISK_STAGE2_SEG	0x9000	//BootDisk stage 2 runs at 0x9000:0200
+#define BOOT_DISK_BOUNCE_SEG	0x8000	//BIOS disk reads land at 0x80000 first
+#define BOOT_DISK_CHUNK_BLKS	64	//32 KiB per INT 0x13 read
+#define BOOT_DISK_KERNEL_LIMIT	0x80000	//Kernel must end below the bounce buffer
+
+class CBootDiskDesc
+{//At byte 512 of the image: the start of BootDisk's second stage.
+  U8	jmp[4];
+  U64	signature;	//BOOT_DESC_SIGNATURE
+  U32	version,	//BOOT_DESC_VERSION
+	kernel_blk,	//0000Boot/0000Kernel.BIN.C, in 512-byte blocks
+	kernel_blks,
+	ramdsk_blks,	//The RAM disk is image blocks [0,ramdsk_blks)
+	ramdsk_addr,	//Where BootDisk puts it (BIOS). BootEFI picks its own.
+	drv_offset;	//First block of the RedSea file system
+};

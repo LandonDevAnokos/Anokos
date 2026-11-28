@@ -9,13 +9,18 @@
            hosts), with the Anokos compiler and kernel sources added (under
            TempleOS's .HC/.HH names); it compiles them and sends both
            binaries back over the VM's serial port.
-  stage 2  Build Anokos.ISO from src/ with the new compiler and kernel.
+  stage 2  Build Anokos.ISO from src/ with the new compiler and kernel, and
+           the boot loaders in src/Boot (BIOS disk MBR, UEFI BOOTX64.EFI,
+           compiled with terryc). The image is hybrid: Anokos.img holds the
+           same bytes, to write to a USB drive or disk.
 
 Usage (from the repository root):
   python tools/anokos_build.py kernel      # stage 1 (terryc; --compiler vm: QEMU or VirtualBox)
-  python tools/anokos_build.py iso         # stage 2
-  python tools/anokos_build.py all         # kernel + iso
+  python tools/anokos_build.py iso         # stage 2: build/Anokos.ISO
+  python tools/anokos_build.py image       # stage 2: build/Anokos.ISO and build/Anokos.img
+  python tools/anokos_build.py all         # kernel + image
   python tools/anokos_build.py run [iso]   # boot an ISO in the test VM and screenshot it
+  python tools/anokos_build.py run --firmware efi --medium img --vm AnokosEfi
   python tools/anokos_build.py arm64       # cross-compile the ARM64 kernel inside Anokos
   python tools/anokos_build.py run-arm64   # boot build/arm64/kernel8.img in qemu-system-aarch64
   python tools/anokos_build.py selfcheck   # in-OS compiler vs terryc, byte for byte
@@ -41,6 +46,11 @@ Options:
                  otherwise QEMU)
   --vm NAME      VirtualBox VM to use (created if missing, default AnokosBuild)
   --headless     `run`/`run-arm64` without a display window (QEMU)
+  --firmware     `run`: bios (default) or efi (VirtualBox EFI; QEMU needs --ovmf)
+  --medium       `run`: iso (CD drive, default) or img (hard disk)
+  --disk-ctl     `run --medium img` (VirtualBox): sata (default), ide or usb
+  --keys         `run`: after --wait seconds type this (a CR is Enter), wait
+                 --wait2 seconds and take the screenshot (VirtualBox)
   --board NAME   `run-arm64` machine: virt (default), rpi3 or rpi4
   --timeout SEC  stage-1 time limit (default 900)
 """
@@ -59,9 +69,12 @@ SRC = os.path.join(ROOT, "src")
 BUILD = os.path.join(ROOT, "build")
 REF_ISO = os.path.join(ROOT, "TempleOS", "TempleOS.ISO")
 KERNEL_REL = os.path.join("0000Boot", "0000Kernel.BIN.C")
+BOOT_DIR = os.path.join(BUILD, "boot")
+RAMDSK_SLACK_BLKS = 8192   # 4 MiB free in the RedSea file system, for RAM disk boots
 
 sys.path.insert(0, HERE)
 import build_iso          # noqa: E402
+import mkefi              # noqa: E402
 import redsea_extract     # noqa: E402
 import qemu_util          # noqa: E402
 
@@ -127,7 +140,7 @@ def vm_running(vm):
     return 'VMState="running"' in r.stdout
 
 
-def ensure_vm(vm, serial_log):
+def ensure_vm(vm, serial_log, firmware="bios", boot1="dvd", usb=False):
     if vbox("showvminfo", vm, check=False).returncode:
         vbox("createvm", "--name", vm, "--ostype", "Other_64",
              "--basefolder", os.path.join(BUILD, "vm"), "--register")
@@ -136,15 +149,54 @@ def ensure_vm(vm, serial_log):
         vbox("controlvm", vm, "poweroff", check=False)
         time.sleep(3)
     vbox("modifyvm", vm, "--memory", "2048", "--cpus", "2", "--ioapic", "on",
-         "--vram", "64", "--graphicscontroller", "vboxvga",
-         "--boot1", "dvd", "--boot2", "none", "--boot3", "none", "--boot4", "none",
-         "--audio-enabled", "off", "--usb", "off", "--mouse", "ps2", "--keyboard", "ps2",
+         "--vram", "64", "--graphicscontroller", "vboxvga", "--firmware", firmware,
+         "--boot1", boot1, "--boot2", "none", "--boot3", "none", "--boot4", "none",
+         "--audio-enabled", "off", "--usb-ohci", "off", "--usb-xhci", "on" if usb else "off",
+         "--mouse", "ps2", "--keyboard", "ps2",
          "--uart1", "0x3F8", "4", "--uart-mode1", "file", serial_log)
 
 
 def attach_iso(vm, iso):
     vbox("storageattach", vm, "--storagectl", "IDE", "--port", "1", "--device", "0",
-         "--type", "dvddrive", "--medium", os.path.abspath(iso))
+         "--type", "dvddrive", "--medium", os.path.abspath(iso) if iso else "emptydrive")
+
+
+DISK_CTLS = {  # --disk-ctl: (controller name, storagectl args, port, device)
+    "ide": ("IDE", ["--add", "ide", "--controller", "PIIX4"], "0", "0"),
+    "sata": ("SATA", ["--add", "sata", "--controller", "IntelAhci", "--portcount", "1"], "0", "0"),
+    "usb": ("USB", ["--add", "usb", "--controller", "USB"], "0", "0"),
+}
+
+
+def detach_disks(vm):
+    """Take the hard disks made from Anokos.img off the VM."""
+    info = vbox("showvminfo", vm, "--machinereadable", check=False).stdout
+    for name, _, port, dev in DISK_CTLS.values():
+        if f'"{name}-{port}-{dev}"=' in info:
+            vbox("storageattach", vm, "--storagectl", name, "--port", port, "--device", dev,
+                 "--medium", "none", check=False)
+    if re.search(r'storagecontrollername\d+="USB"', info):
+        # A USB storage controller won't start without the VM's USB controller.
+        vbox("storagectl", vm, "--name", "USB", "--remove", check=False)
+
+
+def attach_img(vm, img, ctl):
+    """Convert the raw image to a VDI (VirtualBox doesn't attach raw files)
+    and attach it as the first disk of controller `ctl`."""
+    name, args, port, dev = DISK_CTLS[ctl]
+    vdi = os.path.join(BUILD, f"{vm}.vdi")
+    detach_disks(vm)
+    if os.path.exists(vdi):
+        vbox("closemedium", "disk", vdi, "--delete", check=False)
+    if os.path.exists(vdi):
+        os.remove(vdi)
+    vbox("convertfromraw", os.path.abspath(img), vdi, "--format", "VDI")
+    info = vbox("showvminfo", vm, "--machinereadable", check=False).stdout
+    if f'storagecontrollername0="{name}"' not in info and \
+            not re.search(rf'storagecontrollername\d+="{name}"', info):
+        vbox("storagectl", vm, "--name", name, *args)
+    vbox("storageattach", vm, "--storagectl", name, "--port", port, "--device", dev,
+         "--type", "hdd", "--medium", vdi)
 
 
 def stock_tree():
@@ -304,7 +356,27 @@ def stage1(vm, timeout, update_src, backend):
         print("updated the kernel and compiler binaries and maps in src/")
 
 
-def stage2(out_iso, tree=None, extra=None):
+def boot_loaders():
+    """Compile the BIOS disk loader and the UEFI loader (src/Boot) with terryc
+    and wrap the UEFI one in a PE32+ application. Returns their paths."""
+    os.makedirs(BOOT_DIR, exist_ok=True)
+    terryc = os.path.join(HERE, "terryc", "terryc.py")
+    out = {}
+    for prj in ("BootDisk", "BootEFI"):
+        bin_ = os.path.join(BOOT_DIR, prj + ".BIN")
+        r = subprocess.run([sys.executable, terryc, os.path.join(SRC, "Boot", prj + ".PRJ"),
+                            "-o", bin_], capture_output=True, text=True)
+        if r.returncode:
+            raise SystemExit(f"src/Boot/{prj}.PRJ: terryc failed\n{r.stdout}{r.stderr}")
+        out[prj] = bin_
+    efi = os.path.join(BOOT_DIR, "BOOTX64.EFI")
+    with open(efi, "wb") as f:
+        f.write(mkefi.make_efi(open(out["BootEFI"], "rb").read()))
+    print(f"boot loaders: {out['BootDisk']}, {efi}")
+    return out["BootDisk"], efi
+
+
+def stage2(out_iso, tree=None, extra=None, img=None):
     tree = tree or os.path.join(BUILD, "stage2_tree")
     shutil.rmtree(tree, ignore_errors=True)
     copytree(SRC, tree)
@@ -318,7 +390,9 @@ def stage2(out_iso, tree=None, extra=None):
             print(f"note: no build/kernel/{name}, using src/{rel}")
     if extra:
         extra(tree)
-    build_iso.build(tree, out_iso, REF_ISO, KERNEL_REL.replace(os.sep, "/"))
+    boot_disk, efi = boot_loaders()
+    build_iso.build(tree, out_iso, REF_ISO, KERNEL_REL.replace(os.sep, "/"),
+                    boot_disk=boot_disk, efi=efi, slack_blks=RAMDSK_SLACK_BLKS, img_out=img)
 
 
 ARM64_DIR = os.path.join(BUILD, "arm64")
@@ -448,27 +522,117 @@ def run_arm64(board, headless, wait, img=None, keys=None):
         raise SystemExit("ARM64 kernel did not report a successful boot")
 
 
-def run(vm, iso, wait, backend, headless):
-    serial_log = os.path.join(BUILD, "run_serial.log")
-    shot = os.path.join(BUILD, "run.png")
-    if backend == "qemu":
-        vm_ = qemu_util.QemuVM(qemu_util.require_qemu("x86_64"),
-                               qemu_x86_args(iso, serial_log), QEMU_SOCK,
-                               log=os.path.join(BUILD, "run_qemu.log"), display=not headless)
-        time.sleep(wait)
-        if vm_.running():
-            vm_.screenshot_png(shot)
-            print(f"screenshot: {shot} (QEMU left running; close its window or "
-                  f"`echo quit | nc -U {QEMU_SOCK}` to stop it)")
+def vbox_keys(vm, keys):
+    """Type `keys` in a VirtualBox VM; a carriage return is Enter."""
+    parts = keys.split("\r")
+    for i, part in enumerate(parts):
+        if part:
+            vbox("controlvm", vm, "keyboardputstring", part)
+        if i < len(parts) - 1:
+            vbox("controlvm", vm, "keyboardputscancode", "1c", "9c")
+        time.sleep(0.5)
+
+
+QEMU_KEYS = {" ": "spc", ";": "semicolon", ":": "shift-semicolon", "(": "shift-9",
+             ")": "shift-0", '"': "shift-apostrophe", "'": "apostrophe", ",": "comma",
+             ".": "dot", "/": "slash", "\\": "backslash", "=": "equal", "+": "shift-equal",
+             "-": "minus", "_": "shift-minus", "%": "shift-5", "<": "shift-comma",
+             ">": "shift-dot", "{": "shift-bracket_left", "}": "shift-bracket_right",
+             "\r": "ret", "\n": "ret"}
+
+
+def qemu_keys(vm_, keys):
+    """Type `keys` in QEMU with the monitor's sendkey."""
+    for ch in keys:
+        if ch.isalpha():
+            key = ("shift-" if ch.isupper() else "") + ch.lower()
+        elif ch.isdigit():
+            key = ch
         else:
-            print("QEMU exited; see build/run_qemu.log")
+            key = QEMU_KEYS[ch]
+        vm_.monitor(f"sendkey {key}", wait=0.05)
+
+
+def qemu_run_args(iso, img, serial_log, firmware, medium, disk_ctl, ovmf=None):
+    """QEMU arguments for `run`: the i440FX PC of qemu_x86_args, booting the
+    ISO from the IDE CD drive or the image from an IDE, SATA (AHCI) or USB
+    (xHCI) disk, with SeaBIOS or OVMF (UEFI)."""
+    args = qemu_x86_args(iso, serial_log)
+    if medium == "img":
+        i = args.index("-cdrom")
+        del args[i:i + 2]
+        del args[args.index("-boot"):args.index("-boot") + 2]
+        drive = f"id=disk,file={os.path.abspath(img)},format=raw,if=none,snapshot=on"
+        if disk_ctl == "ide":
+            args += ["-drive", drive, "-device", "ide-hd,drive=disk,bus=ide.0,bootindex=0"]
+        elif disk_ctl == "sata":
+            args += ["-device", "ahci,id=ahci", "-drive", drive,
+                     "-device", "ide-hd,drive=disk,bus=ahci.0,bootindex=0"]
+        else:
+            args += ["-device", "qemu-xhci,id=xhci", "-drive", drive,
+                     "-device", "usb-storage,bus=xhci.0,drive=disk,bootindex=0"]
+    if firmware == "efi":
+        code = ovmf or qemu_util.firmware_path("edk2-x86_64-code.fd")
+        vars_src = qemu_util.firmware_path("edk2-i386-vars.fd")
+        if not code or not vars_src:
+            raise SystemExit("--firmware efi with QEMU: OVMF (edk2-x86_64-code.fd) not found; "
+                             "give it with --ovmf")
+        vars_ = os.path.join(BUILD, "run_ovmf_vars.fd")
+        shutil.copy(vars_src, vars_)
+        args += ["-drive", f"if=pflash,format=raw,readonly=on,file={code}",
+                 "-drive", f"if=pflash,format=raw,file={vars_}"]
+    return args
+
+
+def run_qemu(iso, img, wait, headless, firmware, medium, disk_ctl, keys, wait2, ovmf):
+    serial_log = os.path.join(BUILD, "run_qemu_serial.log")
+    shot = os.path.join(BUILD, "run.png")
+    if os.path.exists(serial_log):
+        os.remove(serial_log)
+    vm_ = qemu_util.QemuVM(qemu_util.require_qemu("x86_64"),
+                           qemu_run_args(iso, img, serial_log, firmware, medium, disk_ctl, ovmf),
+                           QEMU_SOCK, log=os.path.join(BUILD, "run_qemu.log"),
+                           display=not headless)
+    time.sleep(wait)
+    if not vm_.running():
+        print("QEMU exited; see build/run_qemu.log")
         return
-    ensure_vm(vm, serial_log)
-    attach_iso(vm, iso)
+    if keys:
+        qemu_keys(vm_, keys.encode().decode("unicode_escape"))
+        time.sleep(wait2)
+    vm_.screenshot_png(shot)
+    print(f"screenshot: {shot}, serial log {serial_log}")
+    if headless:
+        vm_.quit()
+    else:
+        print("QEMU left running; close its window to stop it")
+
+
+def run(vm, iso, wait, backend, headless, firmware="bios", medium="iso", disk_ctl="sata",
+        img=None, keys=None, wait2=10, ovmf=None):
+    shot = os.path.join(BUILD, "run.png")
+    img = img or os.path.join(BUILD, "Anokos.img")
+    if backend == "qemu":
+        run_qemu(iso, img, wait, headless, firmware, medium, disk_ctl, keys, wait2, ovmf)
+        return
+    serial_log = os.path.join(BUILD, f"run_{vm}_serial.log")   # one per VM: a running VM keeps it open
+    ensure_vm(vm, serial_log, firmware, "dvd" if medium == "iso" else "disk",
+              usb=medium == "img" and disk_ctl == "usb")
+    if os.path.exists(serial_log):
+        os.remove(serial_log)
+    if medium == "iso":
+        detach_disks(vm)
+        attach_iso(vm, iso)
+    else:
+        attach_iso(vm, None)
+        attach_img(vm, img, disk_ctl)
     vbox("startvm", vm, "--type", "headless")
     time.sleep(wait)
+    if keys:
+        vbox_keys(vm, keys.encode().decode("unicode_escape"))
+        time.sleep(wait2)
     vbox("controlvm", vm, "screenshotpng", shot)
-    print(f"screenshot: {shot} (VM '{vm}' left running)")
+    print(f"screenshot: {shot} (VM '{vm}' left running; serial log {serial_log})")
 
 
 def selfcheck_hook(tree):
@@ -593,7 +757,7 @@ def selfcheck(vm, timeout, backend):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["kernel", "iso", "all", "run", "arm64", "run-arm64",
+    ap.add_argument("cmd", choices=["kernel", "iso", "image", "all", "run", "arm64", "run-arm64",
                                     "selfcheck"])
     ap.add_argument("iso", nargs="?", default=os.path.join(BUILD, "Anokos.ISO"))
     ap.add_argument("--vm", default="AnokosBuild")
@@ -605,8 +769,20 @@ def main():
                     help="stage 1: terryc (Python, default) or the compiler inside TempleOS in a VM")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--board", choices=sorted(ARM64_MACHINES), default="virt")
-    ap.add_argument("--keys", help="run-arm64: type this on the serial console after boot "
-                    "(Python escapes, e.g. 'Mem;\\r'), then screenshot")
+    ap.add_argument("--firmware", choices=["bios", "efi"], default="bios",
+                    help="run: the VM's firmware")
+    ap.add_argument("--medium", choices=["iso", "img"], default="iso",
+                    help="run: boot build/Anokos.ISO from a CD drive or build/Anokos.img "
+                    "from a hard disk")
+    ap.add_argument("--disk-ctl", choices=sorted(DISK_CTLS), default="sata",
+                    help="run --medium img (VirtualBox): the disk's controller")
+    ap.add_argument("--img", default=os.path.join(BUILD, "Anokos.img"), help="run: the disk image")
+    ap.add_argument("--ovmf", help="run --firmware efi with QEMU: the OVMF firmware file")
+    ap.add_argument("--wait2", type=int, default=10,
+                    help="run --keys: seconds between typing and the screenshot")
+    ap.add_argument("--keys", help="run-arm64: type this on the serial console after boot; "
+                    "run: type it in the VM (VirtualBox) after --wait seconds. Python escapes, "
+                    "e.g. 'Dir;\\r'. Then take the screenshot")
     a = ap.parse_args()
     os.makedirs(BUILD, exist_ok=True)
     uses_vm = a.cmd in ("run", "selfcheck") or (a.cmd in ("kernel", "all") and a.compiler == "vm")
@@ -616,10 +792,13 @@ def main():
             stage1_python(a.update_src)
         else:
             stage1(a.vm, a.timeout, a.update_src, backend)
-    if a.cmd in ("iso", "all"):
+    if a.cmd == "iso":
         stage2(a.iso)
+    if a.cmd in ("image", "all"):
+        stage2(a.iso, img=os.path.join(BUILD, "Anokos.img"))
     if a.cmd == "run":
-        run(a.vm, a.iso, a.wait, backend, a.headless)
+        run(a.vm, a.iso, a.wait, backend, a.headless, a.firmware, a.medium, a.disk_ctl,
+            a.img, a.keys, a.wait2, a.ovmf)
     if a.cmd == "arm64":
         arm64(a.timeout)
     if a.cmd == "run-arm64":
