@@ -538,6 +538,8 @@ QEMU_KEYS = {" ": "spc", ";": "semicolon", ":": "shift-semicolon", "(": "shift-9
              ".": "dot", "/": "slash", "\\": "backslash", "=": "equal", "+": "shift-equal",
              "-": "minus", "_": "shift-minus", "%": "shift-5", "<": "shift-comma",
              ">": "shift-dot", "{": "shift-bracket_left", "}": "shift-bracket_right",
+             "[": "bracket_left", "]": "bracket_right", "!": "shift-1", "&": "shift-7",
+             "*": "shift-8", "$": "shift-4", "#": "shift-3", "|": "shift-backslash",
              "\r": "ret", "\n": "ret"}
 
 
