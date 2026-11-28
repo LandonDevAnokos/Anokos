@@ -22,6 +22,10 @@ U0 DrvrsRegister()
   TimerDrvrsReg;	//Timer/Timers
   CmosRtcDrvrReg;	//Timer/RtcCmos
   AcpiPmDrvrReg;	//Power/Power
+  XhciDrvrReg;		//Usb/Xhci
+  SdhciDrvrReg;		//Storage/Sdhci
+  I2cDwDrvrReg;		//Bus/I2cDw
+  I2cInDrvrReg;		//Input/I2cHid
 //Interrupt controllers the kernel drives itself (KInts.TC, MultiProc.TC).
   d=DrvrNew("pic-8259","8259 PICs: IRQs 0-15",DRVT_INTCTRL,&DrvrBootInit,
 	DRVRF_BOOT);
@@ -140,9 +144,20 @@ public U0 DrvrsInit()
   DrvrsRegister;
   HwPciDevsAdd;
   HwLegacyDevsAdd;
+  AcpiDevsAdd;	//Firmware/Aml: devices only the ACPI namespace lists
   bound=DrvrsBind;
   "Devices: %d found, %d with drivers",drvrs.dev_cnt,bound;
   if (hw_info.mach)
     ", machine: %s",hw_info.mach->name;
   '\n';
+}
+
+public U0 DrvrsLateInit()
+{//KMain calls it once the drives, the keyboard and tasks work: drivers
+//that need those start here (USB devices, the eMMC's drives, I2C input).
+  MmcStart;		//Storage/Sdhci: drive letters for eMMC/SD partitions (first: the
+		//internal disk gets C:)
+  UsbStart;		//Usb/UsbCore
+  DrvrsBind;		//Again: I2C devices whose bus came later
+  I2cInStart;		//Input/I2cHid: poll the touchpads
 }

@@ -55,6 +55,9 @@ Bool BlkRead(CDrv *dv,U8 *buf, I64 blk, I64 cnt)
 	case BDT_ATAPI:
 	  res=ATARBlks(dv,buf,blk,cnt);
 	  break;
+	case BDT_DRVR:
+	  res=(*bd->drvr_rblks)(bd,buf,blk,cnt);
+	  break;
       }
       bd->last_time=tS;
       if (bd->flags & BDF_READ_CACHE)
@@ -94,6 +97,9 @@ Bool BlkWrite(CDrv *dv,U8 *buf, I64 blk, I64 cnt)
 	case BDT_ATA:
 	case BDT_ATAPI:
 	  res=ATAWBlks(dv,buf,blk,cnt);
+	  break;
+	case BDT_DRVR:
+	  res=(*bd->drvr_wblks)(bd,buf,blk,cnt);
 	  break;
       }
       bd->last_time=tS;

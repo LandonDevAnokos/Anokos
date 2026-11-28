@@ -68,14 +68,16 @@ public class CHwDev
 {//A device the kernel found. $LK,"HwDevAdd",A="MN:HwDevAdd"$() makes one.
   CHwDev *next,*last,*parent;
   U8	*name,		//What it is
-	*id;		//$LK,"DMK_HWID",A="MN:DMK_HWID"$ id, or NULL
+	*id,		//$LK,"DMK_HWID",A="MN:DMK_HWID"$ id, or NULL
+	*cid;		//ACPI _CID, also matched by $LK,"DMK_HWID",A="MN:DMK_HWID"$, or NULL
   I64	bus,state,num,
 	io_base,io_base2,//I/O ports, 0=none
 	mmio_base,mmio_size,
 	irq;		//-1=none
   CPCIDev *pci;		//$LK,"HWB_PCI",A="MN:HWB_PCI"$
   CDrvr	*drvr;		//The driver serving it
-  U8	*drvr_data;	//The driver's own data
+  U8	*drvr_data,	//The driver's own data
+	*acpi;		//Its CAcpiDev in the ACPI namespace (::/Drivers/Firmware/Aml.TC), or NULL
 };
 
 public class CDrvrGlbls

@@ -282,6 +282,7 @@ U0 KMain()
   MsInit;
   KbdInit;
   Spawn(&MsHardDrvrInstall);
+  DrvrsLateInit; //USB, eMMC, I2C: see ::/Drivers/DrvList.TC
 
   "Loading Compiler\n";
   Cd("/Compiler");

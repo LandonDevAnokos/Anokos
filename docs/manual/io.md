@@ -305,6 +305,21 @@ Nothing moves `ms` now, and the terminal doesn't use the mouse. The desktop's wi
 reads the mouse itself: it decodes the packets in `ms_hard.fifo2` one by one and moves its own
 cursor over the whole screen (see [the desktop](desktop.md#the-server-and-input)).
 
+## USB and I2C input
+
+USB keyboards ([Usb/UsbHid.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Usb/UsbHid.TC))
+don't have their own path: `HidKbdReport` in
+[Input/Hid.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Input/Hid.TC)
+compares each boot report with the last one and puts the set 1 make and break codes of the
+keys that changed into `kbd.fifo2` (both bytes of an `E0` code together, with interrupts off),
+so `KbdHndlr` and everything after it see a PS/2 keyboard. The USB task repeats a held key
+(after 0.5 s, 30 times a second) and sets the keyboard's lights from the lock bits.
+
+USB mice, tablets and touchpads, and I2C touchpads, call `HidMsFeed`, which changes
+`ms_hard.prescale` and `bttns` the way `MsHardHndlr` does. Nothing goes into `ms_hard.fifo2`;
+the desktop's window server picks the motion up from `prescale`. A tablet's absolute position
+is scaled to the screen, a touchpad's finger motion becomes relative motion.
+
 ## Serial ports
 
 The x86 kernel has no serial port driver. `src/Doc/Comm.TC` is an optional 16550 UART driver

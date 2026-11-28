@@ -5,9 +5,11 @@
 //Paths are absolute, so this works from any current directory.
 
 #include "/Drivers/DrvModel"
+#include "/Drivers/Storage/DskDrvr"
 #ifdef ARCH_ARM64
 #include "/Drivers/Arm64/Platform"
 #else
+#include "/Drivers/DrvLog"
 #include "/Drivers/Firmware/FwHooks"
 #include "/Drivers/Firmware/ACPI"
 #include "/Drivers/Firmware/SMBIOS"
@@ -16,5 +18,14 @@
 #include "/Drivers/Timer/Timers"
 #include "/Drivers/Power/Power"
 #include "/Drivers/Bus/PCIRep"
+#include "/Drivers/Input/Hid"
+#include "/Drivers/Usb/Xhci"
+#include "/Drivers/Usb/UsbHid"
+#include "/Drivers/Usb/UsbMsc"
+#include "/Drivers/Usb/UsbCore"
+#include "/Drivers/Firmware/Aml"
+#include "/Drivers/Storage/Sdhci"
+#include "/Drivers/Bus/I2cDw"
+#include "/Drivers/Input/I2cHid"
 #include "/Drivers/DrvList"
 #endif

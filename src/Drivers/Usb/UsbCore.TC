@@ -1,0 +1,364 @@
+//USB devices: finding them on the root ports, addressing, descriptors,
+//configuration, and handing interfaces to the class drivers (HID, mass
+//storage). Hubs are not supported yet: only devices plugged into the
+//controller's own ports are found.
+//
+//$LK,"UsbStart",A="MN:UsbStart"$ (from $LK,"DrvrsLateInit",A="MN:DrvrsLateInit"$) starts the USB task, which polls every
+//controller's event ring and ports and the HID devices, about every 4 ms.
+//There are no USB interrupts in Anokos 1.0.0. $LK,"UsbRep",A="MN:UsbRep"$ shows what it found.
+
+#help_index "Drivers/USB"
+
+U8 *UsbSpeedName(I64 speed)
+{
+  switch (speed) {
+    case USB_SPD_FULL:	return "full (12M)";
+    case USB_SPD_LOW:	return "low (1.5M)";
+    case USB_SPD_HIGH:	return "high (480M)";
+    case USB_SPD_SUPER:	return "super (5G)";
+    case 5:		return "super+ (10G)";
+  }
+  return "?";
+}
+
+U8 *UsbClassName(I64 cls)
+{
+  switch (cls) {
+    case 0x01: return "audio";
+    case 0x02: return "communications";
+    case 0x03: return "HID";
+    case 0x06: return "image";
+    case 0x07: return "printer";
+    case 0x08: return "mass storage";
+    case 0x09: return "hub";
+    case 0x0A: return "CDC data";
+    case 0x0B: return "smart card";
+    case 0x0E: return "video";
+    case 0xE0: return "wireless";
+    case 0xEF: return "misc";
+    case 0xFF: return "vendor";
+  }
+  return "other";
+}
+
+Bool UsbCfgParse(CUsbDev *ud)
+{//Interfaces and endpoints from the configuration descriptor. Only the
+//endpoints of interfaces a class driver wants are set up.
+  U8 *d=ud->cfg,*e=ud->cfg+ud->cfg_len;
+  CUsbIf *ifc=NULL;
+  CUsbEp *ep=NULL;
+  I64 dci;
+  Bool want=FALSE;
+  while (d+2<=e && d[0]>=2 && d+d[0]<=e) {
+    switch (d[1]) {
+      case 4: //Interface
+	if (d[3]) {//Alternate setting: ignore
+	  want=FALSE;
+	  ifc=NULL;
+	  break;
+	}
+	if (ud->if_cnt>=USB_DEVS_IFS) {
+	  ifc=NULL;
+	  want=FALSE;
+	  break;
+	}
+	ifc=&ud->ifs[ud->if_cnt++];
+	ifc->num=d[2];
+	ifc->ep_cnt=d[4];
+	ifc->cls=d[5];
+	ifc->sub=d[6];
+	ifc->proto=d[7];
+	want=ifc->cls==3 || ifc->cls==8 && ifc->proto==0x50;
+	break;
+      case 0x21: //HID
+	if (ifc && d[0]>=9)
+	  ifc->rd_len=*(d+7)(U16 *);
+	break;
+      case 5: //Endpoint
+	if (want && ifc && d[0]>=7 && d[2]&0xF) {
+	  dci=(d[2]&0xF)*2;
+	  if (d[2]&0x80)
+	    dci++;
+	  if (!ud->dci_ep[dci]) {
+	    ep=ACAlloc(sizeof(CUsbEp));
+	    ep->addr=d[2];
+	    ep->attr=d[3]&3;
+	    ep->mps=*(d+4)(U16 *)&0x7FF;
+	    ep->burst=*(d+4)(U16 *)>>11&3; //High-speed extra transactions
+	    ep->interval=d[6];
+	    ep->dci=dci;
+	    ep->if_num=ifc->num;
+	    ud->dci_ep[dci]=ep;
+	  } else
+	    ep=NULL;
+	} else
+	  ep=NULL;
+	break;
+      case 0x30: //SuperSpeed endpoint companion
+	if (ep && d[0]>=6)
+	  ep->burst=d[2];
+	break;
+    }
+    d+=d[0];
+  }
+  return ud->if_cnt>0;
+}
+
+Bool UsbEnum(CUsbDev *ud)
+{//Address, read descriptors, configure, start the class drivers.
+  I64 cc,n,mps,i;
+  U8 buf[18];
+  CUsbIf *ifc;
+  cc=XhciDevAddr(ud);
+  if (cc!=XCC_SUCCESS) {
+    ud->err="Address Device failed";
+    if (usb.verbose)
+      "USB: port %d: address device: %s\n",ud->port,XhciCcName(cc);
+    return FALSE;
+  }
+  Sleep(10);
+  n=UsbDescGet(ud,USB_DESC_DEV,0,buf,8);
+  if (n<8) {
+    ud->err="No device descriptor";
+    return FALSE;
+  }
+  mps=buf[7];
+  if (ud->speed>=USB_SPD_SUPER)
+    mps=1<<mps;
+  if (mps && mps!=ud->ep0.mps)
+    XhciEp0MpsSet(ud,mps);
+  if (UsbDescGet(ud,USB_DESC_DEV,0,ud->dev_desc,18)<18) {
+    ud->err="Short device descriptor";
+    return FALSE;
+  }
+  ud->vid=*(ud->dev_desc+8)(U16 *);
+  DrvrLog("USB %d: slot %d, %04X:%04X, class %X, EP0 %d bytes\n",ud->num,
+	ud->slot,*(ud->dev_desc+8)(U16 *),*(ud->dev_desc+10)(U16 *),
+	ud->dev_desc[4],ud->ep0.mps);
+  ud->pid=*(ud->dev_desc+10)(U16 *);
+  ud->manufacturer=UsbStrGet(ud,ud->dev_desc[14]);
+  ud->product=UsbStrGet(ud,ud->dev_desc[15]);
+  ud->serial=UsbStrGet(ud,ud->dev_desc[16]);
+  if (UsbDescGet(ud,USB_DESC_CFG,0,buf,9)<9 || buf[1]!=USB_DESC_CFG) {
+    ud->err="No configuration descriptor";
+    return FALSE;
+  }
+  ud->cfg_len=MinI64(*(buf+2)(U16 *),4096);
+  ud->cfg_val=buf[5];
+  ud->cfg=ACAlloc(ud->cfg_len);
+  if (UsbDescGet(ud,USB_DESC_CFG,0,ud->cfg,ud->cfg_len)<ud->cfg_len) {
+    ud->err="Short configuration descriptor";
+    return FALSE;
+  }
+  UsbCfgParse(ud);
+  if (XhciCtrl(ud,0,9,ud->cfg_val,0,0)<0) {//SET_CONFIGURATION
+    ud->err="SET_CONFIGURATION failed";
+    return FALSE;
+  }
+  for (i=2;i<32;i++)
+    if (ud->dci_ep[i]) {
+      if ((cc=XhciEpsCfg(ud))!=XCC_SUCCESS) {
+	ud->err="Configure Endpoint failed";
+	DrvrLog("USB %d: configure endpoint: %s (%d)\n",ud->num,XhciCcName(cc),cc);
+	if (usb.verbose)
+	  "USB %d: configure endpoint: %s\n",ud->num,XhciCcName(cc);
+	return FALSE;
+      }
+      break;
+    }
+  ud->configured=TRUE;
+  DrvrLog("USB %d: configured, %d interfaces\n",ud->num,ud->if_cnt);
+  for (i=0;i<ud->if_cnt;i++) {
+    ifc=&ud->ifs[i];
+    if (ifc->cls==3)
+      UsbHidAttach(ud,ifc);
+    else if (ifc->cls==8 && ifc->proto==0x50)
+      UsbMscAttach(ud,ifc);
+  }
+  return TRUE;
+}
+
+U0 UsbAttach(CXhci *hc,I64 port)
+{//A device was plugged into a root port.
+  CUsbDev *ud;
+  I64 v;
+  DrvrLog("USB: port %d connected, PORTSC %X\n",port,*XhciPortSC(hc,port)(U32 *));
+  Sleep(100); //Debounce, USB 2.0 7.1.7.3
+  if (!XhciPortReset(hc,port)) {
+    if (usb.verbose)
+      "USB: port %d didn't enable (PORTSC 0x%X)\n",port,*XhciPortSC(hc,port)(U32 *);
+    hc->port_fail[port]++;
+    return;
+  }
+  v=*XhciPortSC(hc,port)(U32 *);
+  ud=ACAlloc(sizeof(CUsbDev));
+  ud->hc=hc;
+  ud->port=port;
+  ud->speed=v>>10&0xF;
+  ud->num=usb.dev_cnt++;
+  QueIns(ud,usb.dev_head.last);
+  hc->port_dev[port]=ud;
+  DrvrLog("USB %d: port %d enabled, speed %d\n",ud->num,port,ud->speed);
+  if (!UsbEnum(ud)) {
+    "USB %d: port %d: %s\n",ud->num,port,ud->err;
+    DrvrLog("USB %d: port %d: %s\n",ud->num,port,ud->err);
+    XhciSlotFree(ud);
+  }
+}
+
+U0 UsbDetach(CUsbDev *ud)
+{
+  I64 i;
+  CUsbIf *ifc;
+  ud->gone=TRUE;
+  for (i=0;i<ud->if_cnt;i++) {
+    ifc=&ud->ifs[i];
+    if (ifc->cls==8 && ifc->data)
+      UsbMscDetach(ifc);
+  }
+  XhciSlotFree(ud);
+  ud->hc->port_dev[ud->port]=NULL;
+  QueRem(ud);
+  if (usb.verbose)
+    "USB %d: unplugged\n",ud->num;
+}
+
+U0 UsbPortsScan(CXhci *hc,Bool all)
+{
+  I64 port,v;
+  U8 *r;
+  CUsbDev *ud;
+  for (port=1;port<=hc->max_ports;port++)
+    if (all || hc->port_chg[port]) {
+      hc->port_chg[port]=FALSE;
+      r=XhciPortSC(hc,port);
+      v=*r(U32 *);
+      if (v&PSC_CHANGES)
+	*r(U32 *)=v&PSC_KEEP|v&PSC_CHANGES;
+      ud=hc->port_dev[port];
+      if (v&PSC_CCS) {
+	if (v&PSC_CSC && ud) {//Replaced quickly
+	  UsbDetach(ud);
+	  ud=NULL;
+	}
+	if (!ud && hc->port_fail[port]<3)
+	  UsbAttach(hc,port);
+      } else {
+	hc->port_fail[port]=0;
+	if (ud)
+	  UsbDetach(ud);
+      }
+    }
+}
+
+U0 UsbTask(I64)
+{//Polls the controllers and the HID devices. Runs on core 0, where the
+//keyboard IRQ runs, so scan codes never interleave.
+  CXhci *hc;
+  CUsbDev *ud;
+  CUsbIf *ifc;
+  I64 i,n=0;
+  while (TRUE) {
+    for (hc=usb.hcs;hc;hc=hc->next)
+      if (hc->running) {
+	XhciEvtsPoll(hc);
+	UsbPortsScan(hc,!(n&255));
+	if (*(hc->op+XOP_USBSTS)(U32 *)&(XSTS_HSE|XSTS_HCE) && hc->running) {
+	  "xHCI %d: host controller error (USBSTS 0x%X), stopped\n",hc->num,
+		*(hc->op+XOP_USBSTS)(U32 *);
+	  hc->running=FALSE;
+	}
+      }
+    if (!usb.scanned)
+      DrvrLog("USB: first scan done\n");
+    usb.scanned=TRUE;
+    ud=usb.dev_head.next;
+    while (ud!=&usb.dev_head) {
+      if (ud->configured && !ud->gone)
+	for (i=0;i<ud->if_cnt;i++) {
+	  ifc=&ud->ifs[i];
+	  if (ifc->cls==3 && ifc->data)
+	    UsbHidPoll(ifc->data);
+	}
+      ud=ud->next;
+    }
+    n++;
+    Sleep(4);
+  }
+}
+
+public U0 UsbStart()
+{//Start the USB task, and wait (at most 5 s) for the devices plugged in
+//at boot, so USB keyboards and drives work when the terminal starts.
+  F64 t0;
+  UsbGlblsInit;
+  if (!usb.hcs || usb.task)
+    return;
+  DrvrLog("USB: starting the USB task\n");
+  usb.task=Spawn(&UsbTask,NULL,"USB"); //Adam runs on core 0
+  t0=tS;
+  while (!usb.scanned && tS-t0<5.0)
+    Sleep(10);
+}
+
+public U0 UsbRep(Bool ports=FALSE)
+{//USB controllers and devices. ports: each port's status register too.
+  CXhci *hc;
+  CUsbDev *ud;
+  CUsbIf *ifc;
+  I64 i,v;
+  U8 buf[STR_LEN];
+  UsbGlblsInit;
+  if (!usb.hcs) {
+    "No USB controller is running (xHCI only; see DrvrRep).\n";
+    return;
+  }
+  for (hc=usb.hcs;hc;hc=hc->next) {
+    "$$PURPLE$$xHCI %d$$FG$$ %s, version %X.%02X, %d ports, %d slots, "
+	  "%d-byte contexts, %d scratchpads",hc->num,HwDevWhere(hc->hd,buf),
+	  hc->ver>>8,hc->ver&0xFF,hc->max_ports,hc->max_slots,hc->ctx_size,
+	  hc->scratch_cnt;
+    if (!hc->running)
+      " $$RED$$stopped$$FG$$";
+    "\n  %d events, %d port changes, %d errors\n",hc->evt_cnt,hc->port_evts,
+	  hc->errs;
+    if (ports)
+      for (i=1;i<=hc->max_ports;i++) {
+	v=*XhciPortSC(hc,i)(U32 *);
+	"  port %2d USB%d PORTSC 0x%08X",i,hc->port_major[i],v;
+	if (v&PSC_CCS)
+	  " connected, %s",UsbSpeedName(v>>10&0xF);
+	if (v&PSC_PED)
+	  " enabled";
+	'\n';
+      }
+  }
+  ud=usb.dev_head.next;
+  while (ud!=&usb.dev_head) {
+    "$$LTBLUE$$USB %d$$FG$$ port %d, %s, %04X:%04X",ud->num,ud->port,
+	  UsbSpeedName(ud->speed),ud->vid,ud->pid;
+    if (ud->manufacturer)
+      " %s",ud->manufacturer;
+    if (ud->product)
+      " %s",ud->product;
+    '\n';
+    for (i=0;i<ud->if_cnt;i++) {
+      ifc=&ud->ifs[i];
+      "  interface %d: %s %02X/%02X/%02X",ifc->num,UsbClassName(ifc->cls),
+	    ifc->cls,ifc->sub,ifc->proto;
+      if (ifc->drvr)
+	" $$GREEN$$%s$$FG$$\n",ifc->drvr;
+      else
+	" -\n";
+      if (ifc->drvr && ifc->cls==3)
+	UsbHidRep(ifc->data);
+      else if (ifc->drvr && ifc->cls==8)
+	UsbMscRep(ifc->data);
+    }
+    if (ud->err)
+      "  $$RED$$%s$$FG$$\n",ud->err;
+    ud=ud->next;
+  }
+  if (usb.dev_head.next==&usb.dev_head)
+    "No USB devices.\n";
+}

@@ -3,23 +3,27 @@
 Every driver is in
 [src/Drivers/](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/): disks and
 CD/DVD, file systems, keyboard and mouse, PCI, the framebuffer console, timers, power and the
-ARM64 board drivers. At boot the kernel finds out what machine it is running on (CPU, firmware,
-ACPI and SMBIOS tables, PCI devices), lists the devices, and matches each one to a driver. This
-page covers the folder, the PCI code, hardware detection, the driver model, machine profiles and
-power off.
+ARM64 board drivers, and since Starved Rock 1.0.0 USB (xHCI), SD and eMMC (SDHCI), I2C and
+touchpads, and an ACPI namespace reader. At boot the kernel finds out what machine it is running
+on (CPU, firmware, ACPI and SMBIOS tables, PCI devices, ACPI devices), lists the devices, and
+matches each one to a driver. This page covers the folder, the PCI code, hardware detection, the
+driver model, ACPI devices, USB, SD and eMMC, I2C, machine profiles and power off. The Dell
+Chromebook 3180, which most of the new drivers are for, has [its own page](chromebook-3180.md).
 
 ## The folder
 
 | Folder | What |
 | --- | --- |
 | `DrvA.TH`, `DrvC.TH`, `DrvExts.TC` | classes and constants; declarations for JIT code; early kernel declarations |
-| `DrvModel.TC`, `DrvList.TC` | the driver model, and the x86 list of built-in drivers and legacy devices |
-| `Bus/` | `PCI.TC` (config space, enumeration), `PCIRep.TC` (names, `PciRep`), `PCIBIOS.TC` (BIOS32) |
-| `Firmware/` | `ACPI.TC`, `SMBIOS.TC`, `HwDetect.TC` (CPU, `HwDetect`, `HwRep`), `FwHooks.TC` |
+| `DrvModel.TC`, `DrvList.TC`, `DrvLog.TC` | the driver model; the x86 list of built-in drivers, legacy devices and late start; the driver log |
+| `Bus/` | `PCI.TC` (config space, enumeration), `PCIRep.TC` (names, `PciRep`), `PCIBIOS.TC` (BIOS32), `I2cDw.TC` (DesignWare I2C) |
+| `Firmware/` | `ACPI.TC`, `Aml.TC` (ACPI namespace, `AcpiDevRep`), `SMBIOS.TC`, `HwDetect.TC` (CPU, `HwDetect`, `HwRep`), `FwHooks.TC` |
 | `Machines/` | machine profiles: generic PC, VirtualBox, QEMU, Dell Chromebook 3180 |
-| `Storage/` | IDE/ATA and ATAPI (`DskATA.TC`, `DskATAId.TC`), CD/DVD and ISO images (`DskCDDVD.TC`), RAM disk |
+| `Storage/` | IDE/ATA and ATAPI (`DskATA.TC`, `DskATAId.TC`), CD/DVD and ISO images (`DskCDDVD.TC`), RAM disk, disks served by drivers and partition tables (`DskDrvr.TC`), SD and eMMC (`Sdhci.TC`) |
+| `Usb/` | `Xhci.TC` (host controller), `UsbCore.TC` (devices, the USB task, `UsbRep`), `UsbHid.TC`, `UsbMsc.TC` |
 | `FileSys/` | RedSea and FAT32 |
-| `Input/`, `Video/`, `Timer/`, `Power/` | PS/2 keyboard and mouse; VBE and VGA text console; PIT, HPET, CMOS clock; power off and reboot |
+| `Input/` | PS/2 keyboard and mouse; `Hid.TC` (HID reports to scan codes and pointer motion); `I2cHid.TC` (I2C touchpads) |
+| `Video/`, `Timer/`, `Power/` | VBE and VGA text console; PIT, HPET, CMOS clock; power off and reboot |
 | `Arm64/` | PL011 UART, GICv2 and BCM2836 interrupt controllers, PL031 clock, ramfb and mailbox framebuffer, the board table, serial keyboard, storage stand-ins |
 
 The generic layers stay in `src/Kernel`: block devices, drives and the file API
@@ -48,8 +52,14 @@ KMain
   DrvrsInit      register drivers, add PCI/legacy/ACPI devices, bind them
                  prints "Devices: 16 found, 11 with drivers, machine: VirtualBox"
   BlkDevsInitAll mount drives (ATA, ATAPI)
-  ...KbdInit, MsHardDrvrInstall, Load("Compiler"), StartOS
+  ...KbdInit, MsHardDrvrInstall
+  DrvrsLateInit  eMMC/SD drives, the USB task (waits up to 5 s for the first scan),
+                 binding again, the touchpad task
+  Load("Compiler"), StartOS
 ```
+
+`DrvrsLateInit` is for drivers that need what isn't there during `DrvrsInit`: the block device
+table (USB and eMMC drives), the keyboard FIFOs (USB keyboards) and tasks.
 
 The drivers that existed before the driver model are started by the same boot code as before
 (`SysGrInit`, `TimersInit`, `BlkDevsInitAll`, `KbdInit`). They are registered with
@@ -229,6 +239,138 @@ Num Where            Id       Device                       Driver
 
 How to add a driver is in `src/Drivers/README.md`.
 
+## ACPI devices
+
+[Firmware/Aml.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Firmware/Aml.TC)
+reads the ACPI namespace. Under coreboot, Braswell's I2C and eMMC controllers can be hidden from
+PCI and described only there.
+
+- `AmlLoad` walks the DSDT and every SSDT and records the named objects: scopes, devices,
+  `Name`s, methods (with their argument counts), operation regions and the fields in them. It
+  skips any term it doesn't need by knowing every opcode's operands; method invocations in
+  expressions use the argument counts. `If` and `Else` bodies at the top level are both walked.
+- `AmlEval(path,&val)` evaluates a `Name` or runs a method with a small interpreter: `Name`,
+  `CreateDWordField` and friends, `Store`, `If`/`Else`/`While`, `Return`, arithmetic, logic,
+  `Index`, `SizeOf`, `CondRefOf`, method calls, and reads of `SystemMemory` and `PCI_Config`
+  fields. That is what firmware uses for `_STA`, `_CRS` (a buffer patched from a global NVS
+  area or PCI config space) and `_DSM`. It never writes hardware: stores into region fields are
+  dropped, and `SystemIO`, `EmbeddedControl` and `IndexField` reads give 0 and count as
+  problems. A method that changes a global buffer changes a copy.
+- `AcpiDevsAdd`, from `DrvrsInit`, evaluates each `Device`'s `_HID`, `_CID`, `_UID`, `_ADR`,
+  `_STA` and `_CRS`. `_CRS` gives memory ranges (Memory32Fixed, Memory32, DWord and QWord
+  address spaces), I/O ports, IRQs (IRQ and extended interrupt descriptors), the I2C connection
+  (I2cSerialBusV2: address, speed, the controller's path) and the GPIO interrupt. Each present
+  device with a `_HID` becomes a `CHwDev` (`HWB_ACPI`, `id` = `_HID`, `cid` = `_CID`, `acpi` =
+  its `CAcpiDev`), unless a legacy device already has that id; `DMK_HWID` matches `_CID` too. A
+  device with only `_ADR` under the PCI root is linked to its PCI function's `CHwDev`.
+- `AcpiDevRep;` lists the devices with a `_HID`, `AcpiDevRep(TRUE);` all of them, with the
+  number of parse and evaluation problems.
+
+Tested on the tables of QEMU (i440FX and Q35, SeaBIOS and OVMF) and VirtualBox: the PCI link
+devices' `_CRS` methods, which read PCI config space, evaluate to their IRQs.
+
+## Disks served by drivers
+
+USB drives and the eMMC aren't IDE disks, so the block layer has a type for disks a driver
+serves: `BDT_DRVR`, whose `CBlkDev` carries the driver's `drvr_rblks`/`drvr_wblks` functions and
+`drvr_data` (see [Block devices and file systems](filesystem.md)).
+[Storage/DskDrvr.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Storage/DskDrvr.TC):
+
+- `DskDrvrAdd(blk_cnt,&read,&write,data,model,serial,flags)` makes the `CBlkDev` (the model and
+  serial show in `DrvRep`).
+- `DskDrvrMount(bd)` reads the partition table: GPT (behind a protective MBR), MBR primary
+  partitions, or a file system on the whole device. Each partition whose first block is RedSea or
+  FAT32 gets the next free letter from `C:` to `L:`; others are only listed.
+- `DskPrtRep(bd)` prints the table with GPT type names (ChromeOS kernel and root, EFI system,
+  basic data...). `DskDrvrDel(bd)` drops the drives when a device goes away. `DskDrvrRep;`
+  lists the disks.
+
+## USB
+
+[Usb/](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Usb/) is a USB 3 stack
+for xHCI controllers (PCI class `0C0330`; Braswell's is 8086:22B5), written from the xHCI 1.2
+specification.
+
+- `Xhci.TC` takes the controller from the firmware (USB legacy support capability), resets it and
+  runs one command ring, one event ring and a transfer ring per endpoint, each a 4 KiB page of 256
+  TRBs closed by a link TRB. There are no interrupts: the event ring is polled by the USB task and
+  by any task waiting for its own transfer (the ring is locked, so they take turns). DMA memory
+  comes from the code heap, below 2 GiB. Registers above 4 GiB (UEFI may put 64-bit BARs there)
+  are mapped by `HwMmioPtr`.
+- `UsbCore.TC` finds devices on the root ports (reset, Enable Slot, Address Device), reads the
+  descriptors and strings, sets the configuration, sets up the endpoints of the interfaces it has
+  a driver for, and handles unplugging. The **USB task** polls every controller, the ports and
+  the HID devices every 4 ms. Hubs aren't supported yet.
+- `UsbHid.TC`: keyboards use the boot protocol. Each report becomes PS/2 set 1 scan codes put in
+  `kbd.fifo2`, the same path as the PS/2 keyboard (see [Input and output](io.md)), with key
+  repeat done by the task and the lock lights set from the lock keys. Mice, tablets and
+  touchpads use the report protocol and the report descriptor parser in `Input/Hid.TC`; their
+  motion goes to `ms_hard` as the PS/2 mouse's does.
+- `UsbMsc.TC`: mass storage with the bulk-only transport and SCSI (INQUIRY, TEST UNIT READY,
+  REQUEST SENSE, READ CAPACITY 10 and 16, READ 10, WRITE 10), with stall and reset recovery.
+  Each unit with 512-byte blocks becomes a `BDT_DRVR` disk.
+- `UsbRep;` shows the controllers, devices, interfaces and drivers; `UsbRep(TRUE);` adds each
+  port's status register.
+
+Tested in QEMU (`qemu-xhci` with `usb-kbd`, `usb-mouse`, `usb-tablet`, `usb-storage`, also as the
+UEFI boot drive) and in VirtualBox 7.0 (the USB 3 controller works without the Extension Pack;
+`--usbxhci on --keyboard usb --mouse usb` and a disk on a USB storage controller).
+
+## SD cards and eMMC
+
+[Storage/Sdhci.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Storage/Sdhci.TC)
+drives SD host controllers (SDHCI 3.0; PCI class `0805`, or ACPI `80860F14`, `80860F16`,
+`PNP0D40`). For Braswell's ACPI mode it first puts the controller in D0 through its private
+config space, as coreboot's `_PS0` does.
+
+- The controller is reset, the slot powered at the highest voltage it has and clocked at
+  400 kHz. Commands wait for their status bits with timeouts; on an error the command and data
+  lines are reset and the error status is kept for `MmcRep`.
+- eMMC: CMD1 until ready, CMD2, CMD3, CMD9, CMD7, then EXT_CSD (CMD8) for the size. The bus is
+  set to 8 bits (else 4) with CMD6 and checked by reading EXT_CSD again; then high speed at
+  52 MHz if card and controller have it, else 26 MHz.
+- SD: CMD8, ACMD41, CMD2, CMD3, CMD9, CMD7, a 4-bit bus, 25 MHz.
+- Data moves by ADMA2 through a 64 KiB buffer, or by PIO if the controller has no ADMA2 or ADMA
+  fails. Blocks are read and written with CMD17/18 and CMD24/25 (auto CMD12).
+- **Writes are off** until `MmcWriteAllow(TRUE);`: the Chromebook's eMMC holds ChromeOS. Until
+  then the drives are read-only and the driver refuses writes itself too.
+- `MmcStart` (late init) mounts the partitions; `MmcRep;` shows controllers, cards, EXT_CSD
+  fields and the partition table.
+
+Tested in QEMU 11 with `-device sdhci-pci,sd-spec-version=3 -device emmc,drive=...` (ADMA2 and,
+with `capareg` changed, PIO) and with `-device sd-card` on a version 2 controller.
+
+## I2C and touchpads
+
+[Bus/I2cDw.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Bus/I2cDw.TC)
+drives Synopsys DesignWare I2C controllers as Intel's LPSS has them (Braswell PCI
+8086:22C1-22C7 or ACPI `808622C1`, Bay Trail too): it takes them out of reset, uses master mode
+with 7-bit addresses at 100 or 400 kHz, with SCL timing from the ACPI `SSCN`/`FMCN` packages or
+defaults for a 133 MHz clock. `I2cXfer(bus,addr,wr,wlen,rd,rlen)` writes, reads, or writes then
+reads with a repeated start, and reports a missing device (address NAK), other aborts and
+timeouts. `I2cRep;` lists the buses; `I2cScan(n);` shows which addresses answer on bus n.
+
+[Input/I2cHid.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Input/I2cHid.TC)
+drives touchpads found in ACPI by their I2cSerialBus resource:
+
+- HID over I2C (`PNP0C50`, `ACPI0C50`): the HID descriptor register from `_DSM` (else 1), power
+  on, reset, the report descriptor through the parser in `Input/Hid.TC`.
+- Elan's protocol (`ELAN0000` and others, as Linux's elan_i2c speaks it): reset, power on,
+  absolute mode, the pad's size, then finger reports.
+
+Without a GPIO driver the interrupt line isn't used: a task reads each touchpad every 10 ms.
+Finger motion becomes relative pointer motion in `ms_hard` and the pad's click is the left
+button. Neither QEMU nor VirtualBox has this I2C controller, so this part runs first on the
+Chromebook.
+
+## The driver log
+
+[DrvLog.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/DrvLog.TC):
+`DrvrLog(fmt,...)` prints to COM1 when `drvr_log_ser` is on (`DrvrLogSer;`). The new drivers log
+what they find and every failure there, so a VM's serial file shows what happened even if the
+screen doesn't. It is off by default; for a log of the boot, set `drvr_log_ser=TRUE` in
+`DrvLog.TC`.
+
 ## Machine profiles
 
 A profile
@@ -248,13 +390,9 @@ Unknown machines get the generic PC profile.
 
 `MachineRep;` prints the profile for this machine with what was found and which driver serves
 it; `MachineLst;` lists the profiles; `MachineRep(MachineFind("Dell Chromebook 3180"));` shows
-another one. The Chromebook 3180 profile lists what stage 5 has to write: SDHCI for the eMMC
-(PCI 8086:2294) and SD slot, xHCI (8086:22B5), the keyboard through the 8042 of the Chrome EC,
-the LPSS I2C controllers (8086:22C1-22C7) and the I2C HID touchpad, the GOP framebuffer and
-ACPI power. coreboot can put the LPSS and eMMC controllers in ACPI mode, which hides them from
-PCI; the profile also lists their ACPI ids (`808622C1`, `80860F14`), which need the ACPI
-namespace, not there yet. What the real machine reports should be checked with `PciRep;` and
-`HwRep;`.
+another one. The Chromebook 3180 profile is described on [its own page](chromebook-3180.md). Its
+`quirks` function installs the Chromebook key layer (`KbdChromebookMap`). When several devices
+match a profile entry, `MachNeedDev` shows the one with a driver.
 
 ## Power off and reboot
 

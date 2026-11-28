@@ -1,0 +1,723 @@
+//SD host controller (SDHCI 3.0) with eMMC and SD cards. Braswell's eMMC
+//controller is PCI 8086:2294, or ACPI 80860F14 when coreboot hides it
+//from PCI; any SDHCI (PCI class 0805) works. Written from the SD Host
+//Controller Simplified Specification 3.00 and JEDEC eMMC 5.0 (JESD84-B50).
+//
+//Polled, no interrupts. Data moves by ADMA2 when the controller has it,
+//else by PIO, through a DMA buffer below 4 GiB. Each card is a $LK,"BDT_DRVR",A="MN:BDT_DRVR"$
+//disk; its GPT/MBR partitions with RedSea or FAT32 get drive letters.
+//
+//WRITES ARE OFF: the eMMC holds ChromeOS. $LK,"MmcWriteAllow",A="MN:MmcWriteAllow"$(TRUE) turns them on.
+//$LK,"MmcRep",A="MN:MmcRep"$ shows the controllers, the cards and the partition table.
+
+#help_index "Drivers/SD and eMMC"
+
+//Registers
+#define SDR_SDMA	0x00
+#define SDR_BLK_SIZE	0x04
+#define SDR_BLK_CNT	0x06
+#define SDR_ARG		0x08
+#define SDR_XFER_MODE	0x0C
+#define SDR_CMD		0x0E
+#define SDR_RESP	0x10
+#define SDR_DATA	0x20
+#define SDR_PRESENT	0x24
+#define SDR_HOST_CTL	0x28
+#define SDR_PWR_CTL	0x29
+#define SDR_CLK_CTL	0x2C
+#define SDR_TIMEOUT	0x2E
+#define SDR_RESET	0x2F
+#define SDR_INT_STS	0x30
+#define SDR_ERR_STS	0x32
+#define SDR_INT_EN	0x34
+#define SDR_ERR_EN	0x36
+#define SDR_INT_SIG	0x38
+#define SDR_ERR_SIG	0x3A
+#define SDR_HOST_CTL2	0x3E
+#define SDR_CAPS	0x40
+#define SDR_CAPS2	0x44
+#define SDR_ADMA_ERR	0x54
+#define SDR_ADMA_ADDR	0x58
+#define SDR_VER		0xFE
+
+#define SDI_CMD_DONE	0x0001
+#define SDI_XFER_DONE	0x0002
+#define SDI_WR_READY	0x0010
+#define SDI_RD_READY	0x0020
+#define SDI_ERR		0x8000
+
+//Response types for SdCmd
+#define SDRSP_NONE	0
+#define SDRSP_R1	1	//48 bits, CRC and index checked (R1, R6, R7)
+#define SDRSP_R1B	2	//R1 with busy
+#define SDRSP_R2	3	//136 bits (CID, CSD)
+#define SDRSP_R3	4	//48 bits, no checks (OCR)
+
+//SdCmd flags
+#define SDCF_DATA	1
+#define SDCF_READ	2
+#define SDCF_MULTI	4
+
+#define SD_BUF_BLKS	128	//64 KiB per command
+
+#define MMCT_NONE	0
+#define MMCT_EMMC	1
+#define MMCT_SD		2
+
+public class CSdhci
+{//One SD host controller slot and its card.
+  CSdhci *next;
+  CHwDev *hd;
+  I64	num,phys,ver,caps,caps2,base_clk,clk,lock,
+	type,		//$LK,"MMCT_EMMC",A="MN:MMCT_EMMC"$, MMCT_SD or none
+	rca,ocr,blk_cnt,bus_width,ext_csd_rev,mid,
+	cmds,errs,last_cmd,last_int,last_err;
+  U8	*r,*buf,*adma,*ext_csd;
+  U32	cid[4],csd[4];
+  U8	pnm[8];
+  CBlkDev *bd;
+  Bool	sector,adma2,hs,write_ok,mounted,pad[3];
+};
+
+class CSdGlbls
+{
+  CSdhci *head,*tail;
+  I64	cnt;
+  Bool	write_ok,pad[7];
+};
+CSdGlbls sdhci;
+
+U8 SdR8(CSdhci *s,I64 off) {return *(s->r+off)(U8 *);}
+U16 SdR16(CSdhci *s,I64 off) {return *(s->r+off)(U16 *);}
+U32 SdR32(CSdhci *s,I64 off) {return *(s->r+off)(U32 *);}
+U0 SdW8(CSdhci *s,I64 off,I64 v) {*(s->r+off)(U8 *)=v;}
+U0 SdW16(CSdhci *s,I64 off,I64 v) {*(s->r+off)(U16 *)=v;}
+U0 SdW32(CSdhci *s,I64 off,I64 v) {*(s->r+off)(U32 *)=v;}
+
+Bool SdWait(CSdhci *s,I64 off,I64 mask,I64 val,F64 timeout)
+{//Wait until (32-bit register & mask)==val.
+  F64 t0=tS;
+  while (SdR32(s,off)&mask!=val)
+    if (tS-t0>timeout)
+      return FALSE;
+  return TRUE;
+}
+
+Bool SdReset(CSdhci *s,I64 what)
+{//Software reset: 1 all, 2 command line, 4 data line.
+  F64 t0=tS;
+  SdW8(s,SDR_RESET,what);
+  while (SdR8(s,SDR_RESET)&what)
+    if (tS-t0>0.25) {
+      DrvrLog("SDHCI %d: reset %d didn't finish\n",s->num,what);
+      return FALSE;
+    }
+  return TRUE;
+}
+
+Bool SdClkSet(CSdhci *s,I64 hz)
+{//Set the card clock, at most hz.
+  I64 div=0,v;
+  F64 t0;
+  SdW16(s,SDR_CLK_CTL,SdR16(s,SDR_CLK_CTL)&~4); //Card clock off
+  if (!hz)
+    return TRUE;
+  if (s->base_clk>hz) {
+    if (s->ver>=2) {//Version 3: 10-bit divider, clock=base/(2*div)
+      div=(s->base_clk+2*hz-1)/(2*hz);
+      if (div>0x3FF) div=0x3FF;
+    } else {//Version 1 and 2: a power of two
+      div=1;
+      while (div<0x80 && s->base_clk/(2*div)>hz)
+	div<<=1;
+    }
+  }
+  if (div)
+    s->clk=s->base_clk/(2*div);
+  else
+    s->clk=s->base_clk;
+  v=(div&0xFF)<<8|(div>>8&3)<<6|1; //Internal clock on
+  SdW16(s,SDR_CLK_CTL,v);
+  t0=tS;
+  while (!(SdR16(s,SDR_CLK_CTL)&2))
+    if (tS-t0>0.15) {
+      "SDHCI %d: the internal clock doesn't get stable\n",s->num;
+      return FALSE;
+    }
+  SdW16(s,SDR_CLK_CTL,v|4); //Card clock on
+  Busy(1000);
+  return TRUE;
+}
+
+I64 SdCmd(CSdhci *s,I64 idx,I64 arg,I64 rsp,I64 flags=0,I64 blks=0,
+	U8 *buf=NULL,F64 timeout=1.0)
+{//Send a command. Data goes through s->buf (blks<=SD_BUF_BLKS); buf: copy to
+//or from it. Returns 0, or the error status (int<<16|err) on failure.
+  I64 cmd,mode=0,sts,err=0,i,j,inhibit=1;
+  U32 *d;
+  F64 t0;
+  s->cmds++;
+  s->last_cmd=idx;
+  if (flags&SDCF_DATA || rsp==SDRSP_R1B)
+    inhibit=3;
+  if (!SdWait(s,SDR_PRESENT,inhibit,0,0.5)) {
+    DrvrLog("SDHCI %d: CMD%d: lines busy (present 0x%X)\n",s->num,idx,
+	  SdR32(s,SDR_PRESENT));
+    SdReset(s,6);
+  }
+  SdW16(s,SDR_INT_STS,0xFFFF);
+  SdW16(s,SDR_ERR_STS,0xFFFF);
+  if (flags&SDCF_DATA) {
+    if (!(flags&SDCF_READ) && buf)
+      MemCpy(s->buf,buf,blks*BLK_SIZE);
+    SdW16(s,SDR_BLK_SIZE,BLK_SIZE|7<<12);
+    SdW16(s,SDR_BLK_CNT,blks);
+    if (flags&SDCF_MULTI)
+      mode|=2|4|0x20; //Block count, auto CMD12, multiple
+    if (flags&SDCF_READ)
+      mode|=0x10;
+    if (s->adma2) {
+      mode|=1;
+      d=s->adma; //Two 32 KiB descriptors cover the buffer
+      i=blks*BLK_SIZE;
+      j=MinI64(i,0x8000);
+      d[0]=0x21|j<<16;		//Valid, transfer
+      d[1]=s->buf;
+      if (i>0x8000) {
+	d[2]=0x23|(i-0x8000)<<16;	//Valid, end, transfer
+	d[3]=s->buf+0x8000;
+      } else
+	d[0]|=2;		//End
+      SdW32(s,SDR_ADMA_ADDR,s->adma);
+      SdW32(s,SDR_ADMA_ADDR+4,0);
+    }
+  }
+  SdW32(s,SDR_ARG,arg);
+  SdW16(s,SDR_XFER_MODE,mode);
+  cmd=idx<<8;
+  switch (rsp) {
+    case SDRSP_R1:  cmd|=0x1A; break; //48, CRC, index
+    case SDRSP_R1B: cmd|=0x1B; break; //48 busy, CRC, index
+    case SDRSP_R2:  cmd|=0x09; break; //136, CRC
+    case SDRSP_R3:  cmd|=0x02; break; //48
+  }
+  if (flags&SDCF_DATA)
+    cmd|=0x20;
+  SdW16(s,SDR_CMD,cmd);
+//Command complete
+  t0=tS;
+  while (TRUE) {
+    sts=SdR16(s,SDR_INT_STS);
+    if (sts&(SDI_CMD_DONE|SDI_ERR))
+      break;
+    if (tS-t0>timeout) {
+      err=0x10000; //Our timeout
+      goto sc_err;
+    }
+  }
+  if (sts&SDI_ERR)
+    goto sc_err;
+  SdW16(s,SDR_INT_STS,SDI_CMD_DONE);
+//Data or busy
+  if (flags&SDCF_DATA) {
+    if (!s->adma2)
+      for (i=0;i<blks;i++) {
+	t0=tS;
+	while (!(SdR16(s,SDR_INT_STS)&
+	      (SDI_ERR|SDI_RD_READY|SDI_WR_READY))) {
+	  if (tS-t0>timeout) {
+	    err=0x20000;
+	    goto sc_err;
+	  }
+	}
+	if (SdR16(s,SDR_INT_STS)&SDI_ERR)
+	  goto sc_err;
+	d=s->buf+i*BLK_SIZE;
+	if (flags&SDCF_READ) {
+	  SdW16(s,SDR_INT_STS,SDI_RD_READY);
+	  for (j=0;j<BLK_SIZE/4;j++)
+	    d[j]=SdR32(s,SDR_DATA);
+	} else {
+	  SdW16(s,SDR_INT_STS,SDI_WR_READY);
+	  for (j=0;j<BLK_SIZE/4;j++)
+	    SdW32(s,SDR_DATA,d[j]);
+	}
+      }
+  }
+  if (flags&SDCF_DATA || rsp==SDRSP_R1B) {
+    t0=tS;
+    while (!((sts=SdR16(s,SDR_INT_STS))&(SDI_XFER_DONE|SDI_ERR)))
+      if (tS-t0>timeout) {
+	err=0x30000;
+	goto sc_err;
+      }
+    if (sts&SDI_ERR)
+      goto sc_err;
+    SdW16(s,SDR_INT_STS,SDI_XFER_DONE);
+  }
+  if (flags&SDCF_DATA && flags&SDCF_READ && buf)
+    MemCpy(buf,s->buf,blks*BLK_SIZE);
+  return 0;
+sc_err:
+  s->errs++;
+  err|=SdR16(s,SDR_INT_STS)<<16&0xFFFF0000|SdR16(s,SDR_ERR_STS);
+  s->last_err=err;
+  s->last_int=SdR16(s,SDR_INT_STS);
+  if (SdR16(s,SDR_ERR_STS)&0x200)
+    DrvrLog("SDHCI %d: ADMA error 0x%X\n",s->num,SdR8(s,SDR_ADMA_ERR));
+  DrvrLog("SDHCI %d: CMD%d arg 0x%X failed: status 0x%X\n",s->num,idx,arg,err);
+  SdW16(s,SDR_INT_STS,0xFFFF);
+  SdW16(s,SDR_ERR_STS,0xFFFF);
+  SdReset(s,6);
+  if (!err) err=1;
+  return err;
+}
+
+I64 SdResp(CSdhci *s)
+{
+  return SdR32(s,SDR_RESP);
+}
+
+U0 SdR2Get(CSdhci *s,U32 *dst)
+{
+  I64 i;
+  for (i=0;i<4;i++)
+    dst[i]=SdR32(s,SDR_RESP+4*i);
+}
+
+I64 SdStatus(CSdhci *s)
+{//CMD13 SEND_STATUS: the card status, or -1.
+  if (SdCmd(s,13,s->rca<<16,SDRSP_R1))
+    return -1;
+  return SdResp(s);
+}
+
+Bool MmcSwitch(CSdhci *s,I64 index,I64 val)
+{//CMD6 SWITCH: write one EXT_CSD byte, then check the card took it.
+  I64 st;
+  F64 t0;
+  if (SdCmd(s,6,3<<24|index<<16|val<<8,SDRSP_R1B,,,,1.0))
+    return FALSE;
+  t0=tS;
+  do {
+    st=SdStatus(s);
+    if (st<0)
+      return FALSE;
+    if (st&0x80) {
+      DrvrLog("SDHCI %d: SWITCH %d=%d: switch error\n",s->num,index,val);
+      return FALSE;
+    }
+  } while (st>>9&15!=4 && tS-t0<0.5); //Back in transfer state
+  return TRUE;
+}
+
+Bool MmcExtCsdRead(CSdhci *s)
+{//CMD8 SEND_EXT_CSD
+  if (!s->ext_csd)
+    s->ext_csd=ACAlloc(512);
+  return !SdCmd(s,8,0,SDRSP_R1,SDCF_DATA|SDCF_READ,1,s->ext_csd);
+}
+
+U0 SdPnmGet(CSdhci *s,I64 n)
+{//Product name from the CID.
+  U8 *b=s->cid;
+  I64 i;
+  for (i=0;i<n;i++)
+    if (CH_SPACE<=b[11-i]<0x7F)
+      s->pnm[i]=b[11-i];
+    else
+      s->pnm[i]='?';
+  s->pnm[n]=0;
+  s->mid=b[14];
+}
+
+I64 SdCsdBlks(CSdhci *s)
+{//Capacity in 512-byte blocks from the CSD (SD v1/v2, eMMC up to 2 GB).
+  I64 c_size,mult,bl_len;
+  U32 *r=s->csd;
+  if (s->type==MMCT_SD && r[3]>>22&3==1) {//CSD version 2
+    c_size=r[1]>>8&0x3FFFFF;
+    return (c_size+1)*1024;
+  }
+  c_size=(r[1]>>22|r[2]<<10)&0xFFF;
+  mult=r[1]>>7&7;
+  bl_len=r[2]>>8&0xF;
+  return (c_size+1)<<(mult+2)<<bl_len>>9;
+}
+
+Bool MmcInit(CSdhci *s)
+{//eMMC: CMD1 ... CMD7, EXT_CSD, 8/4-bit bus, high speed.
+  I64 i,ocr;
+  F64 t0=tS;
+  do {
+    if (SdCmd(s,1,0x40FF8080,SDRSP_R3,,,,0.1))
+      return FALSE;
+    ocr=SdResp(s);
+    if (ocr&0x80000000)
+      break;
+    Sleep(10);
+  } while (tS-t0<1.0);
+  if (!(ocr&0x80000000)) {
+    "SDHCI %d: eMMC stays busy after CMD1 (OCR 0x%X)\n",s->num,ocr;
+    return FALSE;
+  }
+  s->type=MMCT_EMMC;
+  s->ocr=ocr;
+  s->sector=ocr>>29&3==2;
+  s->rca=1;
+  if (SdCmd(s,2,0,SDRSP_R2)) return FALSE;
+  SdR2Get(s,s->cid);
+  if (SdCmd(s,3,s->rca<<16,SDRSP_R1)) return FALSE;
+  if (SdCmd(s,9,s->rca<<16,SDRSP_R2)) return FALSE;
+  SdR2Get(s,s->csd);
+  if (SdCmd(s,7,s->rca<<16,SDRSP_R1B)) return FALSE;
+  SdPnmGet(s,6);
+  SdClkSet(s,MinI64(s->base_clk,26000000));
+  if (!MmcExtCsdRead(s)) {
+    "SDHCI %d: can't read the eMMC's EXT_CSD\n",s->num;
+    return FALSE;
+  }
+  s->ext_csd_rev=s->ext_csd[192];
+  if (s->sector)
+    s->blk_cnt=*(s->ext_csd+212)(U32 *);
+  else
+    s->blk_cnt=SdCsdBlks(s);
+//Bus width: 8 bits, else 4, checked by reading EXT_CSD again.
+  s->bus_width=1;
+  for (i=2;i>=1;i--)
+    if (MmcSwitch(s,183,i)) {
+      if (i==2)
+	SdW8(s,SDR_HOST_CTL,SdR8(s,SDR_HOST_CTL)&~2|0x20);
+      else
+	SdW8(s,SDR_HOST_CTL,SdR8(s,SDR_HOST_CTL)&~0x20|2);
+      if (MmcExtCsdRead(s)) {
+	s->bus_width=4*i;
+	break;
+      }
+      SdW8(s,SDR_HOST_CTL,SdR8(s,SDR_HOST_CTL)&~0x22);
+      MmcSwitch(s,183,0);
+    }
+//High speed (52 MHz) if the card and controller have it.
+  if (s->ext_csd[196]&2 && s->caps&0x200000 && s->base_clk>26000000 &&
+	MmcSwitch(s,185,1)) {
+    SdW8(s,SDR_HOST_CTL,SdR8(s,SDR_HOST_CTL)|4);
+    SdClkSet(s,52000000);
+    if (MmcExtCsdRead(s))
+      s->hs=TRUE;
+    else {
+      SdW8(s,SDR_HOST_CTL,SdR8(s,SDR_HOST_CTL)&~4);
+      SdClkSet(s,26000000);
+      MmcSwitch(s,185,0);
+    }
+  }
+  return TRUE;
+}
+
+Bool SdCardInit(CSdhci *s)
+{//SD: CMD8, ACMD41, CMD2, CMD3, CMD9, CMD7, 4-bit bus.
+  I64 ocr=0,arg=0x00FF8000;
+  F64 t0;
+  Bool v2=FALSE;
+  SdCmd(s,0,0,SDRSP_NONE);
+  if (!SdCmd(s,8,0x1AA,SDRSP_R1,,,,0.1) && SdResp(s)&0xFFF==0x1AA) {
+    v2=TRUE;
+    arg|=0x40000000;
+  }
+  t0=tS;
+  do {
+    if (SdCmd(s,55,0,SDRSP_R1,,,,0.1) || SdCmd(s,41,arg,SDRSP_R3,,,,0.1))
+      return FALSE;
+    ocr=SdResp(s);
+    if (ocr&0x80000000)
+      break;
+    Sleep(10);
+  } while (tS-t0<1.0);
+  if (!(ocr&0x80000000))
+    return FALSE;
+  s->type=MMCT_SD;
+  s->ocr=ocr;
+  s->sector=v2 && ocr&0x40000000;
+  if (SdCmd(s,2,0,SDRSP_R2)) return FALSE;
+  SdR2Get(s,s->cid);
+  if (SdCmd(s,3,0,SDRSP_R1)) return FALSE;
+  s->rca=SdResp(s)>>16;
+  if (SdCmd(s,9,s->rca<<16,SDRSP_R2)) return FALSE;
+  SdR2Get(s,s->csd);
+  if (SdCmd(s,7,s->rca<<16,SDRSP_R1B)) return FALSE;
+  SdPnmGet(s,5);
+  s->blk_cnt=SdCsdBlks(s);
+  if (!s->sector)
+    SdCmd(s,16,BLK_SIZE,SDRSP_R1);
+  s->bus_width=1;
+  if (!SdCmd(s,55,s->rca<<16,SDRSP_R1) && !SdCmd(s,6,2,SDRSP_R1)) {
+    SdW8(s,SDR_HOST_CTL,SdR8(s,SDR_HOST_CTL)|2);
+    s->bus_width=4;
+  }
+  SdClkSet(s,MinI64(s->base_clk,25000000));
+  return TRUE;
+}
+
+Bool SdhciStart(CSdhci *s)
+{//Reset the controller, power and clock the slot, find the card.
+  I64 v;
+  s->ver=SdR16(s,SDR_VER)&0xFF;
+  s->caps=SdR32(s,SDR_CAPS);
+  s->caps2=SdR32(s,SDR_CAPS2);
+  if (s->caps==0xFFFFFFFF) {
+    "SDHCI %d: registers read 0xFFFFFFFF, not a working controller\n",s->num;
+    return FALSE;
+  }
+  if (s->ver>=2)
+    s->base_clk=(s->caps>>8&0xFF)*1000000;
+  else
+    s->base_clk=(s->caps>>8&0x3F)*1000000;
+  if (!s->base_clk) {
+    s->base_clk=50000000;
+    DrvrLog("SDHCI %d: base clock not given, assuming 50 MHz\n",s->num);
+  }
+  DrvrLog("SDHCI %d: version %d, caps 0x%X 0x%X, base clock %d MHz\n",
+	s->num,s->ver+1,s->caps,s->caps2,s->base_clk/1000000);
+  if (!SdReset(s,1))
+    return FALSE;
+  SdW16(s,SDR_INT_EN,0x00FF&~0xC0|SDI_ERR); //No card insert/remove
+  SdW16(s,SDR_ERR_EN,0xFFFF);
+  SdW16(s,SDR_INT_SIG,0);
+  SdW16(s,SDR_ERR_SIG,0);
+  SdW8(s,SDR_TIMEOUT,0xE);
+//ADMA2 when it has it (32-bit addresses: our buffers are below 4 GiB)
+  s->adma2=ToBool(s->caps&0x80000);
+  v=SdR8(s,SDR_HOST_CTL)&~0x18;
+  if (s->adma2)
+    v|=0x10;
+  SdW8(s,SDR_HOST_CTL,v&~0x26); //1-bit, normal speed
+//Power: the highest voltage it has
+  if (s->caps&0x1000000)
+    v=7<<1;
+  else if (s->caps&0x2000000)
+    v=6<<1;
+  else
+    v=5<<1;
+  SdW8(s,SDR_PWR_CTL,v);
+  SdW8(s,SDR_PWR_CTL,v|1);
+  Sleep(10);
+  if (!SdClkSet(s,400000))
+    return FALSE;
+  Sleep(2);
+  SdCmd(s,0,0,SDRSP_NONE); //GO_IDLE
+  Sleep(2);
+  if (MmcInit(s) || SdCardInit(s)) {
+    "SDHCI %d: %z %s, %d MiB, %d-bit bus, %d MHz%z\n",s->num,s->type,
+	  "none\0eMMC\0SD card\0",s->pnm,s->blk_cnt>>11,s->bus_width,
+	  s->clk/1000000,s->adma2,", PIO\0, ADMA2\0";
+    return TRUE;
+  }
+  s->type=MMCT_NONE;
+  DrvrLog("SDHCI %d: no card\n",s->num);
+  return TRUE;
+}
+
+Bool SdRw(CSdhci *s,U8 *buf,I64 blk,I64 cnt,Bool wr)
+{
+  I64 n,arg,res=TRUE,err,tries;
+  if (!s->type)
+    return FALSE;
+  if (wr && !s->write_ok) {
+    "SDHCI %d: writing is off (the eMMC holds ChromeOS). "
+	  "MmcWriteAllow(TRUE); turns it on.\n",s->num;
+    return FALSE;
+  }
+  XhciLock(&s->lock);
+  while (cnt>0) {
+    n=MinI64(cnt,SD_BUF_BLKS);
+    if (s->sector)
+      arg=blk;
+    else
+      arg=blk*BLK_SIZE;
+    for (tries=0;tries<3;tries++) {
+      if (wr) {
+	if (n>1)
+	  err=SdCmd(s,25,arg,SDRSP_R1,SDCF_DATA|SDCF_MULTI,n,buf,2.0);
+	else
+	  err=SdCmd(s,24,arg,SDRSP_R1,SDCF_DATA,1,buf,2.0);
+      } else {
+	if (n>1)
+	  err=SdCmd(s,18,arg,SDRSP_R1,SDCF_DATA|SDCF_READ|SDCF_MULTI,n,buf,2.0);
+	else
+	  err=SdCmd(s,17,arg,SDRSP_R1,SDCF_DATA|SDCF_READ,1,buf,2.0);
+      }
+      if (!err)
+	break;
+      if (s->adma2 && SdR16(s,SDR_ERR_STS)&0x200)
+	s->adma2=FALSE;
+      SdCmd(s,12,0,SDRSP_R1B); //STOP, in case the card is still sending
+      if (s->adma2 && tries==1) {//Twice with DMA: try PIO
+	s->adma2=FALSE;
+	SdW8(s,SDR_HOST_CTL,SdR8(s,SDR_HOST_CTL)&~0x18);
+	"SDHCI %d: ADMA2 failed, using PIO\n",s->num;
+      }
+    }
+    if (err) {
+      "SDHCI %d: %z of block %d failed (status 0x%X)\n",s->num,wr,
+	    "read\0write\0",blk,err;
+      res=FALSE;
+      break;
+    }
+    buf+=n*BLK_SIZE;
+    blk+=n;
+    cnt-=n;
+  }
+  XhciUnlock(&s->lock);
+  return res;
+}
+
+Bool SdRBlks(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt)
+{
+  return SdRw(bd->drvr_data,buf,blk,cnt,FALSE);
+}
+
+Bool SdWBlks(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt)
+{
+  return SdRw(bd->drvr_data,buf,blk,cnt,TRUE);
+}
+
+U0 SdhciAcpiD0(CHwDev *hd)
+{//Braswell SCC in ACPI mode: the second memory resource is the device's
+//PCI config space; clear PMCSR (0x84) power state bits to put it in D0,
+//as coreboot's _PS0 does.
+  CAcpiDev *ad=hd->acpi;
+  U32 *pmcsr;
+  if (ad && ad->mem_cnt>=2 && ad->mem_size[1]>=0x100 &&
+	(pmcsr=HwMmioPtr(ad->mem_base[1]+0x84,4)) && *pmcsr&3) {
+    DrvrLog("SDHCI: PMCSR 0x%X, setting D0\n",*pmcsr);
+    *pmcsr&=~3;
+    Sleep(10);
+  }
+}
+
+Bool SdhciDrvrInit(CHwDev *hd)
+{
+  CSdhci *s;
+  CPCIDev *p=hd->pci;
+  I64 phys=0,i;
+  if (p) {
+    for (i=0;i<PCI_BARS_NUM;i++)
+      if (p->bar_type[i]&0x7F==PCIBT_MEM32 || p->bar_type[i]&0x7F==PCIBT_MEM64) {
+	phys=p->bar[i];
+	break;
+      }
+    PCIWriteU16(p->bus,p->dev,p->fun,PCIR_CMD,
+	  PCIReadU16(p->bus,p->dev,p->fun,PCIR_CMD)|PCI_CMD_MEM|PCI_CMD_MASTER);
+  } else {
+    phys=hd->mmio_base;
+    SdhciAcpiD0(hd);
+  }
+  s=ACAlloc(sizeof(CSdhci));
+  s->hd=hd;
+  s->num=sdhci.cnt;
+  s->phys=phys;
+  if (!(s->r=HwMmioPtr(phys,0x100))) {
+    "SDHCI: registers at 0x%X can't be reached\n",phys;
+    Free(s);
+    return FALSE;
+  }
+  s->buf=UsbDmaAlloc(SD_BUF_BLKS*BLK_SIZE,0x10000);
+  s->adma=UsbDmaAlloc(64,64);
+  s->write_ok=sdhci.write_ok;
+  if (!SdhciStart(s)) {
+    Free(s);
+    return FALSE;
+  }
+  if (sdhci.tail)
+    sdhci.tail->next=s;
+  else
+    sdhci.head=s;
+  sdhci.tail=s;
+  sdhci.cnt++;
+  hd->drvr_data=s;
+  return TRUE;
+}
+
+public U0 MmcStart()
+{//From $LK,"DrvrsLateInit",A="MN:DrvrsLateInit"$: block devices and drive letters for the cards.
+  CSdhci *s;
+  U8 buf[64];
+  I64 flags;
+  for (s=sdhci.head;s;s=s->next)
+    if (s->type && !s->bd) {
+      StrPrint(buf,"%z %s",s->type,"none\0eMMC\0SD\0",s->pnm);
+      flags=0;
+      if (!s->write_ok)
+	flags=BDF_READ_ONLY;
+      if (s->type==MMCT_SD)
+	flags|=BDF_REMOVABLE;
+      if (s->bd=DskDrvrAdd(s->blk_cnt,&SdRBlks,&SdWBlks,s,buf,NULL,flags)) {
+	"SDHCI %d: %s, %d MiB%z\n",s->num,buf,s->blk_cnt>>11,
+	      s->write_ok," (read-only)\0 (writable)\0";
+	DskDrvrMount(s->bd);
+      }
+    }
+}
+
+public U0 MmcWriteAllow(Bool allow=TRUE)
+{//Let Anokos write to the eMMC and SD cards. Off at boot: the Chromebook's
+//eMMC holds ChromeOS, and a wrong write can make it unbootable.
+  CSdhci *s;
+  sdhci.write_ok=allow;
+  for (s=sdhci.head;s;s=s->next) {
+    s->write_ok=allow;
+    if (s->bd) {
+      if (allow)
+	s->bd->flags&=~BDF_READ_ONLY;
+      else
+	s->bd->flags|=BDF_READ_ONLY;
+    }
+  }
+  if (allow)
+    "eMMC/SD writes are ON. Formatting or copying to these drives changes "
+	  "the card.\n";
+  else
+    "eMMC/SD writes are off.\n";
+}
+
+public U0 MmcRep()
+{//SD host controllers, their cards and the partition tables.
+  CSdhci *s;
+  U8 buf[STR_LEN];
+  if (!sdhci.head)
+    "No SD host controller (SDHCI) is running.\n";
+  for (s=sdhci.head;s;s=s->next) {
+    "$$PURPLE$$SDHCI %d$$FG$$ %s, version %d.00, base clock %d MHz, %z\n",
+	  s->num,HwDevWhere(s->hd,buf),s->ver+1,s->base_clk/1000000,
+	  s->adma2,"PIO\0ADMA2\0";
+    "  caps 0x%08X 0x%08X, %d commands, %d errors",s->caps,s->caps2,s->cmds,
+	  s->errs;
+    if (s->errs)
+      " (last CMD%d status 0x%X)",s->last_cmd,s->last_err;
+    '\n';
+    if (!s->type)
+      "  No card.\n";
+    else {
+      "  %z \"%s\" maker 0x%02X, %d blocks (%d MiB), %d-bit bus, %d MHz%z\n",
+	    s->type,"none\0eMMC\0SD card\0",s->pnm,s->mid,s->blk_cnt,
+	    s->blk_cnt>>11,s->bus_width,s->clk/1000000,
+	    s->hs," (legacy timing)\0 high speed\0";
+      if (s->type==MMCT_EMMC && s->ext_csd)
+	"  EXT_CSD rev %d, card type 0x%X, partition config 0x%X, OCR 0x%X\n",
+	      s->ext_csd_rev,s->ext_csd[196],s->ext_csd[179],s->ocr;
+      "  Writes %z\n",s->write_ok,
+	    "off (MmcWriteAllow(TRUE); turns them on)\0on\0";
+      if (s->bd)
+	DskPrtRep(s->bd);
+    }
+  }
+}
+
+U0 SdhciDrvrReg()
+{
+  CDrvr *d=DrvrNew("sdhci","SD host controller: eMMC and SD cards",
+	DRVT_STORAGE,&SdhciDrvrInit);
+  DrvrMatchAdd(d,DMK_PCI_CLASS,0x080500,0xFFFF00);
+  DrvrMatchAdd(d,DMK_HWID,,,"80860F14"); //Bay Trail/Braswell SCC eMMC
+  DrvrMatchAdd(d,DMK_HWID,,,"80860F16"); //SD card
+  DrvrMatchAdd(d,DMK_HWID,,,"PNP0D40");  //Any SDHCI in ACPI
+}

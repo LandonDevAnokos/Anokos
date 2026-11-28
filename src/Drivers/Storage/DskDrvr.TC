@@ -1,0 +1,350 @@
+//Disks served by a driver ($LK,"BDT_DRVR",A="MN:BDT_DRVR"$): USB drives, the eMMC. The driver
+//gives two functions that read and write 512-byte blocks from the start
+//of the device; $LK,"DskDrvrAdd",A="MN:DskDrvrAdd"$() makes the CBlkDev and $LK,"DskDrvrMount",A="MN:DskDrvrMount"$() finds
+//the partitions (GPT, MBR, or a file system on the whole device) and gives
+//each one with a file system Anokos reads (RedSea, FAT32) a drive letter
+//from C: to L:, after the ATA disks. Other partitions are listed by
+//$LK,"DskPrtRep",A="MN:DskPrtRep"$() but get no letter.
+
+#help_index "File/Low Level/Disk Drivers"
+
+#define DSKD_PRTS_MAX	32
+
+class CDskPrt
+{//One partition, from the GPT or MBR.
+  I64	start,size,	//Blocks
+	mbr_type,	//0 for GPT
+	fs_type;	//FSt_REDSEA, FSt_FAT32 or FSt_UNKNOWN
+  U8	type_guid[16],
+	name[40],
+	drv_let;	//0 if not mounted
+};
+
+class CDskPrtTbl
+{
+  I64	cnt;
+  Bool	gpt,whole;	//whole: a file system on the whole device
+  CDskPrt p[DSKD_PRTS_MAX];
+};
+
+U0 DskIdStrSet(U16 *rec,I64 word,I64 words,U8 *st)
+{//Put st in an ATA IDENTIFY style record, so $LK,"DrvModelNum",A="MN:DrvModelNum"$ shows it.
+  I64 i,c0,c1,n=StrLen(st);
+  for (i=0;i<words;i++) {
+    if (2*i<n) c0=st[2*i]; else c0=CH_SPACE;
+    if (2*i+1<n) c1=st[2*i+1]; else c1=CH_SPACE;
+    rec[word+i]=c0<<8|c1;
+  }
+}
+
+public CBlkDev *DskDrvrAdd(I64 blk_cnt,
+	Bool (*fp_rblks)(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt),
+	Bool (*fp_wblks)(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt),
+	U8 *drvr_data,U8 *model=NULL,U8 *serial=NULL,I64 flags=0)
+{//A new block device served by a driver. flags: $LK,"BDF_READ_ONLY",A="MN:BDF_READ_ONLY"$, $LK,"BDF_REMOVABLE",A="MN:BDF_REMOVABLE"$.
+//Returns NULL if all $LK,"BLKDEVS_NUM",A="MN:BLKDEVS_NUM"$ slots are used.
+  I64 i;
+  CBlkDev *bd;
+  if (!blkdev.blkdevs)
+    return NULL;
+  for (i=0;i<BLKDEVS_NUM;i++) {
+    bd=&blkdev.blkdevs[i];
+    if (bd->bd_signature!=BD_SIGNATURE_VAL) {
+      MemSet(bd,0,sizeof(CBlkDev));
+      bd->type=BDT_DRVR;
+      bd->first_drv_let='C';
+      bd->flags=BDF_READ_CACHE|flags;
+      bd->blk_size=BLK_SIZE;
+      bd->max_blk=blk_cnt-1;
+      bd->max_reads=128;
+      bd->max_writes=128;
+      bd->drvr_data=drvr_data;
+      bd->drvr_rblks=fp_rblks;
+      bd->drvr_wblks=fp_wblks;
+      bd->dev_id_record=ACAlloc(512);
+      if (model)
+	DskIdStrSet(bd->dev_id_record,27,20,model);
+      if (serial)
+	DskIdStrSet(bd->dev_id_record,10,10,serial);
+      bd->bd_signature=BD_SIGNATURE_VAL;
+      return bd;
+    }
+  }
+  return NULL;
+}
+
+I64 DskFsType(U8 *b)
+{//File system in a boot block: FSt_REDSEA, FSt_FAT32 or FSt_UNKNOWN.
+  CFAT32Boot *f=b;
+  CRedSeaBoot *r=b;
+  if (r->signature==MBR_PT_REDSEA && r->signature2==0xAA55)
+    return FSt_REDSEA;
+  if (f->signature==0xAA55 && f->bytes_per_sect==BLK_SIZE &&
+	!f->old_sects_per_fat && f->sects_per_fat && f->sects_per_clus &&
+	!MemCmp(b+82,"FAT32",5))
+    return FSt_FAT32;
+  return FSt_UNKNOWN;
+}
+
+Bool DskDrvrRead(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt)
+{//Read straight from the driver, no cache and no drive.
+  Bool res=FALSE;
+  try
+    res=(*bd->drvr_rblks)(bd,buf,blk,cnt);
+  catch
+    Fs->catch_except=TRUE;
+  return res;
+}
+
+U0 DskGuidPrint(U8 *buf,U8 *g)
+{//A GPT GUID as text. The first three fields are little endian.
+  StrPrint(buf,"%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+	*g(U32 *),*(g+4)(U16 *),*(g+6)(U16 *),g[8],g[9],
+	g[10],g[11],g[12],g[13],g[14],g[15]);
+}
+
+U8 *DskGuidName(U8 *g)
+{//What a GPT partition type GUID means.
+  U8 buf[64];
+  DskGuidPrint(buf,g);
+  if (!StrCmp(buf,"EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"))
+    return "Basic data (FAT/NTFS)";
+  if (!StrCmp(buf,"C12A7328-F81F-11D2-BA4B-00A0C93EC93B"))
+    return "EFI system";
+  if (!StrCmp(buf,"FE3A2A5D-4F32-41A7-B725-ACCC3285A309"))
+    return "ChromeOS kernel";
+  if (!StrCmp(buf,"3CB8E202-3B7E-47DD-8A3C-7FF2A13CFCEC"))
+    return "ChromeOS root";
+  if (!StrCmp(buf,"2E0A753D-9E48-43B0-8337-B15192CB1B5E"))
+    return "ChromeOS reserved";
+  if (!StrCmp(buf,"CAB6E88E-ABF3-4102-A07A-D4BB9BE3C1D3"))
+    return "ChromeOS firmware";
+  if (!StrCmp(buf,"0FC63DAF-8483-4772-8E79-3D69D8477DE4"))
+    return "Linux data";
+  if (!StrCmp(buf,"21686148-6449-6E6F-744E-656564454649"))
+    return "BIOS boot";
+  return "";
+}
+
+U0 DskPrtFsSet(CBlkDev *bd,CDskPrt *p,U8 *b)
+{
+  p->fs_type=FSt_UNKNOWN;
+  if (p->size>0 && DskDrvrRead(bd,b,p->start,1))
+    p->fs_type=DskFsType(b);
+}
+
+public CDskPrtTbl *DskPrtsRead(CBlkDev *bd)
+{//The partition table of a $LK,"BDT_DRVR",A="MN:BDT_DRVR"$ device. Free() it after.
+  CDskPrtTbl *t=CAlloc(sizeof(CDskPrtTbl));
+  U8 *b=MAlloc(BLK_SIZE),*e,*ents=NULL;
+  CMasterBoot *mbr=MAlloc(BLK_SIZE);
+  CDskPrt *p;
+  I64 i,j,n,esize,elba,eblks,fs;
+  Bool gpt=FALSE;
+  if (!DskDrvrRead(bd,mbr,0,1))
+    goto dp_done;
+  fs=DskFsType(mbr);
+  if (fs!=FSt_UNKNOWN) {//No partition table, a file system on the whole device
+    t->whole=TRUE;
+    p=&t->p[t->cnt++];
+    p->start=0;
+    p->size=bd->max_blk+1;
+    p->fs_type=fs;
+    goto dp_done;
+  }
+  if (mbr->signature==0xAA55)
+    for (i=0;i<4;i++)
+      if (mbr->p[i].type==0xEE)
+	gpt=TRUE;
+  if (gpt && DskDrvrRead(bd,b,1,1) && !MemCmp(b,"EFI PART",8)) {
+    elba=*(b+72)(I64 *);
+    n=*(b+80)(U32 *);
+    esize=*(b+84)(U32 *);
+    if (esize<128 || esize>4096 || n>1024 || elba<2 || elba>bd->max_blk) {
+      "GPT header is not sane: entries %d of %d bytes at %d\n",n,esize,elba;
+      goto dp_done;
+    }
+    eblks=(n*esize+BLK_SIZE-1)/BLK_SIZE;
+    ents=MAlloc(eblks*BLK_SIZE);
+    if (!DskDrvrRead(bd,ents,elba,eblks))
+      goto dp_done;
+    t->gpt=TRUE;
+    for (i=0;i<n && t->cnt<DSKD_PRTS_MAX;i++) {
+      e=ents+i*esize;
+      for (j=0;j<16;j++)
+	if (e[j])
+	  break;
+      if (j<16) {//Used entry
+	p=&t->p[t->cnt++];
+	MemCpy(p->type_guid,e,16);
+	p->start=*(e+32)(I64 *);
+	p->size=*(e+40)(I64 *)-p->start+1;
+	for (j=0;j<36;j++) {//UTF-16 name, keep ASCII
+	  if (!e[56+2*j])
+	    break;
+	  if (CH_SPACE<=e[56+2*j]<0x7F)
+	    p->name[j]=e[56+2*j];
+	  else
+	    p->name[j]='?';
+	}
+	if (p->start<=0 || p->start+p->size>bd->max_blk+1)
+	  p->size=0;
+	DskPrtFsSet(bd,p,b);
+      }
+    }
+  } else if (mbr->signature==0xAA55) {
+    for (i=0;i<4;i++)
+      if (mbr->p[i].type && mbr->p[i].size) {
+	p=&t->p[t->cnt++];
+	p->mbr_type=mbr->p[i].type;
+	p->start=mbr->p[i].offset;
+	p->size=mbr->p[i].size;
+	if (p->start+p->size>bd->max_blk+1)
+	  p->size=0;
+	DskPrtFsSet(bd,p,b);
+      }
+  }
+dp_done:
+  Free(ents);
+  Free(b);
+  Free(mbr);
+  return t;
+}
+
+public I64 DskDrvrMount(CBlkDev *bd,Bool quiet=FALSE)
+{//Give a drive letter to each partition with RedSea or FAT32. Returns how many.
+  CDskPrtTbl *t;
+  CDskPrt *p;
+  CDrv *dv;
+  I64 i,res=0;
+  U8 let;
+  Bool ok;
+  if (!bd)
+    return 0;
+  t=DskPrtsRead(bd);
+  for (i=0;i<t->cnt;i++) {
+    p=&t->p[i];
+    if ((p->fs_type==FSt_REDSEA || p->fs_type==FSt_FAT32) && p->size) {
+      let=0;
+      try
+	let=DrvNextFreeLet('C');
+      catch
+	Fs->catch_except=TRUE;
+      if (!let) {
+	"No free drive letter (C-L) for partition %d\n",i+1;
+	break;
+      }
+      dv=DrvMakeFreeSlot(let);
+      dv->bd=bd;
+      dv->drv_offset=p->start;
+      dv->size=p->size;
+      dv->prt_num=i;
+      dv->fs_type=p->fs_type;
+      dv->dv_signature=DRV_SIGNATURE_VAL;
+      ok=FALSE;
+      try {
+	if (p->fs_type==FSt_REDSEA)
+	  RedSeaInit(dv);
+	else
+	  FAT32Init(dv);
+	ok=TRUE;
+      } catch
+	Fs->catch_except=TRUE;
+      if (ok) {
+	p->drv_let=let;
+	res++;
+	if (!quiet)
+	  "  %C: %Z, partition %d, %d MiB\n",let,p->fs_type,"ST_DRV_TYPES",
+		i+1,p->size>>11;
+      } else {
+	"  Partition %d: %Z mount failed\n",i+1,p->fs_type,"ST_DRV_TYPES";
+	DrvDel(dv);
+      }
+    }
+  }
+  if (!res && !quiet)
+    "  No RedSea or FAT32 partition (see DskPrtRep)\n";
+  Free(t);
+  return res;
+}
+
+public U0 DskDrvrDel(CBlkDev *bd)
+{//A driver's device went away: drop its drives and the CBlkDev.
+  I64 i;
+  CDrv *dv;
+  if (!bd || bd->bd_signature!=BD_SIGNATURE_VAL)
+    return;
+  for (i=0;i<DRVS_NUM;i++) {
+    dv=&blkdev.drvs[i];
+    if (dv->dv_signature==DRV_SIGNATURE_VAL && dv->bd==bd) {
+      if (Fs->cur_dv==dv)
+	Fs->cur_dv=Let2Drv(':',FALSE);
+      DskCacheInvalidate2(dv);
+    }
+  }
+  BlkDevDel(bd);
+}
+
+public U0 DskPrtRep(CBlkDev *bd)
+{//Print a $LK,"BDT_DRVR",A="MN:BDT_DRVR"$ device's partitions.
+  CDskPrtTbl *t=DskPrtsRead(bd);
+  CDskPrt *p;
+  I64 i;
+  U8 buf[64];
+  if (t->whole)
+    "  No partition table, %Z on the whole device\n",
+	  t->p[0].fs_type,"ST_DRV_TYPES";
+  else if (t->gpt)
+    "  GPT, %d partitions\n",t->cnt;
+  else if (t->cnt)
+    "  MBR, %d partitions\n",t->cnt;
+  else
+    "  No partition table\n";
+  if (!t->whole)
+    for (i=0;i<t->cnt;i++) {
+      p=&t->p[i];
+      "  %2d %10d %8d MiB ",i+1,p->start,p->size>>11;
+      if (t->gpt) {
+	DskGuidPrint(buf,p->type_guid);
+	"%-8Z %-18ts %s",p->fs_type,"ST_DRV_TYPES",DskGuidName(p->type_guid),
+	      p->name;
+      } else
+	"%-8Z type 0x%02X",p->fs_type,"ST_DRV_TYPES",p->mbr_type;
+      if (p->drv_let)
+	" %C:",p->drv_let;
+      '\n';
+    }
+  Free(t);
+}
+
+public U0 DskDrvrRep()
+{//Every disk served by a driver, and its partitions.
+  I64 i,j;
+  CBlkDev *bd;
+  CDrv *dv;
+  U8 *st;
+  U16 *w;
+  for (i=0;i<BLKDEVS_NUM;i++) {
+    bd=&blkdev.blkdevs[i];
+    if (bd->bd_signature==BD_SIGNATURE_VAL && bd->type==BDT_DRVR) {
+      "$$PURPLE$$Disk$$FG$$ %d blocks (%d MiB)",bd->max_blk+1,(bd->max_blk+1)>>11;
+      if (bd->flags&BDF_READ_ONLY && !(bd->flags&BDF_READ_ONLY_OVERRIDE))
+	" read-only";
+      if (bd->dev_id_record) {
+	w=st=MAlloc(42);
+	for (j=0;j<20;j++)
+	  w[j]=EndianU16(bd->dev_id_record[27+j]);
+	st[40]=0;
+	" %s",st;
+	Free(st);
+      }
+      " drives:";
+      for (j=0;j<DRVS_NUM;j++) {
+	dv=&blkdev.drvs[j];
+	if (dv->dv_signature==DRV_SIGNATURE_VAL && dv->bd==bd)
+	  " %C:",Drv2Let(dv);
+      }
+      '\n';
+    }
+  }
+}
