@@ -3,7 +3,8 @@
 A port of the Anokos TerryC compiler (`src/Compiler/`) to pure Python 3.9+
 (standard library only), so Anokos can be built on Windows, Linux and macOS
 without running Anokos in a VM. It produces the same bytes as the in-OS
-compiler; `verify.py` checks that against the binaries checked into `src/`.
+compiler; `verify.py` checks that against the binaries checked into `src/`,
+and `tools/anokos_build.py selfcheck` against the in-OS compiler itself.
 `tools/anokos_build.py kernel` uses it for stage 1 (`--compiler vm` for the
 old in-VM build).
 
@@ -14,38 +15,55 @@ python tools/terryc/terryc.py src/Compiler/Compiler.PRJ -o build/Compiler.BIN --
 python tools/terryc/terryc.py src/Kernel/Kernel.PRJ -o build/Kernel.BIN.C --map build/Kernel.MAP
 python tools/terryc/terryc.py src/Kernel/KernelArm64.PRJ --arch arm64 -o build/kernel8.img
 python tools/terryc/verify.py            # compile both x86 projects, compare with src/
+python tools/anokos_build.py selfcheck   # compare with the in-OS compiler, in a VM
 ```
 
 Options: `--map FILE` writes the MAP file, `--root DIR` is the directory
 that plays the build's `B:` drive (default `src/`), `--cfg` replaces the
-kernel configuration answers, `--undef FILE` lists the bytes the in-OS
-compiler fills with heap garbage (see below), `-v` shows compiler output.
+kernel configuration answers, `--compile-time N` fixes the CDate `Now`
+returns (which ends up in `SYS_COMPILE_TIME`), `-v` shows compiler output.
 A compile takes about 5 s (Kernel.PRJ) to 7 s (Compiler.PRJ).
 
 ## Status
 
 | Project | Result |
 | --- | --- |
-| `Compiler.PRJ` | 243371/243616 bytes equal; all 421 functions, the patch table and the MAP identical; the other 245 bytes are heap garbage in the in-OS build |
-| `Kernel.PRJ` | 191833/192272 bytes equal (`SYS_COMPILE_TIME` masked); all 603 functions, the patch table and the MAP identical; the other 439 bytes are heap garbage |
-| `KernelArm64.PRJ` | compiles (0 errors) to a 341312-byte image; not yet compared with an in-OS build (none is checked in): run `anokos_build.py arm64` on a QEMU host and compare |
+| `Compiler.PRJ` | identical to the in-OS build (242976 bytes), MAP included |
+| `Kernel.PRJ` | identical to the in-OS build (187536 bytes, `SYS_COMPILE_TIME` masked), MAP included |
+| `KernelArm64.PRJ` | identical to the in-OS build (335008-byte image, `SYS_COMPILE_TIME` masked) |
 
-**Heap garbage.** The in-OS compiler copies each function's code into the
-module in 8-byte units from a buffer that `MAlloc` did not clear, so up to 7
-bytes after each function are whatever that heap block held before (often the
-tail of an earlier function). String initializers of fixed-size `U8` arrays
-are copied with `MemCpy` past the end of the string, with the same effect.
-These bytes are never executed or read. Reproducing them would mean
-emulating TempleOS's heap allocator and the contents of every block the
-compiler ever freed, so the port writes zeros there and records the
-positions (`--undef`); `verify.py` checks that every difference falls on such
-a byte and reports anything else as a real difference.
+"In-OS build" means `anokos_build.py selfcheck`: Anokos boots with the
+compiler and kernel terryc built, and its compiler compiles all three
+projects again from the same source. Every byte must match. Before Starved
+Rock 1.0.0 a few hundred bytes per binary differed, because the in-OS
+compiler copied uninitialized heap memory into its output; it now zeroes
+those buffers (see the bug list below), so its output is deterministic.
 
-Next steps: check the ARM64 image against `anokos_build.py arm64` (the
-`#exe` environment of that build is Anokos rather than stock TempleOS, so
-`kernel.py`'s builtins may need additions); port `UAsm.TC` (the
-unassembler, only used for `Trace`/`Un`) if wanted; optionally model the
-TempleOS heap to reproduce the garbage bytes.
+### Self-hosted check
+
+```sh
+python tools/anokos_build.py selfcheck --vm-backend vbox --vm AnokosBuild   # or --vm-backend qemu
+```
+
+1. compiles `Compiler.PRJ` and `Kernel.PRJ` with terryc into `build/kernel/`
+   (stage 1), and `KernelArm64.PRJ` with `--compile-time 0x0123456789ABCDEF`
+   so the timestamp can be found in the image;
+2. builds `build/selfcheck.ISO` from `src/` with those binaries and
+   [`tools/stage1/SelfCheck.TC`](../stage1/SelfCheck.TC) included at the end
+   of `HomeSys.TC`;
+3. boots it; `SelfCheck.TC` copies `::/Kernel`, `::/Compiler` and
+   `::/Anokos` to the RAM drive `B:`, runs `Cmp` on the three projects like
+   `AnokosBuild.HC` does (same configuration answers), and sends the
+   results over COM1 as hex (`build/selfcheck_serial.log`, all screen
+   output included);
+4. writes them to `build/selfcheck/` and compares them with terryc's, byte
+   for byte, using `verify.compare` (only `SYS_COMPILE_TIME` is masked).
+
+It takes about two minutes on VirtualBox. Run it after any change to
+`src/Compiler/` or this port; a difference is a bug in one of them.
+
+Next steps: port `UAsm.TC` (the unassembler, only used for `Trace`/`Un`)
+if wanted.
 
 ## How the in-OS build works (what we reproduce)
 
@@ -157,21 +175,55 @@ These keep the port close to the TerryC source:
   `OptPass789A`'s `buf` is `None` or a `CodeBuf` (`.addr`, `.data`).
 - **Docstrings** name the TerryC function and file each part ports.
 
-## Bugs found in the original compiler
+## Bugs fixed in the original compiler
 
-Kept as they are, since the binaries depend on them:
+The port first reproduced these TempleOS bugs so its output matched. They
+were fixed in Starved Rock 1.0.0, in `src/Compiler/` and here alike:
 
-- `ICNot`/`ICTestAndBranch` (BackB.TC) pass the IC pointer to `ICModr1` as a
-  register number, giving a useless 0x44 prefix on `TEST byte [mem],0xFF`.
-- `ICAndBranch` (BackC.TC) declares `U64 i`, so `I8_MIN<=i<=I8_MAX` is never
-  true and it never uses a short jump.
-- `OptFixupBinaryOp1` (OptLib.TC) has `tmpi1->ic_code==IC_IMM_I64;` (a
-  comparison, not an assignment), and OptPass6.TC has the same slip with
-  `tmpi->res.type==...;`. `CmpMinTypePointed` stores back the value it read.
-- `PrsArrayDims` (PrsVar.TC) starts its loop at `&dim`, the address of the
-  parameter, and multiplies a word of the caller's stack frame.
-- `Lex` returns `TK_IFAOT` for `#ifjit` inside `#if`.
-- The kernel calls `LexStmt2Bin` through CompilerB.TH, whose default
-  `cmp_flags` (`CMPF_PRS_SEMICOLON`) differs from the definition's (0).
-- Function code and string initializers are copied past the end of their
-  buffers (the heap garbage above).
+- `ICNot`/`ICTestAndBranch` (BackB.TC) passed the IC pointer to `ICModr1`
+  as the register (the /digit of `F6 /0`), which gave `TEST byte [mem],0xFF`
+  a useless 0x44 REX prefix (and would have encoded another instruction for
+  a pointer that isn't 8-aligned). Now register 0: one byte shorter.
+- `ICAndBranch` (BackC.TC) compared its jump displacement in a `U64`, so it
+  never chose a short jump. The displacement is now a signed `disp` (the
+  immediate tests stay unsigned); `TEST`+`JZ/JNZ rel8` where it fits.
+- `OptFixupBinaryOp1` (OptLib.TC) had `tmpi1->ic_code==IC_IMM_I64;` (a
+  comparison) where it turns a float compare with 0.0 into an integer
+  compare; now an assignment (same code, the zero is the same bits).
+  OptPass6.TC's `tmpi->res.type==MDF_STK+...;` for `ICF_PUSH_RES` codes is
+  an assignment too (the type already is `MDF_STK`; no change in code).
+- `CmpMinTypePointed` (OptLib.TC) stored back the value it had just read,
+  so it did nothing. Storing the smaller type, as its name suggests, is
+  wrong: in `code=tmpi->ic_code=x` it makes the store into the `I64` local
+  16 bits wide. The function and its five calls were removed.
+- `PrsArrayDims` (PrsVar.TC) started its loop at `&dim`, the address of the
+  parameter, and multiplied a word of the caller's stack frame by each
+  array size. Now starts at `dim`.
+- `Lex` returned `TK_IFAOT` for `#ifjit` inside `#if`; now `TK_IFJIT`.
+- `LexStmt2Bin`'s definition defaulted `cmp_flags` to 0 while CompilerB.TH,
+  which the kernel's `ExeCmdLine` uses, says `CMPF_PRS_SEMICOLON`; the
+  definition now says `CMPF_PRS_SEMICOLON` too. Likewise `PassTrace`'s
+  default and `CInit`'s prototype now match between the two.
+- `*p++=v`/`*p--=v` (`ICAssignPostIncDec`, `A64AssignIncDec`) stepped by
+  the size of `(class-1)` even when `p` isn't a pointer, reading memory
+  before the class table. A non-pointer now steps by 1, like `p++`.
+- 16-bit `asm` (Asm.TC) chose the address-size prefix for SIB operands from
+  the last encoding tried instead of the one used.
+- `AOTGlblsResolve` (AsmResolve.TC) took an exported function's address
+  from `tmpf`, which is only set when the function also needs resolving.
+- `PrsGlblVarLst` (PrsStmt.TC) did `MemSet(data_addr,sys_var_init_val,k)`
+  with `k` left over from another loop, for JIT arrays of unknown size with
+  `VarInit` on. Now `tmpg->size`.
+- Uninitialized bytes in the output: function code was copied into the
+  module in 8-byte units from a `MAlloc`'d buffer (up to 7 bytes after each
+  function, 4 on ARM64), string initializers of larger `U8` arrays were
+  copied past the end of the string, and bytes an initializer skips came
+  from `MAlloc`'d blocks. `COCCompile` now `CAlloc`s the code buffer
+  rounded up to 8 bytes, the string copy stops at the string and zeroes
+  the rest, and the AOT static and array-initializer buffers are
+  `CAlloc`'d. The output is deterministic, and the port writes the same
+  zeros.
+
+Known and left alone, because fixing it changes the code of every such
+compare: the integer compare of an `F64` in memory with 0.0 (above) gives
+the wrong answer for -0.0 (`==`, `!=`, `<`, `>=`) and for NaN.

@@ -22,7 +22,7 @@ progress).
 | `src/Kernel/` | kernel (AOT-compiled). `Kernel.PRJ` = x86-64 file list, `KernelArm64.PRJ` = ARM64 |
 | `src/Kernel/Arm64/` | ARM64 versions of the x86-specific parts |
 | `src/Compiler/` | TerryC compiler and assemblers (x86-64 and ARM64 back ends) |
-| `src/Anokos/` | system layer, JIT-compiled at boot (DolDoc, windows, `Term.TC` terminal) |
+| `src/Anokos/` | system layer, JIT-compiled at boot (DolDoc, utilities, `Term.TC` terminal) |
 | `src/StartOS.TC` | runs at boot after the kernel |
 | `src/0000Boot/0000Kernel.BIN.C`, `src/Compiler/Compiler.BIN`, `*.MAP` | generated binaries, checked in |
 | `tools/` | host build tools (Python 3) |
@@ -35,9 +35,10 @@ progress).
   toolchain to build OS code. It is compiled by the TerryC compiler, which exists twice: the
   in-OS compiler (`src/Compiler/`) and its Python port (`tools/terryc/`), which builds Anokos on
   Windows, Linux and macOS without a VM. **The two must stay in sync:** mirror every change to
-  `src/Compiler/` in `tools/terryc/`, and `python3 tools/terryc/verify.py` must report 0 real
-  differences (bytes the in-OS compiler takes from uninitialized memory are the only allowed
-  ones). Host-side Python tooling in `tools/` is fine.
+  `src/Compiler/` in `tools/terryc/`. `python3 tools/terryc/verify.py` must report the output
+  identical to the checked-in binaries, and after a compiler change
+  `python3 tools/anokos_build.py selfcheck` must report that the in-OS compiler and terryc
+  produce identical binaries. Host-side Python tooling in `tools/` is fine.
 - **The ARM64 port converts the existing kernel; it isn't a rewrite.** In shared files, wrap
   x86-only parts as below and put the ARM64 version in `src/Kernel/Arm64/` with the same
   labels/function names, so callers don't change:

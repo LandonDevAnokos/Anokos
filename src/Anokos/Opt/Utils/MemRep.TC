@@ -5,23 +5,6 @@ I64 TSSSize(CTSS *tss)
   return MSize2(tss)+MSize2(tss->st0)+MSize2(tss->st1)+MSize2(tss->st2);
 }
 
-I64 PenBrushesSize()
-{
-  I64 res=0,i;
-  for (i=0;i<GR_PEN_BRUSHES_NUM;i++)
-    res+=DCSize(gr.pen_brushes[i])+DCSize(gr.collision_pen_brushes[i])+
-	  DCSize(gr.even_pen_brushes[i])+DCSize(gr.odd_pen_brushes[i]);
-  return res;
-}
-
-I64 ScrnZoomTablesSize()
-{
-  I64 res=0,i;
-  for (i=1;i<=GR_SCRN_ZOOM_MAX;i++)
-    res+=MSize2(gr.scrn_zoom_tables[i]);
-  return res;
-}
-
 I64 TaskStkSize(CTask *task)
 {
   CTaskStk *tmps=task->stk;
@@ -89,7 +72,7 @@ I64 DrvsSize()
 Bool MemRepTask(CTask *task,Bool override_validate=FALSE)
 {
   I64 i,j,k,m,n;
-  CDoc *pdoc,*ddoc,*bdoc;
+  CDoc *pdoc;
   CCmpCtrl *cc;
   CMathODE *o;
   CCPU *c;
@@ -116,10 +99,6 @@ Bool MemRepTask(CTask *task,Bool override_validate=FALSE)
 
   if (pdoc=DocPut(task))
     "PutDoc\t:%010X\n",DocSize(pdoc);
-  if ((ddoc=DocDisplay(task)) && pdoc!=ddoc)
-    "DisplayDoc\t:%010X\n",DocSize(ddoc);
-  if (bdoc=DocBorder(task))
-    "BorderDoc\t:%010X\n",DocSize(bdoc);
 
   cc=task->next_cc;
   while (cc!=&task->next_cc) {
@@ -133,12 +112,7 @@ Bool MemRepTask(CTask *task,Bool override_validate=FALSE)
     o=o->next;
   }
 
-  if (task==sys_winmgr_task) {
-    "gr.pen_brushes\t:%010X\n",PenBrushesSize;
-    "gr.scrn_zoom_tbles\t:%010X\n",ScrnZoomTablesSize;
-    "scrncast.dc\t:%010X\n",DCSize(scrncast.dc);
-    "scrncast.dc2_alias\t:%010X\n",DCSize(scrncast.dc2_alias);
-  } else if (task==adam_task) {
+  if (task==adam_task) {
     j=0;k=0;m=0;n=0;
     for (i=0;i<mp_cnt;i++) {
       c=&cpu_structs[i];
@@ -173,18 +147,6 @@ Bool MemRepTask(CTask *task,Bool override_validate=FALSE)
 	    MSize2(blkdev.cache_ctrl);
     "Clip\t:%010X\n",DocSize(sys_clip_doc);
     "AutoComplete:%010X\n",CallExtStr("AutoCompleteSize");
-    "gr.to_8_bits\t:%010X\n",MSize2(gr.to_8_bits);
-    "gr.to_8_colors\t:%010X\n",MSize2(gr.to_8_colors);
-    "gr.text_base\t:%010X\n",MSize2(gr.text_base);
-    "gr.vga_text_cache\t:%010X\n",MSize2(gr.vga_text_cache);
-    "gr.win_z_buf\t:%010X\n",MSize2(gr.win_z_buf)+
-	  MSize2(gr.win_uncovered_bitmap);
-    "gr.dc\t\t:%010X\n",DCSize(gr.dc);
-    "gr.dc1\t\t:%010X\n",DCSize(gr.dc1);
-    "gr.dc2\t\t:%010X\n",DCSize(gr.dc2);
-    "gr.dc_cache\t\t:%010X\n",DCSize(gr.dc_cache);
-    "gr.scrn_image\t:%010X\n",DCSize(gr.scrn_image);
-    "gr.zoomed_dc\t:%010X\n",DCSize(gr.zoomed_dc);
   }
   "$$ID,-2$$";
   return TRUE;

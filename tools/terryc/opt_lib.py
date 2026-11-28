@@ -149,12 +149,11 @@ def OptFixupBinaryOp1(tmpi, tmpi1, tmpi2, is_unsigned):
             here1 = False
             if tmpi1.ic_code == IC_IMM_F64 and not tmpi1.ic_data and \
                     tmpi2.ic_code == IC_DEREF and tmpc2 is cmp.internal_types[RT_F64]:
-                # TerryC has `tmpi1->ic_code==IC_IMM_I64;` here: a comparison
-                # with no effect (the code stays IC_IMM_F64).  Kept as is.
+                tmpi1.ic_code = IC_IMM_I64
                 here1 = True
             elif tmpi2.ic_code == IC_IMM_F64 and not tmpi2.ic_data and \
                     tmpi1.ic_code == IC_DEREF and tmpc1 is cmp.internal_types[RT_F64]:
-                # Same no-op `tmpi2->ic_code==IC_IMM_I64;` in TerryC.
+                tmpi2.ic_code = IC_IMM_I64
                 here1 = True
             if here1:
                 # fb_here1:
@@ -448,14 +447,6 @@ def CmpRawTypePointed(tmpc):
         tmpc = OptClassFwd(tmpc)
         return tmpc.raw_type
     return 0
-
-
-def CmpMinTypePointed(tmpi, pt1):
-    """CmpMinTypePointed.  (Note: as in TerryC, the store writes back pt,
-    the value already there, so this has no effect.)"""
-    pt = tmpi.arg1_type_pointed_to
-    if pt and pt != RT_F64 and 0 < pt1 < pt:
-        tmpi.arg1_type_pointed_to = pt
 
 
 def CmpF1PushPop(tmpi, tmpi2):

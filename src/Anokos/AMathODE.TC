@@ -562,10 +562,14 @@ U0 ODERK5OneStep(CMathODE *ode)
 }
 
 F64 ode_alloced_factor=0.75;
+#define ODE_UPDATE_HZ	30.0 //Rate ODEsUpdate() is expected to be called at.
+F64 ode_time,ode_last_time; //Time spent in ODEs, this and the last frame.
+ode_time=ode_last_time=0;
 
 U0 ODEsUpdate(CTask *task)
-{/* This routine is called by the $LK,"window mgr",A="FF:::/Anokos/Gr/GrScrn.TC,ODEsUpdate"$on a continuous
-basis to allow real-time simulation.It is intended
+{/* Call this from your program's frame loop, about ODE_UPDATE_HZ
+times a second, to allow real-time simulation.  (The TempleOS window
+manager did this for every task; Anokos has no window manager.)It is intended
 to provide ress good enough for games.It uses a runge-kutta
 integrator which is a better algorithm than doing it with Euler.
 
@@ -580,15 +584,14 @@ it has a timeout.
   if (task->next_ode==&task->next_ode)
     task->last_ode_time=0;
   else if (!Bt(&task->win_inhibit,WIf_SELF_ODE)) {
-//See $LK,"GrUpdateTasks",A="MN:GrUpdateTasks"$() and $LK,"GrUpdateTaskODEs",A="MN:GrUpdateTaskODEs"$().
     //We will not pick a time limit based on
     //how busy the CPU is, what percent of the
     //last refresh cycle was spent on ODE's
     //and what the refresh cycle rate was.
     start_time=tS;
-    d=1.0/winmgr.fps;
+    d=1.0/ODE_UPDATE_HZ;
     timeout_time=start_time+
-	  (task->last_ode_time/d+0.1)/(winmgr.last_ode_time/d+0.1)*
+	  (task->last_ode_time/d+0.1)/(ode_last_time/d+0.1)*
 	  ode_alloced_factor*d;
     ode=task->next_ode;
     while (ode!=&task->next_ode) {
@@ -682,6 +685,6 @@ ode_done:
       }
       ode=ode->next;
     }
-    winmgr.ode_time+=task->last_ode_time=tS-start_time;
+    ode_time+=task->last_ode_time=tS-start_time;
   }
 }

@@ -123,7 +123,7 @@ public U0 PunchOut()
     tmpt=MAlloc(sizeof(TimeEntry));
     tmpt->type=TET_PUNCH_OUT;
     tmpt->datetime=Now;
-    "\nEnter Description.\nPress <ESC> when done.\n";
+    "\nEnter Description, then press <ENTER>.\n";
     if (!(tmpt->desc=GetStr(,,GSF_WITH_NEW_LINE)))
       tmpt->desc=CAlloc(1);
     QueIns(tmpt,header->last);
@@ -141,7 +141,7 @@ public U0 PunchIn()
     tmpt=MAlloc(sizeof(TimeEntry));
     tmpt->type=TET_PUNCH_IN;
     tmpt->datetime=Now;
-    "\nEnter Description.\nPress <ESC> when done.\n";
+    "\nEnter Description, then press <ENTER>.\n";
     if (!(tmpt->desc=GetStr(,,GSF_WITH_NEW_LINE)))
       tmpt->desc=CAlloc(1);
     QueIns(tmpt,header->last);

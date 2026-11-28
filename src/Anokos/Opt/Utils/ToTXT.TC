@@ -2,12 +2,12 @@
 
 U0 TXTPutS(CDoc *doc,U8 *st,I64 *_col)
 {
-  U8 *ch,*ptr;
+  U8 *ch,*ptr,*buf=MAlloc(StrLen(st)*8+16),*dst=buf;
   while (ch=*st++) {
     switch (ch) {
       case '\t':
 	do {
-	  DocPutKey(doc,CH_SPACE,0);
+	  *dst++=CH_SPACE;
 	  *_col=*_col+1;
 	} while (*_col&7);
 	break;
@@ -21,18 +21,22 @@ U0 TXTPutS(CDoc *doc,U8 *st,I64 *_col)
 	case 'æ':	ptr="u";	break;
 	case CH_SHIFT_SPACE: ptr="";	break;
       end:
-	DocPrint(doc,ptr);
+	StrCpy(dst,ptr);
+	dst+=StrLen(ptr);
 	*_col=*_col+StrLen(ptr);
 	break;
 
       default:
 	if (CH_SPACE<=ch<0x7F || ch=='\n')
-	  DocPutKey(doc,ch,0);
+	  *dst++=ch;
 	else
-	  DocPrint(doc,".");
+	  *dst++='.';
 	*_col=*_col+1;
     }
   }
+  *dst=0;
+  DocPrint(doc,"%s",buf); //doc is DOCF_PLAIN_TEXT
+  Free(buf);
 }
 
 public CDoc *Doc2TXT(CDoc *doc_in)
@@ -110,7 +114,12 @@ public U0 ToTXT(U8 *_in_name,U8 *_out_name=NULL,I64 width=70)
   CDoc *doc_in,*doc_out;
 
   SettingsPush; //See $LK,"SettingsPush",A="MN:SettingsPush"$
-  WinHorz(0,width-1); //Sets doc width for word wrap.
+  PUSHFD
+  CLI
+  Fs->win_left=0;
+  Fs->win_right=width-1; //Sets doc width for word wrap.
+  WinDerivedValsUpdate(Fs);
+  POPFD
 
   in_name=ExtDft(_in_name,"DD.Z");
   if (_out_name)

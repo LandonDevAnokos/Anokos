@@ -87,17 +87,16 @@ $FG$>$FG,2$AddNums(1,2,3);$FG$
 ans=6
 $FG,2$
 
-public U0 GrPrint(CDC *dc,I64 x,I64 y,U8 *fmt,...)
+public U0 LogPrint(U8 *fmt,...)
 {
   U8 *buf=$LK,"StrPrintJoin",A="MN:StrPrintJoin"$(NULL,fmt,argc,argv);//SPrintF() with $LK,"MAlloc",A="MN:MAlloc"$()ed string.
-  $LK,"GrPutS",A="MN:GrPutS"$(dc,x,y,buf); //Plot string at x,y pixels. GrPutS is not public.
+  "[log] %s",buf;
   Free(buf);
 }
 
   ...
 
-  GrPrint(gr.dc,(GR_WIDTH-10*FONT_WIDTH)>>1,(GR_HEIGHT-FONT_HEIGHT)>>1,
-  	"Score:%4d",score);  //Print score in the center of the scrn.
+  LogPrint("Score:%4d\n",score);
   ...
 
 $WW,1$$FG$$ID,-2$

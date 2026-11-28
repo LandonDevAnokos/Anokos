@@ -219,15 +219,8 @@ GET_RIP:	POP	BX
 	BT	U32 [SYS_RUN_LEVEL],RLf_VBE
 	JC	@@10		//Jmp if VBE framebuffer is up
 
-	MOV	AX,0x4F02
-	MOV	BX,0x12		//Fallback: 640x480 16 color
-#exe {
-  if (!kernel_cfg->opts[CFG_TEXT_MODE])
-    StreamPrint("INT 0x10");	//Enable VGA
-};
-	CMP	AX,0x004F
-	JNE	@@10		//Jmp if fail
-	BTS	U32 [SYS_RUN_LEVEL],RLf_VGA
+	MOV	AX,0x0003	//No VBE: 80x25 VGA text mode
+	INT	0x10
 @@10:
 
 //Get mem maps.

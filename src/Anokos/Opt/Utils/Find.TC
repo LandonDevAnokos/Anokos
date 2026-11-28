@@ -3,24 +3,28 @@
 #define FND_REPLACE	0
 #define FND_SKIP	1
 #define FND_ALL		2
-#define FND_ED		3
 #define FND_ABORT_FILE	4
 #define FND_SKIP_FILE	5
 
 I64 PopUpFindMenu()
-{
-  I64 i;
-  CDoc *doc=DocNew;
-  DocPrint(doc,"$$CM+LX,2,4$$$$BT,\"REPLACE\",LE=FND_REPLACE$$"
-	"$$CM+LX,22,0$$$$BT,\"SKIP\",LE=FND_SKIP$$"
-	"$$CM+LX,2,4$$$$BT,\"ALL\",LE=FND_ALL$$"
-	"$$CM+LX,22,0$$$$BT,\"ABORT ALL\",LE=DOCM_CANCEL$$"
-	"$$CM+LX,2,4$$$$BT,\"EDIT\",LE=FND_ED$$"
-	"$$CM+LX,22,0$$$$BT,\"ABORT FILE\",LE=FND_ABORT_FILE$$"
-	"$$CM+LX,2,4$$$$BT,\"SKIP FILE\",LE=FND_SKIP_FILE$$\n");
-  i=PopUpMenu(doc);
-  DocDel(doc);
-  return i;
+{//Ask what to do with this match.
+  I64 ch;
+  "$$GREEN$$R$$FG$$:Replace $$GREEN$$S$$FG$$:Skip $$GREEN$$A$$FG$$:All "
+	"$$GREEN$$F$$FG$$:Skip file $$GREEN$$X$$FG$$:Abort file "
+	"$$GREEN$$Esc$$FG$$:Abort all\n";
+  while (TRUE) {
+    ch=ToUpper(GetChar(,FALSE));
+    switch (ch) {
+      case 'R': return FND_REPLACE;
+      case 'S': return FND_SKIP;
+      case 'A': return FND_ALL;
+      case 'F': return FND_SKIP_FILE;
+      case 'X': return FND_ABORT_FILE;
+      case CH_ESC:
+      case CH_SHIFT_ESC:
+	return DOCM_CANCEL;
+    }
+  }
 }
 
 I64 FindFile(U8 *needle_str,U8 *haystack_filename,
@@ -106,25 +110,8 @@ I64 FindFile(U8 *needle_str,U8 *haystack_filename,
 	      if (cur_l)
 		cur_l->flags= cur_l->flags&~DOCF_PLAIN_TEXT |old_flags;
 	      write_this_file=TRUE;
-	    } else {
+	    } else
 	      src++;
-	      if (i==FND_ED) {
-		Free(name_buf);
-		name_buf=StrNew(doc->filename.name);
-		doc->flags&=~DOCF_NO_CURSOR;
-		doc->cur_entry=doc_e;
-		doc->cur_col=doc_e->min_col;
-		DocWrite(doc);
-		DocDel(doc);
-		"Wrote:%s\n",name_buf;
-		Ed(name_buf);
-		doc=DocRead(name_buf, DOCF_PLAIN_TEXT_TABS);
-		doc_e=doc->cur_entry;
-		if (doc_e->last!=doc) doc_e=doc_e->last;
-		src=NULL;
-		write_this_file=FALSE;
-	      }
-	    }
 	  } else
 	    src++;
 	  Free(name_buf);
@@ -193,65 +180,4 @@ public I64 FileOcc(U8 *needle_str,
   cnt=Find(needle_str,files_find_mask,fu_flags);
   Silent(old_silent);
   return cnt;
-}
-
-class CFind
-{
-  U8	find_text[STR_LEN] format "$$DA-P,"
-	"A=\"FIND:%s\"$$\n";
-  U8	replace_text[STR_LEN] format "$$DA-P,"
-	"A=\"REPLACE:%s\"$$\n";
-  Bool	replace		format "$$CB,\"REPLACE\"$$\n";
-  Bool	match_case	format "$$CB,\"MATCH CASE\"$$\n";
-  Bool	whole_labels	format "$$CB,\"WHOLE LABELS\"$$\n";
-  U8	filemask[STR_LEN] format "$$DA-P,A=\"FILE MASK:%s\"$$\n";
-  Bool	recurse		format "$$CB,\"RECURSE\"$$\n";
-};
-
-I64 FindWiz()
-{
-  CDoc *doc;
-  U8 buf[32],*dir,*st;
-  CFind *g=CAlloc(sizeof(CFind));
-  I64 res=0;
-  g->recurse=TRUE;
-  StrCpy(g->filemask,FILEMASK_TXT);
-  if (doc=DocPut) {
-    StrCpy(g->find_text,doc->find_replace->find_text);
-    StrCpy(g->replace_text,doc->find_replace->replace_text);
-    g->replace=doc->find_replace->replace;
-    g->match_case=doc->find_replace->match_case;
-    g->whole_labels=doc->find_replace->whole_labels;
-  }
-  if (DocForm(g,,0,"$$PURPLE$$$$TX+CX,\"Find\"$$\n$$FG$$")) {
-    if (doc) {
-      StrCpy(doc->find_replace->find_text,g->find_text);
-      StrCpy(doc->find_replace->replace_text,g->replace_text);
-      doc->find_replace->replace=g->replace;
-      doc->find_replace->match_case=g->match_case;
-      doc->find_replace->whole_labels=g->whole_labels;
-    }
-    dir=PopUpPickDir;
-    if (*dir) {
-      *buf=0;
-      if (g->match_case)
-	CatPrint(buf,"-i");
-      if (!g->recurse)
-	CatPrint(buf,"-r");
-      if (g->whole_labels)
-	CatPrint(buf,"+l");
-      if (g->replace)
-	st=MStrPrint("\"$$$$WW+H,1$$$$\";Cd(\"%s\");"
-	      "Find(\"%Q\",\"%Q\",\"%Q\",\"%Q\");UserTaskCont;",
-	      dir,g->find_text,g->filemask,buf,g->replace_text);
-      else
-	st=MStrPrint("\"$$$$WW+H,1$$$$\";Cd(\"%s\");"
-	      "Find(\"%Q\",\"%Q\",\"%Q\");UserTaskCont;",
-	      dir,g->find_text,g->filemask,buf);
-      res=PopUp(st);
-    }
-    Free(dir);
-  }
-  Free(g);
-  return res;
 }

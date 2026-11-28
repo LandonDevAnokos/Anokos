@@ -530,8 +530,8 @@ U0 A64AssignIncDec(Bool dec)
   CIntermediateCode *tmpi=a64.tmpi;
   CICType lt;
   I64 lr,ld,v2,p,step=1;
-  if (tmpi->ic_class2)
-    step=(tmpi->ic_class2-1)->size;
+  if (tmpi->ic_class2 && tmpi->ic_class2->ptr_stars_cnt)
+    step=(tmpi->ic_class2-1)->size; //A non-pointer steps by 1.
   v2=A64Arg2();
   A64Mov(A64_T1,v2);
   if (tmpi->ic_flags&ICF_BY_VAL) {

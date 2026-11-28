@@ -22,6 +22,7 @@ python tools/anokos_build.py iso                # only rebuild the ISO from src/
 python tools/anokos_build.py run                # boot build/Anokos.ISO in a VM and take a screenshot
 python tools/anokos_build.py arm64              # compile the ARM64 kernel inside Anokos
 python tools/anokos_build.py run-arm64          # boot it in qemu-system-aarch64 (--board virt/rpi3/rpi4)
+python tools/anokos_build.py selfcheck          # in-OS compiler vs. terryc, byte for byte (~2 min)
 ```
 
 Add `--headless` to `run` or `run-arm64` to run without a QEMU window. The ARM64 port is described
@@ -55,17 +56,29 @@ TerryC's compiler runs inside the OS, and also as terryc, a port of it to Python
 Everything outside `Kernel/` and `Compiler/` (the Anokos system layer and apps) is compiled
 just-in-time at boot, so changes there only need stage 2.
 
+### Checking the in-OS compiler against terryc
+
+`python tools/anokos_build.py selfcheck` checks that the compiler inside Anokos and terryc are
+still the same compiler. It compiles the compiler and the kernel with terryc (stage 1), builds an
+ISO with them plus `tools/stage1/SelfCheck.TC`, and boots it (VirtualBox or QEMU, as above; pick
+a VM with `--vm NAME`). In Anokos, the compiler that terryc just built compiles `src/Compiler`,
+`src/Kernel` and `src/Kernel/KernelArm64.PRJ` again, and sends the results over the serial port
+to `build/selfcheck/` (log: `build/selfcheck_serial.log`). The tool then requires them to equal
+terryc's output byte for byte: `Compiler.BIN`, `Kernel.BIN.C`, both MAP files and the ARM64
+`kernel8.img`, with only the compile timestamp (`SYS_COMPILE_TIME`) masked. Run it after every
+change to `src/Compiler/` or `tools/terryc/`; it takes about two minutes.
+
 ## The Anokos terminal
 
 At boot the kernel asks the video BIOS (VBE) for the monitor's native resolution (from its EDID)
 and picks the largest 32-bit linear-framebuffer mode that fits. Without EDID it uses the largest
-mode up to 1920x1080, and if there is no such mode it falls back to the old 640x480 TempleOS
-desktop.
+mode up to 1920x1080, and if there is no such mode the terminal runs in 80x25 VGA text mode.
 
-The terminal runs the TerryC command line: type statements such as `Dir;` or `Cd("/Demo");`.
+The terminal runs the TerryC command line: type statements such as `Dir;` or `Cd("/Kernel");`.
 It supports line editing (arrows, Home/End, Delete), command history (Up/Down), `Cls;` or Ctrl+L
-to clear, and Ctrl+Alt+C to stop a running command. Programs that need the TempleOS window manager
-(the editor, graphics demos) don't work in the terminal yet.
+to clear, and Ctrl+Alt+C to stop a running command. Anokos has no windows, graphics, sound or text
+editor: TempleOS's were removed in Starved Rock 1.0.0, to be replaced by GPU and audio drivers and
+a new desktop. `Man("Dir");` and `Ed("file")` print source lines instead of opening an editor.
 
 ## TerryC
 

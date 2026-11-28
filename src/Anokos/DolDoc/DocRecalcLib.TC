@@ -40,36 +40,6 @@ U0 DocDelToEntry(CDoc *doc,CDocEntry *clear_entry,Bool clear_holds)
   }
 }
 
-U0 DocBorderLstDraw(CDoc *doc)
-{
-  CTask *win_task=doc->win_task;
-  I64 i,y=-1,attr=win_task->border_attr<<8;
-  U64 ch;
-  CDoc *tmpl=doc;
-  CD3I64 saved_scroll;
-  while (tmpl && tmpl->doc_signature==DOC_SIGNATURE_VAL) {
-    y+=(Bsr(tmpl->desc)+7)>>3+1; //StrLen+1
-    tmpl=tmpl->parent_doc;
-  }
-  tmpl=doc;
-  if (y>win_task->win_height)
-    y=win_task->win_height;
-  WinScrollNull(win_task,&saved_scroll);
-  while (tmpl && tmpl->doc_signature==DOC_SIGNATURE_VAL) {
-    ch=tmpl->desc;
-    i=(Bsr(ch)+7)>>3;	//StrLen
-    ch=EndianI64(ch<<((8-i)<<3));
-    attr=win_task->border_attr<<8;
-    while (i-- && y>0) {
-      TextChar(win_task,TRUE,-1,--y,attr+ch&0xFF);
-      ch>>=8;
-    }
-    y--;
-    tmpl=tmpl->parent_doc;
-  }
-  WinScrollRestore(win_task,&saved_scroll);
-}
-
 public U0 DocTop(CDoc *doc=NULL)
 {//Move cursor, cur_entry, to top.
   Bool unlock;
@@ -147,13 +117,6 @@ public Bool DocHighlightCursor(Bool show=OFF,CDoc *doc=NULL)
   return !LBEqu(&doc->flags,DOCf_DONT_HIGHLIGHT_CURSOR,!show);
 }
 
-public Bool DocScroll(Bool val=OFF,CDoc *doc=NULL)
-{//Turn scroll bars OFF/ON.
-  if (!doc && !(doc=DocPut))
-    return FALSE;
-  return !LBEqu(&doc->flags,DOCf_NO_SCROLL_BARS,!val);
-}
-
 public U0 DocCollapse(Bool collapse=TRUE,CDoc *doc=NULL)
 {//Collapse or uncollapse all tree widgets.
   CDocEntry *doc_e;
@@ -178,7 +141,6 @@ public I64 DocMax(I64 i=I64_MAX)
 //Adjusts the size of the cmd line buf.
   //Normally, the cmd line deletes entries
   //when more are added and the old scroll up.
-  //See $LK,"max_entries",A="FF:::/Anokos/DolDoc/DocTerm.TC,max_entries"$.
   I64 res;
   CDoc *doc;
   if (doc=DocPut) {
@@ -187,27 +149,4 @@ public I64 DocMax(I64 i=I64_MAX)
     return res;
   } else
     return 0;
-}
-
-#help_index "DolDoc/Task;StdOut/Task"
-U0 DocUpdateTaskDocs(CTask *task)
-{//This is called from $LK,"GrUpdateTaskWin",A="MN:GrUpdateTaskWin"$() by the winmgr at 30fps.
-  CDoc *doc;
-  CD3I64 saved_scroll;
-  if (task->border_src==BDS_CUR_DRV && task->cur_dv)
-    task->border_attr=DrvTextAttrGet(Drv2Let(task->cur_dv));
-  if (task->title_src==TTS_TASK_NAME)
-    StrCpy(task->task_title,task->task_name);
-  if ((doc=DocDisplay(task)) && !(doc->flags&DOCF_DONT_SHOW)) {
-    if (task->border_src==BDS_ED_FILENAME_DRV)
-      task->border_attr=DrvTextAttrGet(*doc->filename.name);
-    if (task->title_src==TTS_ED_FILENAME)
-      MemCpy(task->task_title,doc->filename.name,STR_LEN-1);
-    DocRecalc(doc,RECALCt_TO_SCRN|RECALCF_HAS_CURSOR);
-  }
-  if ((doc=DocBorder(task)) && !(doc->flags&DOCF_DONT_SHOW)) {
-    WinScrollNull(task,&saved_scroll);
-    DocRecalc(doc,RECALCt_TO_SCRN);
-    WinScrollRestore(task,&saved_scroll);
-  }
 }

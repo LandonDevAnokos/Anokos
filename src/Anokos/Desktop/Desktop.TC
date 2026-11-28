@@ -1021,7 +1021,7 @@ de_wait:
   DeskIconsFree;
   DeskArtFree;
   desk.wd=desk.panel=NULL;
-  CtrlAltCBSet('T',&AnoNop,"Cmd/(no windows in Anokos)");
+  CtrlAltCBSet('T',NULL); //Ctrl+Alt+T does nothing outside the desktop
   TermLock(&term);
   term.paused=FALSE;
   term.all_dirty=TRUE;

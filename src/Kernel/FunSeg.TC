@@ -330,7 +330,7 @@ Bool PutSrcLink(U8 *addr,I64 cnt=1,U8 *buf=NULL)
 }
 
 Bool E(U8 *addr,I64 cnt=512,I64 edf_dof_flags=0)
-{//Edit src at addr.
+{//Edit src at addr (raw mode), or show it on the terminal.
   U8 *st;
   Bool res=FALSE;
   if (st=SrcEdLink(addr,cnt)) {
@@ -344,7 +344,7 @@ Bool E(U8 *addr,I64 cnt=512,I64 edf_dof_flags=0)
 }
 
 Bool Man(U8 *st,I64 edf_dof_flags=0)
-{//Owner's manual for symbol.  Edit src code for symbol.
+{//Owner's manual for symbol.  Edit (raw mode) or show src code for symbol.
   Bool res=FALSE;
   U8 **st2;
   CHashSrcSym *tmph;

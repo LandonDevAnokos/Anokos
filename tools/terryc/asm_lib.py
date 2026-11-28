@@ -90,17 +90,3 @@ def AsmLineLst(cc):
         aotc.lst_last_line = None
         aotc.lst_last_lfn = tmpf
     aotc.lst_last_rip = aotc.rip
-
-
-# Module bytes whose value in the in-OS build is whatever its heap held
-# (code-buffer slack after a function, never-written bytes of initialized
-# globals).  They are never executed or read; verify.py reports them
-# separately.  List of (rip, count) for the top-level module.
-UNDEF_BYTES = []
-
-
-def NoteUndefBytes(cc, rip, n):
-    """Record n module bytes at rip as uninitialized in the original."""
-    if n > 0 and cc.aot_depth <= 1:
-        UNDEF_BYTES.append((rip, n))
-

@@ -135,18 +135,6 @@ public U8 *ACDWordPtAt(U8 *st)
     return acd.word_lst;
 }
 
-U0 ACDFillin(I64 n)
-{
-  U8 *s;
-  I64 len;
-  if (0<=n<acd.num_fillins) {
-    s=acd.fillins[n]+1;
-    len=StrLen(s);
-    if (len>ac.partial_len)
-      In(s+ac.partial_len);
-  }
-}
-
 public U0 ACDDefsPut(CDoc *doc=NULL,U8 *st,I64 num=-1)
 {//Put to doc a dictionary definition(s) of a word.
   U8 *st2,*st3;
@@ -191,36 +179,7 @@ public U0 ACDDefsPut(CDoc *doc=NULL,U8 *st,I64 num=-1)
 }
 
 U0 ACDPopUpDef(U8 *st,I64 num=-1,CTask *parent=NULL)
-{
-  U8 *buf;
-  buf=MStrPrint("ACDDefsPut(DocPut,\"%s\",%d);View;",st,num);
-  PopUp(buf,parent);
-  Free(buf);
-}
-
-U0 ACDDef(I64 n,CTask *parent=NULL)
-{
-  if (0<=n<acd.num_fillins)
-    ACDPopUpDef(acd.fillins[n],-1,parent);
-}
-
-#help_index "AutoComplete"
-U0 ACFillIn(I64 n)
-{
-  U8 *s;
-  if (0<=--n<ac.num_fillins) {
-    s=ac.fillin_matches[n]->str;
-    if (StrLen(s)>ac.partial_len)
-      In(s+ac.partial_len);
-  }
-}
-
-U0 ACMan(I64 n,CTask *parent_task=NULL)
-{
-  CHashAC *tmpw;
-  CHashSrcSym *tmph;
-  if (0<=--n<ac.num_fillins && (tmpw=ac.fillin_matches[n]) &&
-	(tmph=HashFind(tmpw->str,Fs->hash_table,HTG_SRC_SYM)) &&
-	tmph->src_link)
-    PopUpEd(tmph->src_link,parent_task);
+{//Print the dictionary definition(s) of a word.
+  no_warn parent;
+  ACDDefsPut(,st,num);
 }

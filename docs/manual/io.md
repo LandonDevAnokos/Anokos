@@ -19,7 +19,7 @@ that has the focus. This page follows both paths, plus the mouse and the raw con
    0x40000000 input filter                          | 64-bit scan codes
    0x50000000 Anokos terminal             kbd.scan_code_fifo
    0x60000000 raw console                           |
-   0x80000000 DolDoc documents           KbdMsgsQue -> TaskMsg(sys_focus_task,...)
+                                         KbdMsgsQue -> TaskMsg(sys_focus_task,...)
                                                     |
                                           GetKey / GetChar / GetStr in that task
 ```
@@ -117,13 +117,12 @@ The entries that exist in Anokos:
 | `0x40000000` | `KDInputFilterPutKey` | `KeyDevInit` | The task is an input filter task. |
 | `0x50000000` | `AnoTermPutKey` | `AnoTermStart` | The terminal is up and the debugger isn't. |
 | `0x60000000` | `KDRawPutKey` | `KeyDevInit` | The task is in raw mode (`IsRaw`). |
-| `0x80000000` | `KDDocPutKey` | `src/Anokos/DolDoc/MakeDoc.TC` | Never; it puts the key or text into the task's document, if it has one. |
 
 The name "KeyDev" (keyboard device) comes from `PutKey(ch,sc)` carrying a scan code as well
-as a character. Under DolDoc, the editor reads keys with `GetKey(&sc,TRUE)` (in `DocGetKey`,
-`src/Anokos/DolDoc/DocGet.TC`); the echo calls `PutKey`, and `KDDocPutKey` passes the key to
-`DocPutKey`, which edits the document. So the same chain is the document's output path and its
-editor, and a key macro hook like `MyPutKey` sits in front of it to catch keys first.
+as a character. In TempleOS the DolDoc editor was the last hook (`KDDocPutKey` at `0x80000000`):
+it read keys with `GetKey(&sc,TRUE)`, and the echo went down this chain into the document. The
+editor was removed in Starved Rock 1.0.0, so that hook is gone, and a key macro hook like
+`MyPutKey` only sees keys sent with `PutKey`.
 
 The input filter entry is how `In` and `InStr` (in
 [src/Kernel/Job.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Job.TC))
@@ -132,15 +131,14 @@ task prints is turned by `KDInputFilterPutS` into `MSG_KEY_DOWN` messages, which
 routes to the filtered task as if typed.
 
 The Anokos terminal sits at `0x50000000`, after the input filter and before the raw console,
-so it receives all normal output and the DolDoc layer at `0x80000000` never sees any. When
-the debugger is active its hook returns `FALSE`, so debugger output falls through to the raw
-console. The terminal also sets `fp_getstr2` to its own line editor. See
+so it receives all normal output. When the debugger is active its hook returns `FALSE`, so
+debugger output falls through to the raw console. The terminal also sets `fp_getstr2` to its own line editor. See
 [The Anokos terminal](terminal.md#output-the-keydev-hook).
 
 ## Raw output
 
-"Raw" means drawing characters straight onto the screen from the kernel, with no document,
-window or terminal in between. It's used during boot, in the debugger and after a crash.
+"Raw" means drawing characters straight onto the screen from the kernel, with no document or
+terminal in between. It's used during boot, in the debugger and after a crash.
 
 - `Raw(val)` and `IsRaw` in
   [src/Kernel/KMisc.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KMisc.TC)
@@ -155,29 +153,36 @@ like `$FG,4$`; the raw console can't show colors or links, so it drops the comma
 only the surrounding text (`text.raw_flags`, `RWF_IN_DOLLAR`, `RWF_LAST_DOLLAR`). A doubled
 `$$` prints a single `$`. Setting `RWF_SHOW_DOLLAR` turns this off.
 
-Then it picks one of three screens:
+Then, with interrupts off, it draws on one of two screens:
 
-1. **VBE framebuffer** (`RLf_VBE` set in `sys_run_level`): `VbeRawPutChar`, with interrupts off.
-   This is the normal case on Anokos.
-2. **VGA text mode** (neither `RLf_VBE` nor `RLf_VGA`): character and attribute bytes written to
-   `text.vga_text_alias`, white on black, 80x25.
-3. **VGA 640x480 16-color**: the 8x8 font glyph written to all four planes of
-   `text.vga_alias`, with a copy kept in `text.raw_scrn_image` so scrolling can redraw.
+1. **VBE framebuffer** (`RLf_VBE` set in `sys_run_level`): `VbeRawPutChar`. This is the normal
+   case on Anokos.
+2. **VGA text mode** (no `RLf_VBE`): `VgaTextRawPutChar` writes character and attribute bytes
+   to `text.vga_text_alias`, white on black, 80x25. `KStart16` set this mode with `INT 0x10`
+   when it found no VBE mode (or when the kernel was configured with `TextMode`).
+
+TempleOS's third screen, the 640x480 16-color VGA mode (`RLf_VGA`), was removed in Starved Rock
+1.0.0.
+
+Both keep the cursor in `text.raw_col`, counted in cells from the top left of a `text.cols` by
+`text.rows` grid, and scroll the screen up when it passes the last row. Tab goes to the next
+multiple of 8.
 
 The framebuffer console keeps its state in the `vbe` global (`CVbeGlbls`, declared in
 [src/Kernel/KernelA.TH](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KernelA.TH)):
 `fb` (the address used for writes), `fb_phys`, `width`, `height`, `pitch`, `bpp`, `scale`,
-the text grid `cols`/`rows`, the cursor `raw_col`, and colors `fg`/`bg` as `0xRRGGBB`.
+the text grid `cols`/`rows`, and colors `fg`/`bg` as `0xRRGGBB`.
 `SysGrInit` in
 [src/Kernel/KMain.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KMain.TC)
 fills it from `sys_vbe_info`, which the real-mode boot code got from the VBE BIOS. The font is
 the 8x8 `text.font`, scaled up by `vbe.scale = MaxI64(1,height/400)` so text stays readable at
 high resolutions (a 1080-line screen gets scale 2). `VbeDrawChar` draws one scaled cell,
-`VbeRawScroll` moves the whole framebuffer up one text row, `VbeRawCls` clears it. The raw
-cursor `raw_col` counts cells from the top left; tab goes to the next multiple of 8.
+`VbeRawScroll` moves the whole framebuffer up one text row, `VbeRawCls` clears it.
 
-`SysGrInit` also keeps a legacy 640x480 text grid in `text.cols`/`text.rows` for code that
-still sizes windows by it.
+`SysGrInit` sets `text.cols`/`text.rows` to the framebuffer grid (`vbe.cols`/`vbe.rows`), or to
+80x25 in text mode. The debugger's register panel, `EdLite` and new tasks' text areas size
+themselves by them. (Before Starved Rock 1.0.0 they stayed at a 640x480 grid even on the
+framebuffer, so the register panel and `EdLite` drew in the wrong place.)
 
 ## The PS/2 keyboard
 
@@ -199,9 +204,9 @@ half-sequence). `0xE0` prefixes are held in `kbd.fifo` until the byte after them
 own private state, only so Ctrl+Alt hot keys can fire inside the interrupt (see below).
 
 **Outside the IRQ.** Someone has to call `KbdMsHndlr` regularly. In Anokos that's the
-terminal's pump task `AnoTermPumpTask` (every 15 ms); under the window manager it's
-`WinMgrTask`. `KbdMsHndlr` drains `kbd.fifo2` through `KbdHndlr`, which calls `KbdBuildSC` to
-update `kbd.scan_code`. For each new key event it pushes the scan code into
+terminal's pump task `AnoTermPumpTask` (every 15 ms); in TempleOS it was the window manager.
+`KbdMsHndlr` drains `kbd.fifo2` through `KbdHndlr`, which calls `KbdBuildSC` to update
+`kbd.scan_code`. For each new key event it pushes the scan code into
 `kbd.scan_code_fifo`, counts it in `kbd.cnt` and updates the down-key bitmaps
 `kbd.down_bitmap` (merged codes) and `kbd.down_bitmap2` (unmerged). With `poll_kbd=TRUE` it
 reads the port itself instead of waiting for IRQs; `GetKey` does this in the debugger, where
@@ -243,12 +248,9 @@ a loop that never yields) or later from `KbdHndlr`. The defaults from `KeyDevIni
 | Keys | Action | In IRQ |
 | --- | --- | --- |
 | Ctrl+Alt+C | Break the focus task (sets `CTRL_ALT_C`, acted on by the scheduler) | yes |
-| Ctrl+Alt+D | Enter the debugger | yes |
+| Ctrl+Alt+D | Enter the debugger (at the focus task if the CPU was idle) | yes |
 | Ctrl+Alt+F | Swap the standard and auxiliary fonts | no |
-| Ctrl+Alt+M | Toggle mute | no |
 | Ctrl+Alt+N | Next focus task | yes |
-| Ctrl+Alt+T | New terminal window (`User`); a no-op under the Anokos terminal | no |
-| Ctrl+Alt+V | Flush the VGA cache | yes |
 | Ctrl+Alt+X | Kill the focus task | yes |
 
 ## Messages, focus and reading keys
@@ -274,9 +276,9 @@ All of them read the current task's queue, so they only see keys while the task 
 
 `GetStr` doesn't edit the line itself; it calls the function pointer `fp_getstr2`. The
 kernel default is `SysGetStr2` in `KDbg.TC`, a bare loop over `GetChar` with backspace. The
-DolDoc layer replaces it with `DocGetStr2`, and the Anokos terminal replaces that with
-`AnoGetStr2`, which has cursor movement and history. The debugger temporarily puts back
-`SysGetStr2`. See [the line editor](terminal.md#the-line-editor).
+Anokos terminal replaces it with `AnoGetStr2`, which has cursor movement and history. (TempleOS
+used the DolDoc editor's `DocGetStr2`, which was removed with the editor.) The debugger
+temporarily puts back `SysGetStr2`. See [the line editor](terminal.md#the-line-editor).
 
 ## The mouse
 
@@ -291,14 +293,14 @@ has two layers:
   `ms_hard.fifo2`; `MsHardHndlr` decodes them into `prescale`, `pos`, `bttns[5]` and `speed`, and
   sets `ms_hard.evt`.
 - `ms` (`CMsStateGlbls`) is the pointer that programs use: `pos`, `pos_text`, `lb`, `rb`,
-  after `MsUpdate` applies `scale`, `offset` and the snap grid `ms_grid`, clamped to the
-  640x480 legacy screen. Only the window manager copies `ms_hard` into `ms` (`WinMsUpdate` in
-  `src/Anokos/Win.TC`).
+  after `MsUpdate` applies `scale` and `offset`, clamped to the screen (`MsScrnWidth` and
+  `MsScrnHeight`: the framebuffer, or the text grid in 8x8 cells). In TempleOS the window manager
+  copied `ms_hard` into `ms` and drew the pointer; it was removed in Starved Rock 1.0.0, with the
+  snap grid `ms_grid`.
 
-Under the Anokos terminal the window manager isn't running, so `ms` doesn't move; the terminal
-doesn't use the mouse. The desktop's window server reads the mouse itself: it decodes the packets
-in `ms_hard.fifo2` one by one and moves its own cursor over the whole screen (see
-[the desktop](desktop.md#the-server-and-input)).
+Nothing moves `ms` now, and the terminal doesn't use the mouse. The desktop's window server
+reads the mouse itself: it decodes the packets in `ms_hard.fifo2` one by one and moves its own
+cursor over the whole screen (see [the desktop](desktop.md#the-server-and-input)).
 
 ## Serial ports
 

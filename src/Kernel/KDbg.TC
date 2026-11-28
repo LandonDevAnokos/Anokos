@@ -286,7 +286,7 @@ I64 *TaskRegAddr(CTask *task,I64 reg_num)
   return NULL;
 }
 
-#define RAWDR_COL	40
+#define RAWDR_COL	(text.cols-40) //Register panel on the right
 
 U0 RawDr(CTask *task=NULL)
 {
@@ -470,9 +470,8 @@ U0 G2(U8 *ip=INVALID_PTR,CTask *task=NULL)
 {//Rem all breakpoints and Go.
   if (!task) task=Fs;
   B2(task);
-  if (ext[EXT_WIN_FOCUS])
-    CallExtNum(EXT_WIN_FOCUS,dbg.focus_task);
-  VGAFlush;
+  if (TaskValidate(dbg.focus_task))
+    sys_focus_task=dbg.focus_task;
   G(ip,task);
 }
 
@@ -517,17 +516,16 @@ U0 DbgHelp()
 	">i=_RCX+_RDX;\t\t\t//Assign to variable.\n"
 	">U(&Print+0x8);\t\t\t//Unassemble Print.\n"
 	">Uf(\"Print\");\t\t\t//Unassembler function \"Print\".\n"
-	">Man(\"Print\");\t\t\t//Edit Src for \"Print\".\n"
-	">E(_RIP);\t\t\t//Edit Src Code.\n"
-	">Fix;\t\t\t\t//Edit Last Err Src Code.\n"
+	">Man(\"Print\");\t\t\t//Src for \"Print\".\n"
+	">E(_RIP);\t\t\t//Src Code.\n"
+	">Fix;\t\t\t\t//Last Err Src Code.\n"
 	">B(&Main+0x20);\t\t\t//Toggle break point.\n"
 	">B2;\t\t\t\t//Clear all break points.\n"
 	">S;\t\t\t\t//Single step.\n"
 	">G;\t\t\t\t//Resume execution.\n"
-	">G2;\t\t\t\t//B2;VGAFlush;WinFocus;G;\n"
+	">G2;\t\t\t\t//B2;Focus task;G;\n"
 	">Exit;\t\t\t\t//Exit (kill) task.\n\n"
-	"After resuming, <CTRL-ALT-n> next focus task.\n"
-	"After resuming, <CTRL-ALT-v> flushes scrn VGA cache.\n\n";
+	"After resuming, <CTRL-ALT-n> next focus task.\n\n";
 }
 
 U0 Dbg2()
@@ -578,7 +576,6 @@ U0 Fault3(I64 fault_num,I64 fault_err_code)
   }
   "\n\tAnokos Debugger\n\n"
 	">Help;\t//For help.\n\n";
-  Beep(62,TRUE);
   if (fault_num==I_DBG) {
     if (dbg.msg) {
       "\n!!!%s",dbg.msg;
@@ -610,13 +607,15 @@ U0 Fault2(I64 fault_num,I64 fault_err_code)
     was_raw=Raw(ON);
     was_silent=Silent(OFF);
     text.raw_flags|=RWF_SHOW_DOLLAR|RWF_SCROLL;
+//Dbg mode first: the Anokos terminal passes output to the raw console
+    //only in dbg mode.
+    was_in_dbg=DbgMode(ON);
 
     "Task \"";
     "%s",Fs->task_title;
     "\"\n";
     "Fault:0x%02X %Z\t\tErr Code:%08X\n",
 	  fault_num,fault_num,"ST_INT_NAMES",fault_err_code;
-    was_in_dbg=DbgMode(ON);
     "RIP:%08X",Fs->rip; //Sometimes crashes on %p, so do this first
     ":%pRSP:%08X\n",Fs->rip,Fs->rsp;
     if (fault_num==I_PAGE_FAULT) {

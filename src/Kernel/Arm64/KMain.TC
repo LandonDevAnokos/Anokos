@@ -389,7 +389,6 @@ U0 ArmSysGlblsInit()
   pow10_I64=CAlloc(sizeof(F64)*(308+308+1));
   for (i=-308;i<309;i++)
     pow10_I64[i+309]=Pow10(i);
-  QueInit(&scrncast.snd_head);
   ProgressBarsRst;
   QueInit(&dev.pci_head);
   dev.mem64_ptr=mem_mapped_space;
@@ -398,8 +397,6 @@ U0 ArmSysGlblsInit()
   cnts.HPET_freq=ArmCntFrq;
   cnts.HPET_kHz_freq=cnts.HPET_freq/1000;
   cnts.HPET_initial=HPET;
-  scrncast.t0_now=Now;
-  scrncast.t0_tS=tS;
 }
 
 U0 ArmTextInit()

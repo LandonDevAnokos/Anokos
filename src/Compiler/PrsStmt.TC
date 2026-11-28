@@ -426,7 +426,7 @@ U0 PrsGlblVarLst(CCmpCtrl *cc,I64 saved_mode,CHashClass *saved_tmpc,
 	      AOTStoreCodeU8(cc,0);
 	  else
 	    if (sys_var_init_flag)
-	      MemSet(tmpg->data_addr,sys_var_init_val,k);
+	      MemSet(tmpg->data_addr,sys_var_init_val,tmpg->size);
 	  LexPopRestore(cc);
 	}
 	LexPush(cc);

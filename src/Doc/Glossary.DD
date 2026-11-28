@@ -37,7 +37,6 @@ $FG,2$Cur$FG$	Current
 $FG,2$Cvt$FG$	Convert
 $FG,2$Dbg$FG$	Debug
 $FG,2$Dbl$FG$	Double
-$FG,2$DC$FG$	Device Context
 $FG,2$Del$FG$	Delete
 $FG,2$Desc$FG$	Descriptor, Description
 $FG,2$Dev$FG$	Device
@@ -63,7 +62,6 @@ $FG,2$fp_$FG$	Function ptr
 $FG,2$Fun$FG$	Function
 $FG,2$Gen$FG$	Generate
 $FG,2$Glbl$FG$	Global
-$FG,2$Gr$FG$	Graphic
 $FG,2$Hndlr$FG$	Handler
 $FG,2$IDE$FG$	Integrated Drive Electronics, Integrated Development Environment
 $FG,2$Id$FG$	Identification
@@ -132,7 +130,6 @@ $FG,2$Sec$FG$	Second, Secondary
 $FG,2$Sect$FG$	Sector
 $FG,2$Sel$FG$	Select, Selected
 $FG,2$Seq$FG$	Sequence
-$FG,2$Snd$FG$	Sound
 $FG,2$SP$FG$	SingleProcessor
 $FG,2$Src$FG$	Source
 $FG,2$Srv$FG$	Servant
@@ -204,10 +201,8 @@ $LK,"Editor Link Types",A="MN:LK_FILE"$
 $LK,"files_find_mask",A="FI:::/Doc/FileUtils.DD"$
 $LK,"Hash Table",A="HI:Hash"$
 $LK,"InFile",A="HI:InFile"$
-$LK,"Ona",A="HI:Snd"$
 $LK,"Pag",A="HI:Memory/BlkPool"$
 $LK,"RedSea File System",A="FI:::/Doc/RedSea.DD"$
-$LK,"Sprite",A="HI:Graphics/Sprite"$
 
 $TR,"CLI, STI, PUSHFD, POPFD"$
 $ID,2$These are x86 assembly insts.

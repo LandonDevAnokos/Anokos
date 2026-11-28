@@ -53,19 +53,16 @@ public U8 *DocEntryLink(CDoc *doc,CDocEntry *doc_e)
   return NULL;
 }
 
-Bool DocFileEd(I64 _type,U8 *filename,
-	U8 *needle_str,I64 *_num,I64 edf_dof_flags)
-{
-  I64 type=_type,flags=0,old_border_src=Fs->border_src;
-  CDocEntry *doc_e;
+Bool DocLinkFind(I64 _type,U8 *filename,U8 *needle_str,I64 *_num)
+{//Does the target of a link exist? (No editor; see $LK,"DocLinkChk",A="MN:DocLinkChk"$.)
+  I64 type=_type;
   CDoc *doc;
   Bool old_silent=Bt(&Fs->display_flags,DISPLAYf_SILENT),
-	res=FALSE,other_found=FALSE;
+	res=FALSE;
   U8 *st1,*st2;
   try {
     switch (type) {
       case LK_PLAIN:
-	flags=DOCF_PLAIN_TEXT|DOCF_NO_CURSOR;
       case LK_DOC:
 	type=LK_FILE;
 	break;
@@ -73,97 +70,46 @@ Bool DocFileEd(I64 _type,U8 *filename,
 	type=LK_FILE_ANCHOR;
 	break;
       case LK_PLAIN_FIND:
-	flags=DOCF_PLAIN_TEXT|DOCF_NO_CURSOR;
       case LK_DOC_FIND:
 	type=LK_FILE_FIND;
 	break;
       case LK_PLAIN_LINE:
-	flags=DOCF_PLAIN_TEXT|DOCF_NO_CURSOR;
       case LK_DOC_LINE:
 	type=LK_FILE_LINE;
 	break;
     }
-
-    flags|=DOCF_ALLOW_UNDO;
-
-    if (LK_DOC<=_type<=LK_DOC_LINE) {
-      doc=Str2I64(filename);//See $LK,"SpriteEdText",A="MN:SpriteEdText"$()
-      res=TRUE;
-    } else {
+    if (LK_DOC<=_type<=LK_DOC_LINE)
+      res=TRUE; //A document in memory
+    else {
       st1=StrNew(filename);
       st2=StrNew(filename);
       StrLastRem(st1,"/",st2); //st2 is name without dir
-      if (!FileNameChk(st2))
-	doc=NULL;
-      else {
+      if (FileNameChk(st2)) {
 	Silent;
-	if (Bt(&edf_dof_flags,EDf_BAIL)) //if bail, scan parents
-	  res=FileFind(filename,,
-		FUF_JUST_FILES|FUF_Z_OR_NOT_Z|FUF_SCAN_PARENTS);
-	else if (!(res=FileFind(filename,,FUF_JUST_FILES)))
-	  other_found=FileFind(filename,,
-		FUF_JUST_FILES|FUF_Z_OR_NOT_Z|FUF_SCAN_PARENTS);
-	doc=DocRead(filename,flags);
-	doc->desc='Edit';
+	if (res=FileFind(filename,,
+	      FUF_JUST_FILES|FUF_Z_OR_NOT_Z|FUF_SCAN_PARENTS)) {
+	  switch (type) {
+	    case LK_FILE_ANCHOR:
+	      doc=DocRead(filename);
+	      res=DocAnchorFind(doc,needle_str);
+	      DocDel(doc);
+	      break;
+	    case LK_FILE_FIND:
+	      doc=DocRead(filename);
+	      res=DocFind(doc,,needle_str,*_num);
+	      DocDel(doc);
+	      break;
+	  }
+	}
 	Silent(old_silent);
-	Fs->border_src=BDS_ED_FILENAME_DRV;
       }
       Free(st1);
       Free(st2);
-    }
-    if (!doc||doc->doc_signature!=DOC_SIGNATURE_VAL)
-      res=FALSE;
-    else {
-      if (Bt(&edf_dof_flags,EDf_COLLAPSE))
-	DocCollapse(TRUE,doc);
-      else if (Bt(&edf_dof_flags,EDf_UNCOLLAPSE))
-	DocCollapse(FALSE,doc);
-
-      if (res || other_found)
-	switch (type) {
-	  case LK_FILE_LINE:
-	    res=DocGoToLine(doc,*_num);
-	    break;
-	  case LK_FILE_ANCHOR:
-	    res=DocAnchorFind(doc,needle_str);
-	    break;
-	  case LK_FILE_FIND:
-	    res=DocFind(doc,,needle_str,*_num);
-	    break;
-	  default:
-	    DocCenter(doc);
-	}
-      *_num=doc->cur_entry->y+1;
-
-      if (edf_dof_flags&EDF_WAS_WRITE)
-	res=FALSE;
-      if (!(edf_dof_flags&EDF_BAIL)) {
-	if (*doc->filename.name)
-	  doc->filename.dirc=DirContextNew(doc->filename.name);
-	else
-	  doc->filename.dirc=NULL;
-	if (DocEd(doc,edf_dof_flags|DOF_DONT_HOME)) {
-	  DocLock(doc);
-	  doc_e=doc->cur_entry;
-	  if (doc_e!=doc)
-	    DocEntryRun(doc,doc_e,TRUE);
-	  DocUnlock(doc);
-	  if (!(LK_DOC<=_type<=LK_DOC_LINE)) {
-	    DocWrite(doc);
-	    if (edf_dof_flags&EDF_WAS_WRITE)
-	      res=TRUE;
-	  }
-	}
-	DirContextDel(doc->filename.dirc);
-      }
-      if (!(LK_DOC<=_type<=LK_DOC_LINE))
-	DocDel(doc);
     }
   } catch {
     Silent(old_silent);
     res=FALSE;
   }
-  Fs->border_src=old_border_src;
   return res;
 }
 
@@ -172,7 +118,7 @@ Bool DocFileEd(I64 _type,U8 *filename,
 public I64 EdLinkCvt(U8 *link_st,U8 **_filename=NULL,U8 **_needle_str=NULL,
 	I64 *_num=NULL,I64 edf_dof_flags=0)
 {//$LK,"Editor Link",A="MN:LK_FILE"$--> filename, needle_str and line number.
-  U8 *st,*ptr,*src,*filename=NULL,*needle_str=NULL,*filename2;
+  U8 *st,*ptr,*filename=NULL,*needle_str=NULL,*filename2;
   I64 res,i,num=1;
   CHashSrcSym *tmph;
   if (!link_st||!*link_st) {
@@ -270,14 +216,15 @@ lc_done:
 
 public Bool DocLinkChk(CDoc *doc,U8 *link_st)
 {//Check for bad $LK,"Editor Link",A="MN:LK_FILE"$.
-  U8 *filename,*st;
+  U8 *filename=NULL,*needle_str=NULL,*st;
+  I64 i,num=1;
   Bool res=FALSE;
   CDirContext *dirc;
   if (link_st) {
     st=FileNameAbs(doc->filename.name);
     dirc=DirContextNew(st);
     Free(st);
-    switch (EdLinkCvt(link_st,&filename)) {
+    switch (i=EdLinkCvt(link_st,&filename,&needle_str,&num,EDF_BAIL)) {
       case -1:
 	break;
       case LK_FILE_LINE:
@@ -287,11 +234,15 @@ public Bool DocLinkChk(CDoc *doc,U8 *link_st)
 	res=FileFind(filename,,
 	      FUF_JUST_FILES|FUF_Z_OR_NOT_Z|FUF_SCAN_PARENTS);
 	break;
-      default://TODO: Need to validate HI: and DN:
-	if (Ed(link_st,EDF_BAIL))
-	  res=TRUE;
+      case LK_HELP_INDEX:
+      case LK_DEF:
+	res=TRUE; //TODO: Need to validate HI: and DN:
+	break;
+      default:
+	res=DocLinkFind(i,filename,needle_str,&num);
     }
     Free(filename);
+    Free(needle_str);
     DirContextDel(dirc);
   }
   return res;
@@ -310,11 +261,65 @@ public U8 *DocLinkFile(U8 *link_st,CTask *mem_task=NULL)
       case LK_PLAIN_FIND:
       case LK_PLAIN_LINE:
 	st=FileNameAbs(filename,FUF_Z_OR_NOT_Z|FUF_SCAN_PARENTS);
-	res=StrNew(st);
+	res=StrNew(st,mem_task);
 	Free(st);
 	break;
     }
     Free(filename);
   }
+  return res;
+}
+
+#define ED_VIEW_LINES	24
+
+public Bool Ed(U8 *link_st,I64 edf_dof_flags=0)
+{//Show the target of a file or $LK,"link",A="MN:LK_FILE"$ on the terminal.
+//Anokos has no text editor yet (the TempleOS one drew with the removed
+  //graphics library), so this prints the lines at the target.  $LK,"E",A="MN:E"$(),
+  //$LK,"Man",A="MN:Man"$() and $LK,"Fix",A="MN:Fix"$() call it.  In the debugger they use $LK,"EdLite",A="MN:EdLite"$().
+  U8 *filename=NULL,*needle_str=NULL;
+  I64 type,num=1,i;
+  CDoc *doc;
+  CDocEntry *doc_e;
+  Bool res=FALSE;
+  no_warn edf_dof_flags;
+  type=EdLinkCvt(link_st,&filename,&needle_str,&num,EDF_BAIL);
+  if (type<0 || type==LK_DEF || type==LK_HELP_INDEX ||
+	LK_DOC<=type<=LK_DOC_LINE || !filename ||
+	!FileFind(filename,,FUF_JUST_FILES|FUF_Z_OR_NOT_Z)) {
+    "Can't show: %s\n",link_st;
+    goto ed_done;
+  }
+  if (type==LK_FILE_ANCHOR)
+    doc=DocRead(filename,DOCF_NO_CURSOR);
+  else
+    doc=DocRead(filename,DOCF_PLAIN_TEXT|DOCF_NO_CURSOR);
+  switch (type) {
+    case LK_FILE_LINE:
+    case LK_PLAIN_LINE:
+      res=DocGoToLine(doc,num);
+      break;
+    case LK_FILE_ANCHOR:
+      res=DocAnchorFind(doc,needle_str);
+      break;
+    case LK_FILE_FIND:
+    case LK_PLAIN_FIND:
+      res=DocFind(doc,,needle_str,num);
+      break;
+    default:
+      DocTop(doc);
+      res=TRUE;
+  }
+  doc_e=doc->cur_entry;
+  while (doc_e->last!=doc && doc_e->last->type_u8!=DOCT_NEW_LINE)
+    doc_e=doc_e->last;
+  "$$LK,\"%s,%d\",A=\"FL:%s,%d\"$$\n",
+	filename,doc_e->y+1,filename,doc_e->y+1;
+  for (i=0;i<ED_VIEW_LINES && doc_e!=doc;i++)
+    doc_e=DocPutLine(doc,doc_e);
+  DocDel(doc);
+ed_done:
+  Free(filename);
+  Free(needle_str);
   return res;
 }

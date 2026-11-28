@@ -57,11 +57,6 @@ _F_LOG2_E = i2f(0x3FF71547652B82FE)
 _F_LOG10_2 = i2f(0x3FD34413509F79FF)
 _F_LOGE_2 = i2f(0x3FE62E42FEFA39EF)
 
-# A pointer passed where a register number is expected (ICNot and
-# ICTestAndBranch call ICModr1(tmpi,...)): heap pointers are 8-aligned and
-# >7, so ICModr1 sees "reg 8": REX.R set, reg field 0.
-_PTR_AS_REG = 8
-
 __export__ = [n for n in list(globals()) if n.startswith(("MODR_", "SLASH_OP_"))]
 
 
