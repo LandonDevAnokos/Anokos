@@ -957,3 +957,8 @@ Bool FAT32MkDir(CDrv *dv,U8 *cur_dir,U8 *name,I64 entry_cnt)
       BreakUnlock;
   return TRUE;
 }
+
+U0 FAT32DrvrReg()
+{//File systems are drivers without devices; drives pick them by partition type.
+  DrvrNew("fat32","FAT32 file system",DRVT_FILESYS,NULL);
+}

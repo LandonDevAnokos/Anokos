@@ -1,0 +1,185 @@
+//PCI device names and the PCI report (x86).
+//Vendor and device names come from ::/Misc/PCIDevices.DD (a tab-separated
+//list: "VVVV<tab>Vendor" lines, each followed by "<tab>DDDD<tab>Device"
+//lines), read the first time they are needed, with a short built-in vendor
+//list ($LK,"PciVendorName",A="MN:PciVendorName"$) first.
+
+#define PCI_DEV_NAMES_FILE "::/Misc/PCIDevices.DD"
+
+I64 PciHex4(U8 *ptr)
+{//Four hex digits followed by a tab, or -1.
+  I64 i,res=0,ch;
+  for (i=0;i<4;i++) {
+    ch=ToUpper(ptr[i]);
+    if ('0'<=ch<='9')
+      res=res<<4+ch-'0';
+    else if ('A'<=ch<='F')
+      res=res<<4+ch-'A'+10;
+    else
+      return -1;
+  }
+  if (ptr[4]!='\t')
+    return -1;
+  return res;
+}
+
+U8 *PciNameCpy(U8 *src)
+{//A name up to the end of the line, without DolDoc '$$' or control codes.
+  U8 buf[64],*dst=buf;
+  while (*src && *src!='\n' && *src!='\r' && dst<buf+sizeof(buf)-1) {
+    if (CH_SPACE<=*src<0x7F && *src!='$$')
+      *dst++=*src;
+    src++;
+  }
+  while (dst>buf && dst[-1]==CH_SPACE)
+    dst--;
+  *dst=0;
+  if (!*buf)
+    return NULL;
+  return AStrNew(buf);
+}
+
+public U0 PciNamesLoad()
+{//Look up the names of the PCI functions found.
+  U8 *buf,*ptr;
+  I64 vendor=-1,id;
+  Bool want=FALSE;
+  CPCIDev *p;
+  if (pci.names_loaded)
+    return;
+  pci.names_loaded=TRUE;
+  p=dev.pci_head.next;
+  while (p!=&dev.pci_head) {
+    if (!p->vendor_str)
+      p->vendor_str=PciVendorName(p->vendor);
+    p=p->next;
+  }
+  if (!Bt(&sys_run_level,RLf_BLKDEV) ||
+	!FileFind(PCI_DEV_NAMES_FILE,,FUF_Z_OR_NOT_Z) ||
+	!(buf=FileRead(PCI_DEV_NAMES_FILE)))
+    return;
+  ptr=buf;
+  while (*ptr) {
+    if (*ptr=='\t') {
+      if (want && (id=PciHex4(ptr+1))>=0) {
+	p=dev.pci_head.next;
+	while (p!=&dev.pci_head) {
+	  if (p->vendor==vendor && p->dev_id==id && !p->dev_id_str)
+	    p->dev_id_str=PciNameCpy(ptr+6);
+	  p=p->next;
+	}
+      }
+    } else if ((vendor=PciHex4(ptr))>=0) {
+      want=FALSE;
+      p=dev.pci_head.next;
+      while (p!=&dev.pci_head) {
+	if (p->vendor==vendor) {
+	  want=TRUE;
+	  if (!p->vendor_str)
+	    p->vendor_str=PciNameCpy(ptr+5);
+	}
+	p=p->next;
+      }
+    }
+    while (*ptr && *ptr!='\n')
+      ptr++;
+    if (*ptr)
+      ptr++;
+  }
+  Free(buf);
+}
+
+U8 *PciBarTypeName(I64 type)
+{
+  switch (type&0x7F) {
+    case PCIBT_IO:	return "I/O";
+    case PCIBT_MEM32:	return "mem32";
+    case PCIBT_MEM64:	return "mem64";
+    case PCIBT_MEM1M:	return "mem<1M";
+  }
+  return "";
+}
+
+U0 PciSizePrint(I64 size)
+{
+  if (size>=0x40000000 && !(size&0x3FFFFFFF))
+    "%dG",size>>30;
+  else if (size>=0x100000 && !(size&0xFFFFF))
+    "%dM",size>>20;
+  else if (size>=0x400 && !(size&0x3FF))
+    "%dK",size>>10;
+  else
+    "%d",size;
+}
+
+public U0 PciRep(Bool full=TRUE)
+{//Report the PCI functions: location, ids, class, names, driver, and with
+//full: BARs, IRQ and capabilities.
+  CPCIDev *p;
+  CHwDev *hd;
+  I64 i,n;
+  if (!pci.enumerated)
+    PciInit;
+  PciNamesLoad;
+  "PCI: %d functions on %d buses, config through ",pci.cnt,pci.bus_cnt;
+  switch (pci.mech) {
+    case PCIM_ECAM: "ECAM 0x%X (buses %d-%d)\n",
+	  pci.ecam_base,pci.ecam_bus_start,pci.ecam_bus_end; break;
+    case PCIM_CF8:  "ports 0xCF8/0xCFC\n"; break;
+    default:	    "nothing: no PCI found\n"; return;
+  }
+  p=dev.pci_head.next;
+  while (p!=&dev.pci_head) {
+    "$$LTBLUE$$%02X:%02X.%X$$FG$$ %04X:%04X %02X%02X%02X %s",
+	  p->bus,p->dev,p->fun,p->vendor,p->dev_id,
+	  p->base_code,p->sub_code,p->prog_if,
+	  PciClassName(p->base_code,p->sub_code,p->prog_if);
+    if (hd=p->hw_dev) {
+      if (hd->state==HWS_BOUND)
+	" [$$GREEN$$%s$$FG$$]",hd->drvr->name;
+      else
+	" [no driver]";
+    }
+    '\n';
+    if (p->vendor_str || p->dev_id_str) {
+      "        ";
+      if (p->vendor_str)
+	"%s",p->vendor_str;
+      if (p->dev_id_str)
+	" $$CYAN$$%s$$FG$$",p->dev_id_str;
+      '\n';
+    }
+    if (full) {
+      n=0;
+      for (i=0;i<PCI_BARS_NUM;i++)
+	if (p->bar_type[i]) {
+	  if (n && !(n&1))
+	    '\n';
+	  if (!(n++&1))
+	    "        ";
+	  "BAR%d %s 0x%X ",i,PciBarTypeName(p->bar_type[i]),p->bar[i];
+	  PciSizePrint(p->bar_size[i]);
+	  if (p->bar_type[i]&PCIBTF_PREFETCH)
+	    " pf";
+	  "  ";
+	}
+      if (n)
+	'\n';
+      "        ";
+      if (p->int_pin && p->int_line!=0xFF)
+	"IRQ %d (INT%c)",p->int_line,'A'-1+p->int_pin;
+      else
+	"no IRQ";
+      if (p->cap_pcie)	" PCIe";
+      if (p->cap_msi)	" MSI";
+      if (p->cap_msix)	" MSI-X";
+      if (p->cap_pm)	" PM";
+      if (p->hdr_type&0x7F==1)
+	" buses %d-%d",p->sec_bus,p->sub_bus;
+      if (p->sub_vendor)
+	" subsys %04X:%04X",p->sub_vendor,p->sub_dev_id;
+      '\n';
+    }
+    p=p->next;
+  }
+}

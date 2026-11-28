@@ -1,0 +1,79 @@
+//ARM64: the board's devices and drivers in the driver model. The devices
+//come from the board table ($LK,"ArmBoardInit",A="MN:ArmBoardInit"$); their drivers are the files in
+///Drivers/Arm64, started by the boot code as before. Ids are device tree
+//"compatible" strings. $LK,"DrvrsInit",A="MN:DrvrsInit"$ runs from KMainArm64B; the shell's
+//DrvrRep command prints the result.
+
+Bool ArmDrvrBootInit(CHwDev *hd)
+{//The boot code started it already.
+  no_warn hd;
+  return TRUE;
+}
+
+CDrvr *ArmDrvrNew(U8 *name,U8 *desc,I64 type,U8 *id)
+{
+  CDrvr *d=DrvrNew(name,desc,type,&ArmDrvrBootInit,DRVRF_BOOT);
+  DrvrMatchAdd(d,DMK_HWID,,,id);
+  return d;
+}
+
+U0 ArmDrvrsReg()
+{
+  ArmDrvrNew("pl011","PL011 UART: serial console and keyboard",
+	DRVT_SERIAL,"arm,pl011");
+  ArmDrvrNew("gic-v2","GICv2 interrupt controller",
+	DRVT_INTCTRL,"arm,gic-400");
+  ArmDrvrNew("bcm2836-intc","BCM2836 per-core interrupt controller",
+	DRVT_INTCTRL,"brcm,bcm2836-l1-intc");
+  ArmDrvrNew("arm-timer","ARM generic timer: the jiffy interrupt",
+	DRVT_TIMER,"arm,armv8-timer");
+  ArmDrvrNew("pl031","PL031 real-time clock",DRVT_TIMER,"arm,pl031");
+  ArmDrvrNew("ramfb","QEMU ramfb framebuffer",DRVT_VIDEO,"qemu,ramfb");
+  ArmDrvrNew("vc-fb","VideoCore mailbox framebuffer",
+	DRVT_VIDEO,"brcm,bcm2835-mbox");
+  ArmDrvrNew("psci","PSCI firmware: reset and power off",
+	DRVT_POWER,"arm,psci-1.0");
+  ArmDrvrNew("bcm-wdt","BCM283x/2711 watchdog: reset",
+	DRVT_POWER,"brcm,bcm2835-pm-wdt");
+  RedSeaDrvrReg;
+  FAT32DrvrReg;
+  RAMDskDrvrReg;
+}
+
+CHwDev *ArmDevAdd(U8 *name,U8 *id,U8 *base)
+{
+  CHwDev *hd=HwDevAdd(name,HWB_PLATFORM,id);
+  hd->mmio_base=base;
+  return hd;
+}
+
+U0 ArmPlatformDevsAdd()
+{//The devices the board table lists.
+  CHwDev *hd;
+  if (arm_board.uart_base)
+    ArmDevAdd("UART","arm,pl011",arm_board.uart_base);
+  if (arm_board.gicd_base)
+    ArmDevAdd("Interrupt controller","arm,gic-400",arm_board.gicd_base);
+  if (arm_board.local_intc)
+    ArmDevAdd("Interrupt controller","brcm,bcm2836-l1-intc",
+	  arm_board.local_intc);
+  hd=ArmDevAdd("Generic timer","arm,armv8-timer",NULL);
+  hd->irq=ARM_IRQ_TIMER;
+  if (arm_board.rtc_base)
+    ArmDevAdd("Real-time clock","arm,pl031",arm_board.rtc_base);
+  if (arm_board.mbox_base)
+    ArmDevAdd("VideoCore mailbox","brcm,bcm2835-mbox",arm_board.mbox_base);
+  else if (Bt(&sys_run_level,RLf_VBE))
+    ArmDevAdd("Framebuffer","qemu,ramfb",vbe.fb_phys);
+  if (arm_board.has_psci)
+    ArmDevAdd("PSCI firmware","arm,psci-1.0",NULL);
+  else if (arm_board.periph_base && arm_board.num!=BOARD_RPI5)
+    ArmDevAdd("Watchdog","brcm,bcm2835-pm-wdt",arm_board.periph_base+0x100000);
+}
+
+public U0 DrvrsInit()
+{//Register the drivers, list the board's devices and bind them.
+  ArmDrvrsReg;
+  ArmPlatformDevsAdd;
+  DrvrsBind;
+}

@@ -77,8 +77,10 @@ SerPrint("\n@@STAGE1 START\n");
 try {
   DelTree("B:/Kernel");
   DelTree("B:/Compiler");
+  DelTree("B:/Drivers");
   CopyTree("::/AnokosSrc/Kernel","B:/Kernel");
   CopyTree("::/AnokosSrc/Compiler","B:/Compiler");
+  CopyTree("::/AnokosSrc/Drivers","B:/Drivers");
   Cd("B:/");
   anokos_errs=Cmp("/Compiler/Compiler","Compiler",,':');
   if (!anokos_errs) {

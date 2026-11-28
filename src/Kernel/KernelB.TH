@@ -43,8 +43,8 @@ _extern SYS_RUN_LEVEL U32 sys_run_level;
 public _extern SYS_BOOT_FIRMWARE U32 sys_boot_firmware; //BOOT_FW_BIOS or BOOT_FW_UEFI
 public _extern SYS_BOOT_RAMDSK_BASE U8 *sys_boot_ramdsk_base; //System RAM disk, or 0
 public _extern SYS_BOOT_RAMDSK_SIZE I64 sys_boot_ramdsk_size;
-public _extern SYS_ACPI_RSDP U8 *sys_acpi_rsdp; //ACPI RSDP, 0 if none
-public _extern SYS_SMBIOS_ENTRY U8 *sys_smbios_entry; //SMBIOS entry point, 0 if none
+_extern SYS_BOOT_ACPI_RSDP U8 *sys_boot_acpi_rsdp; //From UEFI. KMain hands it to sys_acpi_rsdp
+_extern SYS_BOOT_SMBIOS U8 *sys_boot_smbios; //From UEFI. KMain hands it to sys_smbios_ep
 
 #help_index "Call"
 public _extern _CALL I64 Call(U8 *machine_code); //Call addr with no args.

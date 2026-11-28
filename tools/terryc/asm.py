@@ -678,8 +678,8 @@ def PrsAsmInst(cc, tmpo, argcnt):
             AOTStoreCodeU8(cc, asm_seg_prefixes[seg])
         if best.has_operand_prefix:
             AOTStoreCodeU8(cc, OC_OP_SIZE_PREFIX)   # Operand size override
-        if best.has_addr_prefix or (aotc.seg_size == 16 and cur.has_SIB):
-            AOTStoreCodeU8(cc, OC_ADDR_SIZE_PREFIX)   # (sic) cur, not best
+        if best.has_addr_prefix or (aotc.seg_size == 16 and best.has_SIB):
+            AOTStoreCodeU8(cc, OC_ADDR_SIZE_PREFIX)   # Address size override
         if _rex_needed(aotc, best, tmpins, tmpa1, tmpa2):
             AOTStoreCodeU8(cc, best.REX)
         for j in range(tmpins.opcode_cnt - 1):

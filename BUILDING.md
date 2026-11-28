@@ -22,6 +22,7 @@ python tools/anokos_build.py iso                # only rebuild the ISO from src/
 python tools/anokos_build.py run                # boot build/Anokos.ISO in a VM and take a screenshot
 python tools/anokos_build.py arm64              # compile the ARM64 kernel inside Anokos
 python tools/anokos_build.py run-arm64          # boot it in qemu-system-aarch64 (--board virt/rpi3/rpi4)
+python tools/anokos_build.py selfcheck          # in-OS compiler vs. terryc, byte for byte (~2 min)
 ```
 
 Add `--headless` to `run` or `run-arm64` to run without a QEMU window. The ARM64 port is described
@@ -39,7 +40,7 @@ TerryC's compiler runs inside the OS, and also as terryc, a port of it to Python
 
 1. **Stage 1** (`anokos_build.py kernel`): compiles the compiler and the kernel, by default with
    terryc (no VM; `python tools/terryc/verify.py` checks the output against `src/`). With
-   `--compiler vm` it builds an ISO of stock TempleOS with `src/Compiler` and `src/Kernel` added
+   `--compiler vm` it builds an ISO of stock TempleOS with `src/Compiler`, `src/Kernel` and `src/Drivers` added
    under TempleOS's `.HC`/`.HH` file names, boots it headless in VirtualBox or QEMU, compiles the
    compiler and the kernel there, and receives both binaries over the VM's serial port
    (`build/stage1_serial.log` has the full compiler output). With `--update-src` the results are
@@ -52,8 +53,20 @@ TerryC's compiler runs inside the OS, and also as terryc, a port of it to Python
    `src/Kernel/KernelArm64.PRJ` with its ARM64 back end, and the image comes back over the serial
    port as `build/arm64/kernel8.img`. See [ARM64.md](ARM64.md).
 
-Everything outside `Kernel/` and `Compiler/` (the Anokos system layer and apps) is compiled
+Everything outside `Kernel/`, `Drivers/` and `Compiler/` (the Anokos system layer and apps) is compiled
 just-in-time at boot, so changes there only need stage 2.
+
+### Checking the in-OS compiler against terryc
+
+`python tools/anokos_build.py selfcheck` checks that the compiler inside Anokos and terryc are
+still the same compiler. It compiles the compiler and the kernel with terryc (stage 1), builds an
+ISO with them plus `tools/stage1/SelfCheck.TC`, and boots it (VirtualBox or QEMU, as above; pick
+a VM with `--vm NAME`). In Anokos, the compiler that terryc just built compiles `src/Compiler`,
+`src/Kernel` and `src/Kernel/KernelArm64.PRJ` again, and sends the results over the serial port
+to `build/selfcheck/` (log: `build/selfcheck_serial.log`). The tool then requires them to equal
+terryc's output byte for byte: `Compiler.BIN`, `Kernel.BIN.C`, both MAP files and the ARM64
+`kernel8.img`, with only the compile timestamp (`SYS_COMPILE_TIME`) masked. Run it after every
+change to `src/Compiler/` or `tools/terryc/`; it takes about two minutes.
 
 ## The Anokos terminal
 

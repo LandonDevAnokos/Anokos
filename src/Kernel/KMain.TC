@@ -142,38 +142,18 @@ U0 BootRAMDskReserve()
   }
 }
 
-U8 *BootRSDPFind(U8 *p,I64 len)
-{//Look for "RSD PTR " with a good checksum on a 16-byte boundary.
-  I64 i,sum;
-  for (;len>0;len-=16,p+=16)
-    if (*p(U64 *)=='RSD PTR ') {
-      sum=0;
-      for (i=0;i<20;i++)
-	sum+=p[i];
-      if (!(sum&0xFF))
-	return p;
-    }
-  return NULL;
-}
-
-U0 BootFwTablesFind()
-{//Anokos: with a BIOS, find the ACPI RSDP and the SMBIOS entry point in
-//low memory. The UEFI loader got them from the firmware already.
-  U8 *p;
-  U16 *ebda_seg=0x40E;
-  if (!sys_acpi_rsdp) {
-    p=*ebda_seg<<4;
-    if (0x80000<=p<0xA0000)
-      sys_acpi_rsdp=BootRSDPFind(p,1024);
-    if (!sys_acpi_rsdp)
-      sys_acpi_rsdp=BootRSDPFind(0xE0000,0x20000);
-  }
-  if (!sys_smbios_entry)
-    for (p=0xF0000;p<0x100000;p+=16)
-      if (*p(U32 *)=='_SM_' || *p(U32 *)=='_SM3' && p[4]=='_') {
-	sys_smbios_entry=p;
-	break;
-      }
+U0 BootFwHooksSet()
+{//Anokos: hand what the boot loader found to the drivers
+//($LK,"FwHooks",A="FI:::/Drivers/Firmware/FwHooks.TC"$) before $LK,"HwDetect",A="MN:HwDetect"$. With a BIOS the tables are found by
+//scanning low memory.
+  if (sys_boot_firmware==BOOT_FW_UEFI)
+    sys_fw_type=FW_UEFI;
+  else
+    sys_fw_type=FW_BIOS;
+  if (sys_boot_acpi_rsdp)
+    sys_acpi_rsdp=sys_boot_acpi_rsdp;
+  if (sys_boot_smbios)
+    sys_smbios_ep=sys_boot_smbios;
 }
 
 U0 BootRAMDskMount()
@@ -200,7 +180,7 @@ U0 BootRAMDskMount()
 }
 
 U0 BootInfoRep()
-{//Anokos: how this machine booted.
+{//Anokos: how this machine booted. $LK,"HwRep",A="MN:HwRep"$ has the rest.
   if (sys_boot_firmware==BOOT_FW_UEFI)
     "Boot: UEFI";
   else
@@ -215,61 +195,6 @@ U0 BootInfoRep()
     ", system in a %d MiB RAM disk at 0x%X",
 	  sys_boot_ramdsk_size>>20,sys_boot_ramdsk_base;
   '\n';
-  if (sys_acpi_rsdp)
-    "ACPI RSDP at 0x%X",sys_acpi_rsdp;
-  else
-    "No ACPI RSDP";
-  if (sys_smbios_entry)
-    ", SMBIOS at 0x%X",sys_smbios_entry;
-  '\n';
-}
-
-U0 TimersInit()
-{
-  I64 i,*_q;
-  U32 *_d;
-
-  OutU8(0x43,0x34);
-  OutU8(0x40,SYS_TIMER0_PERIOD);
-  OutU8(0x40,SYS_TIMER0_PERIOD>>8);
-
-  //High Precision Event Timer
-  if (PCIReadU16(0,31,0,0)==0x8086) {//Intel?
-//D31 F0, cfg 0xF0=RCBA of PCI-LPC Bridge
-    _d=PCIReadU32(0,31,0,0xF0)(U8 *)&~0x3FFF+0x3404; //HPET cfg
-//7	enable
-    //1:0 HPET is at 0xFED00000,0xFED01000, 0xFED02000 or 0xFED03000.
-    *_d=*_d&3|0x80;
-  }
-
-  _q=dev.uncached_alias+HPET_GCAP_ID;
-  i=*_q; //i.u32[1]= period in femtoS (10e-15)
-  if (100000<i.u32[1]<1000000000) {
-    cnts.HPET_freq    =1000000000000000/i.u32[1];
-    cnts.HPET_kHz_freq=1000000000000/i.u32[1];
-    _q=dev.uncached_alias+HPET_GEN_CONF;
-    *_q|=1; //Enable counting
-    cnts.HPET_initial=HPET;
-  } else {
-    cnts.HPET_freq=0;
-    cnts.HPET_kHz_freq=0;
-    cnts.HPET_initial=0;
-  }
-}
-
-U0 Reboot()
-{//Hardware reset.
-  U16 *bios_warm_boot_flag;
-  CLI
-  if (mp_cnt>1)
-    MPHalt;
-  bios_warm_boot_flag=0x472; //Not *0x472(U16 *), which AOT code makes
-  *bios_warm_boot_flag=0;	//relative to the kernel's load address.
-  OutU8(0x70,0x8F);
-  OutU8(0x71,0x00);
-  OutU8(0x70,0x00);
-  OutU8(0x92,InU8(0x92)|1);
-  SysHlt;
 }
 
 U0 KMain()
@@ -282,8 +207,7 @@ U0 KMain()
   SysGlblsInit;
   Mem32DevInit;
   UncachedAliasAlloc;
-  if (sys_boot_firmware==BOOT_FW_BIOS)
-    BootFwTablesFind;
+  BootFwHooksSet;
   LoadKernel;
   SysGrInit;
   StrCpy(Fs->task_name,"Adam Task CPU00");
@@ -311,6 +235,7 @@ U0 KMain()
   } else
     "Display: VBE unavailable, using 80x25 VGA text mode\n\n";
 
+  HwDetect; //CPU, ACPI, SMBIOS, PCI: see ::/Drivers
   TimersInit;
   if (BIOSTotalMem<ToI64(0.95*MEM_MIN_MEG*0x100000))
     RawPrint(4000,"!!! Requires $TX,"512Meg",D="DD_MEM_MIN_MEG"$ of RAM Memory !!!");
@@ -323,6 +248,7 @@ U0 KMain()
   LBts(&sys_run_level,RLf_INTERRUPTS);
 
   TimeCal;
+  DrvrsInit; //Match drivers to devices
   BlkDevsInitAll;
   BootRAMDskMount;
   "DskChg(':');\n";

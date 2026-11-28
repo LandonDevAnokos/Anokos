@@ -89,7 +89,7 @@ and then enter the scheduler.
 
 ## The timer interrupt
 
-`TimersInit` (in `KMain.TC`) programs PIT channel 0 in rate-generator mode with the divisor
+`TimersInit` (in [Drivers/Timer/Timers.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Timer/Timers.TC)) programs PIT channel 0 in rate-generator mode with the divisor
 `SYS_TIMER0_PERIOD`, which gives `JIFFY_FREQ` (1000) interrupts a second. Each one runs
 `IRQ_TIMER`:
 
@@ -142,7 +142,9 @@ There are several time sources, each with its own use:
 - `SysTimerRead` latches PIT channel 0 and adds the elapsed part of the current period to
   `cnts.timer`. If the counter has just wrapped but the tick hasn't been counted yet (the PIC has
   IRQ 0 pending), it allows for that.
-- `TimersInit` turns the HPET on (on Intel chipsets it first enables it through the LPC bridge)
+- `TimersInit` turns the HPET on. When the ACPI tables list no HPET and device 0:31.0 is an Intel
+  LPC bridge, it first enables it through the bridge's RCBA (TempleOS did this on any Intel
+  machine, through a cacheable pointer).
   and reads its period from `HPET_GCAP_ID`. If the period isn't plausible, `cnts.HPET_freq` stays
   0 and everything falls back to the PIT.
 - `TimeCal` measures the TSC frequency against the HPET (or PIT) between two calls and stores it
@@ -190,6 +192,10 @@ devices.
 
 ### Interrupt controllers
 
+The controller code is in
+[Drivers/Arm64/IntCtrl.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Arm64/IntCtrl.TC); dispatch and the timer
+stay in `Kernel/Arm64/KInts.TC`.
+
 - **GICv2** (QEMU virt, Raspberry Pi 4 and 5). `IntsInit` calls `ArmGicInit`: disable and clear
   every line, give them all the same priority, route device IRQs to CPU 0, then turn the
   distributor and CPU interface on. `ArmIrq` reads `GICC_IAR`, dispatches, writes `GICC_EOIR`,
@@ -198,7 +204,7 @@ devices.
   `ArmIrq` checks the timer bit in `LOCAL_IRQ_SRC0`.
 
 Which one is used, and its address, comes from `arm_board`. `ArmBoardInit` in
-[Arm64/Board.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Arm64/Board.TC)
+[Arm64/Board.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Arm64/Board.TC)
 fills it in from a per-board table, chosen by the memory layout the boot code detected.
 
 ### The IRQ path
@@ -247,7 +253,8 @@ work unchanged.
 - [KMisc.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KMisc.TC):
   `IntCore0TimerHndlr`, `SysTimerRead`, `HPET`, `TimeCal`, `tS`, `Busy`, `Sleep`.
 - [KMain.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KMain.TC):
-  `TimersInit` and the boot order.
+  the boot order.
+- [Drivers/Timer/Timers.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Timer/Timers.TC): `TimersInit`.
 - [Arm64/KInts.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Arm64/KInts.TC)
   and [Arm64/KStart.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Arm64/KStart.TC):
   the ARM64 versions.

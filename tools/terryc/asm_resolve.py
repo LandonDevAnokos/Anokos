@@ -167,7 +167,7 @@ def AOTGlblsResolve(cc, tmpaot):
                     tmpie = CAOTImportExport()
                     tmpie.type = IET_REL32_EXPORT
                     if tmpex.type & HTT_FUN:
-                        tmpie.rip = tmpf.exe_addr    # (sic) tmpf, set above
+                        tmpie.rip = tmpex.exe_addr
                     elif tmpex.type & HTT_GLBL_VAR:
                         tmpie.rip = tmpex.data_addr_rip
                     else:

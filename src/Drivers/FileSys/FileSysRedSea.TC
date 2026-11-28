@@ -633,3 +633,8 @@ Bool RedSeaMkDir(CDrv *dv,U8 *cur_dir,U8 *name,I64 entry_cnt)
       BreakUnlock;
   return TRUE;
 }
+
+U0 RedSeaDrvrReg()
+{//File systems are drivers without devices; drives pick them by partition type.
+  DrvrNew("redsea","RedSea file system (Anokos's own)",DRVT_FILESYS,NULL);
+}

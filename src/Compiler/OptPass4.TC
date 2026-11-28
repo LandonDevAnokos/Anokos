@@ -84,7 +84,6 @@ Bool OptIC4(CIntermediateCode *tmpi)
 	tmpil1->arg1.type=tmpil2->arg1.type&MDG_MASK+
 	      MinI64(tmpil1->arg1.type.raw_type,
 	      MinI64(tmpil2->res.type.raw_type,tmpil2->arg1.type.raw_type));
-	CmpMinTypePointed(tmpil1,tmpil2->arg1_type_pointed_to);
 	tmpil1->arg1.reg=tmpil2->arg1.reg;
 	tmpil1->arg1.disp=tmpil2->arg1.disp;
 	tmpil1->ic_flags|=tmpil2->ic_flags&ICG_NO_CVT_MASK;
@@ -394,7 +393,6 @@ p4_sib:
 		tmpi2->arg2.type=tmpi->arg1.type;
 		tmpi2->arg2.reg=tmpi->arg1.reg;
 		tmpi2->arg2.disp=tmpi->arg1.disp;
-		CmpMinTypePointed(tmpi2,tmpi->arg1_type_pointed_to);
 	      }
 	      tmpi->ic_flags|=ICF_BY_VAL;
 	    }

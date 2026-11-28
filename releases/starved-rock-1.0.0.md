@@ -136,8 +136,24 @@ the same time.
 | 0 | Done: Bible and Tour removed, `src/Demo` moved to `Examples/`, `Downloads` emptied, Terry's personal writings removed (third-party credits kept in `CREDITS.md`), TempleOS renamed to Anokos in `src/` |
 | 1 | x86-64 done: `tools/terryc/` builds the compiler and kernel with every function, patch table entry and MAP identical to the in-OS build (only bytes the in-OS compiler leaves uninitialized differ). ARM64 compiles; needs comparing against an in-OS ARM64 build on a QEMU host. |
 | 2 | Done: `src/Anokos/Gr`, the window manager, GUI, DolDoc editor and renderer, sound engine, `Psalmody` and `GrModels` removed; kernel sound, 640x480 VGA mode and graphics types removed; the terminal runs in 80x25 VGA text mode without VBE; DolDoc data model kept |
-| 3 | Not started |
+| 3 | Done: `src/Drivers` (storage, file systems, input, PCI, video, timers, power, ARM64 board drivers, moved byte-for-byte); PCI/PCIe enumeration through ECAM or ports 0xCF8/0xCFC with BARs and capabilities (`PciRep`); CPU, ACPI, SMBIOS and firmware detection (`HwRep`); a driver registry that binds drivers to PCI, legacy and ACPI devices (`DrvrRep`); machine profiles for a generic PC, VirtualBox, QEMU and the Chromebook 3180 (`MachineRep`); ACPI power off and reset (`PowerOff`, `Reboot`). Fixed: the code heap overwrote the ACPI tables, `Kill(task,,TRUE)` broke the caller, CMOS 12-hour clocks, HPET enable on non-ICH chipsets, BootDVDProbe leak |
 | 4 | Not started |
 | 5 | Not started |
 | 6 | Not started |
 | 7 | Not started |
+
+## Paused 2026-11-27 (resume notes)
+
+- Merged and verified on this branch: stages 0, 1, 2, 3 and the compiler bug fixes.
+- Stage 6 (desktop) is finished on `sr/stage6-desktop`; its agent was merging this branch into it
+  (to combine its `Term.TC` rewrite with Stage 2's text-mode fallback) when paused. Check that
+  worktree for uncommitted merge work before resuming.
+- Stage 4 (USB/disk images, UEFI) was in progress on `sr/stage4-boot` when paused; its worktree
+  may have uncommitted work. It also needs Stage 3's firmware hooks
+  (`src/Drivers/Firmware/FwHooks.TC`) and `KMain.TC` changes.
+- Float compares with 0.0 (-0.0 and NaN) were being fixed on `sr/stage1b-compiler-fixes` when
+  paused; check that worktree too.
+- Not started: Stage 5 (Chromebook 3180), Stage 7 (release docs, website, update history page,
+  version string).
+- ARM64 has not been boot-tested since the ARM64 port landed: run `anokos_build.py arm64` and
+  `run-arm64` on virt, rpi3 and rpi4 on a QEMU host.

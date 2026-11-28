@@ -46,6 +46,10 @@ U0 BlkPoolsInit()
     code_heap_limit=total/4;
   else
     code_heap_limit=0x80000000;
+//Stage 3 kept the code heap inside the usable range that holds 16 MiB,
+//because TempleOS's [16 Meg,total) covered the ACPI tables at the top of
+//RAM. Adding only usable ranges, below, covers that, the holes in UEFI
+//memory maps and the boot RAM disk (which sits at 16 MiB).
 
   //See $LK,"RLf_16MEG_SYS_CODE_BP",A="FF:::/Kernel/Mem/PageTables.TC,RLf_16MEG_SYS_CODE_BP"$
   mem_heap_limit=SYS_16MEG_AREA_LIMIT-1;

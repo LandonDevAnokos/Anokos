@@ -150,7 +150,6 @@ U0 OptPass3(CCmpCtrl *cc,COptReg *reg_offsets)
 	case IC__MM:
 	case IC_PP_:
 	case IC_MM_:
-	  CmpMinTypePointed(tmpi,CmpRawTypePointed(tmpi->t.arg1_class));
 	case IC_DEREF_PP:
 	case IC_DEREF_MM:
 	  if (tmpi1->ic_code==IC_LEA && tmpi1->arg1.type&MDF_DISP &&
@@ -244,7 +243,6 @@ U0 OptPass3(CCmpCtrl *cc,COptReg *reg_offsets)
 		break;
 	      }
 	  tmpi->arg1_type_pointed_to=tmpi->res.type.raw_type;
-	  CmpMinTypePointed(tmpi,CmpRawTypePointed(tmpi->t.arg1_class));
 	  break;
 	case IC_RETURN_VAL:
 	case IC_RETURN_VAL2:

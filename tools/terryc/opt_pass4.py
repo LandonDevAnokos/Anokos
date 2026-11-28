@@ -96,7 +96,6 @@ def OptIC4(tmpi):
                 tmpil1.arg1.type = (tmpil2.arg1.type & MDG_MASK) + \
                     MinI64(_raw(tmpil1.arg1.type),
                            MinI64(_raw(tmpil2.res.type), _raw(tmpil2.arg1.type)))
-                CmpMinTypePointed(tmpil1, tmpil2.arg1_type_pointed_to)
                 tmpil1.arg1.reg = tmpil2.arg1.reg
                 tmpil1.arg1.disp = tmpil2.arg1.disp
                 tmpil1.ic_flags |= tmpil2.ic_flags & ICG_NO_CVT_MASK
@@ -297,7 +296,6 @@ def OptPass4(cc, reg_offsets, _type):
                             tmpi2.arg2.type = tmpi.arg1.type
                             tmpi2.arg2.reg = tmpi.arg1.reg
                             tmpi2.arg2.disp = tmpi.arg1.disp
-                            CmpMinTypePointed(tmpi2, tmpi.arg1_type_pointed_to)
                         tmpi.ic_flags |= ICF_BY_VAL
                 elif _rip_ok(tmpi1):
                     tmpi.ic_flags |= tmpi1.ic_flags

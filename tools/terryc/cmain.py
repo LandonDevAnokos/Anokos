@@ -93,7 +93,7 @@ def _aat_patch(buf, off, typ, rip2):
 
 # ------------------------------------------------------------- CMain.TC
 
-def LexStmt2Bin(cc, _type, cmp_flags=0):
+def LexStmt2Bin(cc, _type, cmp_flags=CMPF_PRS_SEMICOLON):
     """LexStmt2Bin (CMain.TC): compile one statement.  AOT: the code is
     appended to the module and its offset returned.  JIT: returns the
     MachineCode.  INVALID_PTR if there was no code."""
@@ -118,10 +118,9 @@ def LexStmt2Bin(cc, _type, cmp_flags=0):
                     j = cc.aotc.rip
                     k = (size.v + 7) >> 3
                     data = bytes(res.data[:size.v])
-                    data += bytes(k * 8 - len(data))   # MAlloc slack; zero here
+                    data += bytes(k * 8 - len(data))   # COCCompile CAlloc'ed it
                     for i in range(k):
                         AOTStoreCodeU64(cc, int.from_bytes(data[i * 8:i * 8 + 8], "little"))
-                    NoteUndefBytes(cc, j + size.v, k * 8 - size.v)
                     res = j
             else:
                 res = INVALID_PTR
@@ -477,16 +476,11 @@ def _patch_table(tmpaot):
     return out
 
 
-last_undef = []   # [(file offset, count)] of bytes uninitialized in the original
-
-
 def Cmp(filename, map_name=None, out_name=None, mapfile_drv_let=0, host_out=None, host_map=None):
     """Cmp (CMain.TC): AOT compile a .PRJ/.TC file and write the BIN file.
     Returns the error count.  The BIN goes to written_files (and host_out
     if given); the MAP likewise (host_map)."""
-    global last_bin, last_map, last_undef
-    import asm_lib
-    del asm_lib.UNDEF_BYTES[:]
+    global last_bin, last_map
     error_cnt = Ref(0)
     warning_cnt = Ref(0)
     aot_U8s = 0
@@ -542,7 +536,6 @@ def Cmp(filename, map_name=None, out_name=None, mapfile_drv_let=0, host_out=None
         if host_out:
             with open(host_out, "wb") as f:
                 f.write(bfh)
-    last_undef = sorted((SIZEOF_CBINFILE + rip, n) for rip, n in asm_lib.UNDEF_BYTES)
     print("Errs:%d Warns:%d Code:%X Size:%X" % (error_cnt.v, warning_cnt.v, aot_U8s, size))
     return error_cnt.v
 
@@ -636,10 +629,7 @@ def ExeCmdLine(cc):
     while cc.token and (cc.token != ord("}") or not (cc.flags & CCF_EXE_BLK)):
         cc.flags &= ~CCF_HAS_MISC_DATA
         typ = Ref(RT_I64)
-        # The kernel calls LexStmt2Bin through CompilerB.TH's declaration,
-        # whose default cmp_flags is CMPF_PRS_SEMICOLON (the definition's
-        # default in CMain.TC is 0).
-        machine_code = LexStmt2Bin(cc, typ, CMPF_PRS_SEMICOLON)
+        machine_code = LexStmt2Bin(cc, typ)
         if machine_code != INVALID_PTR:
             if not (cc.flags & CCF_JUST_LOAD):
                 res = Call(machine_code)

@@ -176,12 +176,11 @@ def PrsFun(cc, tmp_return, name, fsp_flags):
             size = rsize.v
             data = r.data
             j = (size + 7) >> 3
-            # AOTStoreCodeU64(cc,r[i]): r is MAlloc(size); the bytes past
-            # `size` up to the next multiple of 8 are whatever the heap held.
+            # AOTStoreCodeU64(cc,r[i]): COCCompile CAlloc'ed r rounded up
+            # to 8 bytes, so the slack after the code is zero.
             padded = bytes(data[:size]) + bytes(j * 8 - size)
             for i in range(j):
                 AOTStoreCodeU64(cc, int.from_bytes(padded[8 * i:8 * i + 8], "little"))
-            NoteUndefBytes(cc, fun.exe_addr + size, j * 8 - size)
     else:
         old_trace = Btr(cc, "opts", OPTf_TRACE)
         rsize = Ref(0)
@@ -401,10 +400,9 @@ def PrsGlblVarLst(cc, saved_mode, saved_tmpc, saved_val, fsp_flags):
                     if cc.flags & CCF_AOT_COMPILE:
                         for k in range(tmpg.size):
                             AOTStoreCodeU8(cc, 0)
-                    else:
-                        # (sic) MemSet(tmpg->data_addr,sys_var_init_val,k)
-                        # with k left over from above.
-                        pass
+                    elif prs_var.sys_var_init_flag:
+                        mem.write_bytes(tmpg.data_addr,
+                                        bytes([prs_var.sys_var_init_val]) * tmpg.size)
                     LexPopRestore(cc)
                 LexPush(cc)
                 Lex(cc)
@@ -412,8 +410,6 @@ def PrsGlblVarLst(cc, saved_mode, saved_tmpc, saved_val, fsp_flags):
                 if cc.flags & CCF_AOT_COMPILE:
                     for k in range(tmpg.size):
                         AOTStoreCodeU8At(cc, tmpg.data_addr_rip + k, mem.read(tmpg.data_addr + k, 1))
-                        if mem.is_undef(tmpg.data_addr + k):
-                            NoteUndefBytes(cc, tmpg.data_addr_rip + k, 1)
                 LexPopNoRestore(cc)
             if has_alias:
                 if tmpex.use_cnt < 2:

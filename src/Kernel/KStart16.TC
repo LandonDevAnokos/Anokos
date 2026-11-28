@@ -58,8 +58,8 @@ SYS_VBE_INFO:: //See $LK,"CVbeBootInfo",A="MN:CVbeBootInfo"$.
 	DU8	sizeof(CVbeBootInfo) DUP (0);
 SYS_BOOT_RAMDSK_BASE::	DU64	0; //Set by $LK,"BootDisk",A="FI:::/Boot/BootDisk.TC"$ and $LK,"BootEFI",A="FI:::/Boot/BootEFI.TC"$.
 SYS_BOOT_RAMDSK_SIZE::	DU64	0;
-SYS_ACPI_RSDP::		DU64	0;
-SYS_SMBIOS_ENTRY::	DU64	0;
+SYS_BOOT_ACPI_RSDP::	DU64	0; //KMain copies these to $LK,"FwHooks",A="FI:::/Drivers/Firmware/FwHooks.TC"$.
+SYS_BOOT_SMBIOS::	DU64	0;
 SYS_BOOT_FIRMWARE::	DU32	BOOT_FW_BIOS; //The UEFI loader writes BOOT_FW_UEFI.
 SYS_BOOT_ENTRY64::	DU32	CORE0_64BIT_INIT;
 #assert $$-SYS_KERNEL==sizeof(CKernel)-sizeof(CBinFile)

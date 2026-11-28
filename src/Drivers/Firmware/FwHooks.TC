@@ -1,0 +1,18 @@
+//What the boot path tells the drivers about the firmware (x86).
+//Labels, so the boot code can set them from asm or TerryC.
+//
+//For the UEFI boot path (Starved Rock stage 4): store FW_UEFI in
+//SYS_FW_TYPE, and the physical addresses of the ACPI RSDP and the SMBIOS
+//entry point from the UEFI configuration table in SYS_ACPI_RSDP and
+//SYS_SMBIOS_EP, before KMain calls $LK,"HwDetect",A="MN:HwDetect"$().
+
+asm {
+//The UEFI boot path sets these before KMain. On a legacy BIOS boot they
+//stay 0: FW_BIOS, and the ACPI and SMBIOS tables are found by scanning.
+SYS_FW_TYPE::	DU64	0;
+SYS_ACPI_RSDP::	DU64	0;
+SYS_SMBIOS_EP::	DU64	0;
+}
+public _extern SYS_FW_TYPE I64 sys_fw_type;	//$LK,"FW_BIOS",A="MN:FW_BIOS"$ or $LK,"FW_UEFI",A="MN:FW_UEFI"$
+public _extern SYS_ACPI_RSDP I64 sys_acpi_rsdp;	//Physical address, 0=scan the BIOS area
+public _extern SYS_SMBIOS_EP I64 sys_smbios_ep;	//Physical address, 0=scan the BIOS area

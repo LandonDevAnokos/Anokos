@@ -2251,13 +2251,23 @@ class CUAsmGlbls
 };
 
 #help_index "Devices;PCI"
-class CPCIDev
-{
+#define PCI_BARS_NUM	6
+public class CPCIDev
+{//One PCI function, found by $LK,"PciInit",A="MN:PciInit"$(). List: dev.pci_head.
   CPCIDev *next,*last;
   U16	vendor,dev_id;
-  U8	bus,dev,fun,pad,
-	sub_code,base_code,pad[6],
+  U8	bus,dev,fun,hdr_type,
+	sub_code,base_code,prog_if,rev,
+	int_line,int_pin,	//IRQ line (0xFF none) and pin (1=INTA)
+	sec_bus,sub_bus,	//Bridges: buses behind it
+	cap_msi,cap_msix,cap_pcie,cap_pm, //Capability offsets, 0=none
 	*vendor_str,*dev_id_str;
+  U16	sub_vendor,sub_dev_id,cmd,status;
+  U8	bar_type[PCI_BARS_NUM],pad[2]; //$LK,"PCIBT_IO",A="MN:PCIBT_IO"$...
+  U64	bar[PCI_BARS_NUM],	//Physical address or port
+	bar_size[PCI_BARS_NUM];
+  CPCIDev *parent;	//Bridge it is behind, NULL on the root bus
+  U8	*hw_dev;	//Its $LK,"CHwDev",A="MN:CHwDev"$
 };
 
 #help_index "Devices;File/System;PCI"

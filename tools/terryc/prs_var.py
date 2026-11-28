@@ -185,10 +185,8 @@ def PrsVarInit2(cc, _dst, tmpc, tmpad, data_addr_rip, _base, data_heap, pass_):
                 _dst.v = _base.v + i
             else:
                 cnt = tmpad1.cnt
-                # MemCpy(*_dst,st,cnt) reads past st if cnt>i; pad with 0.
+                # Copy no more than the string, zero the rest.
                 mem.write_bytes(_dst.v, (data + bytes(cnt))[:cnt]) if cnt > 0 else None
-                if cnt > i:
-                    mem.mark_undef(_dst.v + i, cnt - i)
                 _dst.v += cnt
             LexPush(cc)
         else:
@@ -201,7 +199,7 @@ def PrsVarInit2(cc, _dst, tmpc, tmpad, data_addr_rip, _base, data_heap, pass_):
                 cnt = 0
                 while cc.token != ord("}"):
                     sz = tmpad1.total_cnt * tmpc.size
-                    blk = mem.alloc(max(sz, 0), undef=True)   # MAlloc
+                    blk = mem.alloc(max(sz, 0))   # CAlloc
                     _b = Ref(blk)
                     PrsVarInit2(cc, _b, tmpc, tmpad1, data_addr_rip, _base, data_heap, pass_)
                     bufs.append(blk)
@@ -213,7 +211,7 @@ def PrsVarInit2(cc, _dst, tmpc, tmpad, data_addr_rip, _base, data_heap, pass_):
                 tmpad.total_cnt = cnt * tmpad1.total_cnt
                 j = tmpad1.total_cnt * tmpc.size
                 i = cnt * j
-                _b = mem.alloc(i, undef=True)   # MAlloc
+                _b = mem.alloc(i)   # MAlloc, all of it written below
                 _base.v = _b
                 for blk in bufs:
                     if j > 0:
@@ -548,7 +546,7 @@ def PrsVarLst(cc, tmpc, mode, union_base=0):
                 if mode & PRSF_UNION:
                     LexExcept(cc, "Static unions are not implemented ")
                 k = (i + 7) & ~7
-                tmpm.static_data = mem.alloc(k, undef=True)   # MAlloc
+                tmpm.static_data = mem.alloc(k)   # CAlloc (AOT)
                 if cc.flags & CCF_AOT_COMPILE:
                     tmpm.static_data_rip = cc.aotc.rip
                     k >>= 3
@@ -586,8 +584,6 @@ def PrsVarLst(cc, tmpc, mode, union_base=0):
                         for k in range(i):
                             AOTStoreCodeU8At(cc, tmpm.static_data_rip + k,
                                              mem.read(tmpm.static_data + k, 1))
-                            if mem.is_undef(tmpm.static_data + k):
-                                NoteUndefBytes(cc, tmpm.static_data_rip + k, 1)
                     tmpm.use_cnt = 0
                     cc.flags |= CCF_DONT_MAKE_RES
                 if cc.flags & CCF_AOT_COMPILE:

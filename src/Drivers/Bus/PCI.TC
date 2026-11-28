@@ -1,0 +1,534 @@
+//PCI and PCI Express: config space access and enumeration (x86).
+//
+//Config space is reached through ECAM (memory mapped, the base comes from
+//the ACPI MCFG table, see $LK,"AcpiInit",A="MN:AcpiInit"$) when there is one, otherwise through
+//the legacy ports 0xCF8/0xCFC ("configuration mechanism 1"). Neither needs
+//the BIOS, so this works on UEFI machines too.
+//
+//$LK,"PciInit",A="MN:PciInit"$() walks bus 0 and every bus behind a bridge and puts one
+//$LK,"CPCIDev",A="MN:CPCIDev"$ per function in dev.pci_head, sorted by bus, device and function,
+//with its BARs (address, size, type), IRQ and capabilities. $LK,"PciRep",A="MN:PciRep"$() prints it.
+
+CPciGlbls pci;
+
+I64 PciCf8Addr(I64 bus,I64 dev,I64 fun,I64 rg)
+{
+  return 0x80000000|(bus&0xFF)<<16|(dev&0x1F)<<11|(fun&7)<<8|rg&0xFC;
+}
+
+U8 *PciEcamPtr(I64 bus,I64 dev,I64 fun,I64 rg)
+{//Where the CPU reaches this register through ECAM, or NULL.
+  if (pci.mech==PCIM_ECAM && pci.ecam_bus_start<=bus<=pci.ecam_bus_end)
+    return pci.ecam+(bus-pci.ecam_bus_start)<<20+(dev&0x1F)<<15+
+	  (fun&7)<<12+rg&0xFFF;
+  return NULL;
+}
+
+U0 PciCf8Lock()
+{
+  while (LBts(&pci.lock,0))
+    PAUSE
+}
+
+U8 PCIReadU8(I64 bus,I64 dev,I64 fun,I64 rg)
+{//Read U8 in PCI configspace at bus,dev,fun,reg.
+  U8 *ptr;
+  I64 res;
+  if (ptr=PciEcamPtr(bus,dev,fun,rg))
+    return *ptr;
+  if (rg>=0x100)
+    return 0xFF;
+  PUSHFD
+  CLI
+  PciCf8Lock;
+  OutU32(0xCF8,PciCf8Addr(bus,dev,fun,rg));
+  res=InU8(0xCFC+rg&3);
+  LBtr(&pci.lock,0);
+  POPFD
+  return res;
+}
+
+U16 PCIReadU16(I64 bus,I64 dev,I64 fun,I64 rg)
+{//Read U16 in PCI configspace at bus,dev,fun,reg.
+  U8 *ptr;
+  I64 res;
+  if (ptr=PciEcamPtr(bus,dev,fun,rg))
+    return *ptr(U16 *);
+  if (rg>=0x100)
+    return 0xFFFF;
+  PUSHFD
+  CLI
+  PciCf8Lock;
+  OutU32(0xCF8,PciCf8Addr(bus,dev,fun,rg));
+  res=InU16(0xCFC+rg&2);
+  LBtr(&pci.lock,0);
+  POPFD
+  return res;
+}
+
+U32 PCIReadU32(I64 bus,I64 dev,I64 fun,I64 rg)
+{//Read U32 in PCI configspace at bus,dev,fun,reg.
+  U8 *ptr;
+  I64 res;
+  if (ptr=PciEcamPtr(bus,dev,fun,rg))
+    return *ptr(U32 *);
+  if (rg>=0x100)
+    return 0xFFFFFFFF;
+  PUSHFD
+  CLI
+  PciCf8Lock;
+  OutU32(0xCF8,PciCf8Addr(bus,dev,fun,rg));
+  res=InU32(0xCFC);
+  LBtr(&pci.lock,0);
+  POPFD
+  return res;
+}
+
+U0 PCIWriteU8(I64 bus,I64 dev,I64 fun,I64 rg,I64 val)
+{//Write U8 in PCI configspace at bus,dev,fun,reg.
+  U8 *ptr;
+  if (ptr=PciEcamPtr(bus,dev,fun,rg)) {
+    *ptr=val;
+    return;
+  }
+  if (rg>=0x100)
+    return;
+  PUSHFD
+  CLI
+  PciCf8Lock;
+  OutU32(0xCF8,PciCf8Addr(bus,dev,fun,rg));
+  OutU8(0xCFC+rg&3,val);
+  LBtr(&pci.lock,0);
+  POPFD
+}
+
+U0 PCIWriteU16(I64 bus,I64 dev,I64 fun,I64 rg,I64 val)
+{//Write U16 in PCI configspace at bus,dev,fun,reg.
+  U8 *ptr;
+  if (ptr=PciEcamPtr(bus,dev,fun,rg)) {
+    *ptr(U16 *)=val;
+    return;
+  }
+  if (rg>=0x100)
+    return;
+  PUSHFD
+  CLI
+  PciCf8Lock;
+  OutU32(0xCF8,PciCf8Addr(bus,dev,fun,rg));
+  OutU16(0xCFC+rg&2,val);
+  LBtr(&pci.lock,0);
+  POPFD
+}
+
+U0 PCIWriteU32(I64 bus,I64 dev,I64 fun,I64 rg,I64 val)
+{//Write U32 in PCI configspace at bus,dev,fun,reg.
+  U8 *ptr;
+  if (ptr=PciEcamPtr(bus,dev,fun,rg)) {
+    *ptr(U32 *)=val;
+    return;
+  }
+  if (rg>=0x100)
+    return;
+  PUSHFD
+  CLI
+  PciCf8Lock;
+  OutU32(0xCF8,PciCf8Addr(bus,dev,fun,rg));
+  OutU32(0xCFC,val);
+  LBtr(&pci.lock,0);
+  POPFD
+}
+
+I64 PciClassCode(CPCIDev *p)
+{//class<<16|subclass<<8|prog_if
+  return p->base_code<<16|p->sub_code<<8|p->prog_if;
+}
+
+U0 PciBarsRead(CPCIDev *p,I64 bars)
+{//Read the BARs and size them. Decoding is off while a BAR holds all ones.
+  I64 i,rg,lo,hi,size_lo,size_hi,cmd,b=p->bus,d=p->dev,f=p->fun,pf;
+  PUSHFD
+  CLI
+  cmd=PCIReadU16(b,d,f,PCIR_CMD);
+  PCIWriteU16(b,d,f,PCIR_CMD,cmd&~(PCI_CMD_IO|PCI_CMD_MEM));
+  for (i=0;i<bars;i++) {
+    rg=PCIR_BAR0+i*4;
+    lo=PCIReadU32(b,d,f,rg);
+    PCIWriteU32(b,d,f,rg,0xFFFFFFFF);
+    size_lo=PCIReadU32(b,d,f,rg);
+    PCIWriteU32(b,d,f,rg,lo);
+    if (!size_lo || size_lo==0xFFFFFFFF && !lo) {
+//Not implemented
+    } else if (lo&1) {
+      p->bar_type[i]=PCIBT_IO;
+      p->bar[i]=lo&~3;
+      p->bar_size[i]=(~(size_lo&~3)+1)&0xFFFF;
+    } else {
+      if (lo&8)
+	pf=PCIBTF_PREFETCH;
+      else
+	pf=0;
+      if (lo>>1&3==2 && i+1<bars) {
+	hi=PCIReadU32(b,d,f,rg+4);
+	PCIWriteU32(b,d,f,rg+4,0xFFFFFFFF);
+	size_hi=PCIReadU32(b,d,f,rg+4);
+	PCIWriteU32(b,d,f,rg+4,hi);
+	p->bar_type[i]=PCIBT_MEM64|pf;
+	p->bar[i]=hi<<32|lo&~0xF;
+	p->bar_size[i]=~(size_hi<<32|size_lo&~0xF)+1;
+	i++; //The upper half is the next slot
+      } else {
+	if (lo>>1&3==1)
+	  p->bar_type[i]=PCIBT_MEM1M|pf;
+	else
+	  p->bar_type[i]=PCIBT_MEM32|pf;
+	p->bar[i]=lo&~0xF;
+	p->bar_size[i]=(~(size_lo&~0xF)+1)&0xFFFFFFFF;
+      }
+    }
+  }
+  PCIWriteU16(b,d,f,PCIR_CMD,cmd);
+  POPFD
+}
+
+U0 PciCapsRead(CPCIDev *p)
+{//Walk the capability list: power management, MSI, MSI-X, PCIe.
+  I64 ptr,id,n,b=p->bus,d=p->dev,f=p->fun;
+  if (!(p->status&PCI_STATUS_CAPS))
+    return;
+  ptr=PCIReadU8(b,d,f,PCIR_CAP_PTR)&0xFC;
+  for (n=0;ptr>=0x40 && n<48;n++) {
+    id=PCIReadU8(b,d,f,ptr);
+    switch (id) {
+      case PCI_CAP_PM:   p->cap_pm=ptr;	  break;
+      case PCI_CAP_MSI:  p->cap_msi=ptr;  break;
+      case PCI_CAP_PCIE: p->cap_pcie=ptr; break;
+      case PCI_CAP_MSIX: p->cap_msix=ptr; break;
+    }
+    ptr=PCIReadU8(b,d,f,ptr+1)&0xFC;
+  }
+}
+
+U0 PciDevIns(CPCIDev *p)
+{//Insert in dev.pci_head, sorted by bus,dev,fun.
+  CPCIDev *q=dev.pci_head.next;
+  I64 key=p->bus<<16|p->dev<<8|p->fun;
+  while (q!=&dev.pci_head && q->bus<<16|q->dev<<8|q->fun<key)
+    q=q->next;
+  QueIns(p,q->last);
+}
+
+extern U0 PciBusScan(I64 bus,CPCIDev *parent,U8 *seen);
+
+U0 PciFunAdd(I64 b,I64 d,I64 f,CPCIDev *parent,U8 *seen)
+{
+  CPCIDev *p=ACAlloc(sizeof(CPCIDev));
+  p->bus=b;
+  p->dev=d;
+  p->fun=f;
+  p->parent=parent;
+  p->vendor=PCIReadU16(b,d,f,PCIR_VENDOR);
+  p->dev_id=PCIReadU16(b,d,f,PCIR_DEV_ID);
+  p->cmd=PCIReadU16(b,d,f,PCIR_CMD);
+  p->status=PCIReadU16(b,d,f,PCIR_STATUS);
+  p->rev=PCIReadU8(b,d,f,PCIR_REV);
+  p->prog_if=PCIReadU8(b,d,f,PCIR_PROG_IF);
+  p->sub_code=PCIReadU8(b,d,f,PCIR_SUB_CODE);
+  p->base_code=PCIReadU8(b,d,f,PCIR_BASE_CODE);
+  p->hdr_type=PCIReadU8(b,d,f,PCIR_HDR_TYPE);
+  p->int_line=PCIReadU8(b,d,f,PCIR_INT_LINE);
+  p->int_pin=PCIReadU8(b,d,f,PCIR_INT_PIN);
+  switch (p->hdr_type&0x7F) {
+    case 0:
+      p->sub_vendor=PCIReadU16(b,d,f,PCIR_SUB_VENDOR);
+      p->sub_dev_id=PCIReadU16(b,d,f,PCIR_SUB_ID);
+      PciBarsRead(p,6);
+      PciCapsRead(p);
+      break;
+    case 1: //PCI-to-PCI bridge
+      p->sec_bus=PCIReadU8(b,d,f,PCIR_SEC_BUS);
+      p->sub_bus=PCIReadU8(b,d,f,PCIR_SUB_BUS);
+      PciBarsRead(p,2);
+      PciCapsRead(p);
+      break;
+    case 2: //CardBus bridge
+      p->sec_bus=PCIReadU8(b,d,f,PCIR_SEC_BUS);
+      p->sub_bus=PCIReadU8(b,d,f,PCIR_SUB_BUS);
+      break;
+  }
+  PciDevIns(p);
+  pci.cnt++;
+  if (p->hdr_type&0x7F==1 && p->sec_bus>b)
+    PciBusScan(p->sec_bus,p,seen);
+}
+
+U0 PciBusScan(I64 bus,CPCIDev *parent,U8 *seen)
+{//Every function on this bus, and the buses behind its bridges.
+  I64 d,f,funs;
+  if (!(0<=bus<256) || LBts(seen,bus))
+    return;
+  pci.bus_cnt++;
+  for (d=0;d<32;d++) {
+    if (PCIReadU16(bus,d,0,PCIR_VENDOR)!=0xFFFF) {
+      if (PCIReadU8(bus,d,0,PCIR_HDR_TYPE)&0x80)
+	funs=8;
+      else
+	funs=1;
+      for (f=0;f<funs;f++)
+	if (PCIReadU16(bus,d,f,PCIR_VENDOR)!=0xFFFF)
+	  PciFunAdd(bus,d,f,parent,seen);
+    }
+  }
+}
+
+Bool PciCf8Works()
+{//Do ports 0xCF8/0xCFC respond like configuration mechanism 1?
+  I64 old;
+  Bool res;
+  PUSHFD
+  CLI
+  PciCf8Lock;
+  old=InU32(0xCF8);
+  OutU32(0xCF8,0x80000000);
+  res=InU32(0xCF8)==0x80000000;
+  OutU32(0xCF8,old);
+  LBtr(&pci.lock,0);
+  POPFD
+  return res;
+}
+
+public U0 PciInit()
+{//Pick the config space access method and find every PCI function.
+//$LK,"HwDetect",A="MN:HwDetect"$() calls it after $LK,"AcpiInit",A="MN:AcpiInit"$() has looked for ECAM.
+  U8 seen[256/8];
+  I64 f;
+  if (pci.enumerated)
+    return;
+  pci.enumerated=TRUE;
+  if (pci.ecam_base && pci.ecam_base+(pci.ecam_bus_end-pci.ecam_bus_start+1)<<20
+	<=0x100000000 && dev.uncached_alias) {
+    pci.ecam=dev.uncached_alias+pci.ecam_base;
+    pci.mech=PCIM_ECAM;
+  } else if (PciCf8Works)
+    pci.mech=PCIM_CF8;
+  else {
+    pci.mech=PCIM_NONE;
+    return;
+  }
+  MemSet(seen,0,sizeof(seen));
+  if (PCIReadU8(0,0,0,PCIR_HDR_TYPE)&0x80) {
+//Several host bridges: function f of 0:0 is the bridge to bus f.
+    for (f=0;f<8;f++)
+      if (PCIReadU16(0,0,f,PCIR_VENDOR)!=0xFFFF)
+	PciBusScan(f,NULL,seen);
+  } else
+    PciBusScan(0,NULL,seen);
+}
+
+I64 PCIClassFind(I64 class_code,I64 n)
+{/*Find bus,dev,fun of Nth class_code dev.
+
+class_code is low three bytes
+n is index starting at zero
+Return: -1 not found
+else bus,dev,fun.
+*/
+  CPCIDev *p;
+  if (!pci.enumerated)
+    PciInit;
+  p=dev.pci_head.next;
+  while (p!=&dev.pci_head) {
+    if (PciClassCode(p)==class_code&0xFFFFFF && !n--)
+      return p->bus<<16|p->dev<<8|p->fun;
+    p=p->next;
+  }
+  return -1;
+}
+
+public CPCIDev *PciDevFind(I64 vendor,I64 dev_id=0xFFFF,I64 n=0)
+{//Nth function with this vendor and device id (0xFFFF=any device).
+  CPCIDev *p=dev.pci_head.next;
+  while (p!=&dev.pci_head) {
+    if (p->vendor==vendor && (dev_id==0xFFFF || p->dev_id==dev_id) && !n--)
+      return p;
+    p=p->next;
+  }
+  return NULL;
+}
+
+public CPCIDev *PciAddrFind(I64 addr)
+{//The function with a memory BAR that contains this physical address.
+  CPCIDev *p=dev.pci_head.next;
+  I64 i;
+  while (p!=&dev.pci_head) {
+    for (i=0;i<PCI_BARS_NUM;i++)
+      if (p->bar_type[i]&0x7F>=PCIBT_MEM32 && p->bar_size[i] &&
+	    p->bar[i]<=addr<p->bar[i]+p->bar_size[i])
+	return p;
+    p=p->next;
+  }
+  return NULL;
+}
+
+public U8 *PciClassName(I64 base,I64 sub,I64 prog_if)
+{//Name of a PCI class code.
+  switch (base) {
+    case 0x00:
+      if (sub==1) return "VGA (old)";
+      return "Unclassified";
+    case 0x01:
+      switch (sub) {
+	case 0x00: return "SCSI controller";
+	case 0x01: return "IDE controller";
+	case 0x02: return "Floppy controller";
+	case 0x04: return "RAID controller";
+	case 0x05: return "ATA controller";
+	case 0x06:
+	  if (prog_if==1) return "SATA controller (AHCI)";
+	  return "SATA controller";
+	case 0x07: return "SAS controller";
+	case 0x08:
+	  if (prog_if==2) return "NVMe controller";
+	  return "NVM controller";
+      }
+      return "Storage controller";
+    case 0x02:
+      if (!sub) return "Ethernet controller";
+      if (sub==0x80) return "Network controller";
+      return "Network controller";
+    case 0x03:
+      switch (sub) {
+	case 0x00: return "VGA controller";
+	case 0x01: return "XGA controller";
+	case 0x02: return "3D controller";
+      }
+      return "Display controller";
+    case 0x04:
+      switch (sub) {
+	case 0x00: return "Video device";
+	case 0x01: return "Audio device";
+	case 0x03: return "HD Audio controller";
+      }
+      return "Multimedia controller";
+    case 0x05:
+      if (sub==1) return "Flash memory";
+      return "Memory controller";
+    case 0x06:
+      switch (sub) {
+	case 0x00: return "Host bridge";
+	case 0x01: return "ISA/LPC bridge";
+	case 0x02: return "EISA bridge";
+	case 0x04: return "PCI bridge";
+	case 0x07: return "CardBus bridge";
+	case 0x09: return "PCI bridge (semi-transp.)";
+      }
+      return "Bridge";
+    case 0x07:
+      switch (sub) {
+	case 0x00: return "Serial controller";
+	case 0x01: return "Parallel port";
+	case 0x03: return "Modem";
+      }
+      return "Communication controller";
+    case 0x08:
+      switch (sub) {
+	case 0x00: return "Interrupt controller";
+	case 0x01: return "DMA controller";
+	case 0x02: return "Timer";
+	case 0x03: return "RTC";
+	case 0x05: return "SD host controller";
+	case 0x06: return "IOMMU";
+      }
+      return "System peripheral";
+    case 0x09:
+      switch (sub) {
+	case 0x00: return "Keyboard controller";
+	case 0x01: return "Digitizer";
+	case 0x02: return "Mouse controller";
+      }
+      return "Input controller";
+    case 0x0A: return "Docking station";
+    case 0x0B: return "Processor";
+    case 0x0C:
+      switch (sub) {
+	case 0x00: return "FireWire controller";
+	case 0x03:
+	  switch (prog_if) {
+	    case 0x00: return "USB 1 controller (UHCI)";
+	    case 0x10: return "USB 1 controller (OHCI)";
+	    case 0x20: return "USB 2 controller (EHCI)";
+	    case 0x30: return "USB 3 controller (xHCI)";
+	    case 0x40: return "USB 4 controller";
+	  }
+	  return "USB controller";
+	case 0x05: return "SMBus controller";
+	case 0x07: return "IPMI interface";
+      }
+      return "Serial bus controller";
+    case 0x0D:
+      if (sub==0x11) return "Bluetooth controller";
+      return "Wireless controller";
+    case 0x0E: return "Intelligent I/O controller";
+    case 0x0F: return "Satellite controller";
+    case 0x10: return "Encryption controller";
+    case 0x11: return "Signal processing controller";
+    case 0x12: return "Processing accelerator";
+    case 0x13: return "Instrumentation";
+    case 0x40: return "Coprocessor";
+  }
+  return "Unknown class";
+}
+
+public U8 *PciVendorName(I64 vendor)
+{//Short name of common PCI vendors, NULL if not in this list.
+  switch (vendor) {
+    case 0x8086: return "Intel";
+    case 0x1022: return "AMD";
+    case 0x1002: return "AMD/ATI";
+    case 0x10DE: return "NVIDIA";
+    case 0x80EE: return "VirtualBox";
+    case 0x1234: return "QEMU/Bochs";
+    case 0x1AF4: return "Red Hat (virtio)";
+    case 0x1B36: return "Red Hat (QEMU)";
+    case 0x15AD: return "VMware";
+    case 0x1414: return "Microsoft";
+    case 0x10EC: return "Realtek";
+    case 0x14E4: return "Broadcom";
+    case 0x168C: return "Qualcomm Atheros";
+    case 0x17CB: return "Qualcomm";
+    case 0x1B4B: return "Marvell";
+    case 0x1106: return "VIA";
+    case 0x1039: return "SiS";
+    case 0x1013: return "Cirrus Logic";
+    case 0x106B: return "Apple";
+    case 0x1180: return "Ricoh";
+    case 0x1217: return "O2 Micro";
+    case 0x144D: return "Samsung";
+    case 0x1C5C: return "SK hynix";
+    case 0x15B7: return "SanDisk/WD";
+    case 0x1912: return "Renesas";
+    case 0x1B21: return "ASMedia";
+  }
+  return NULL;
+}
+
+#ifndef ARCH_ARM64
+Bool PciBridgeDrvrInit(CHwDev *hd)
+{//Bridges need nothing; the firmware set up their bus numbers and windows.
+  no_warn hd;
+  return TRUE;
+}
+
+U0 PciDrvrsReg()
+{
+  CDrvr *d;
+  d=DrvrNew("pci-host","PCI host bridge",DRVT_BUS,&PciBridgeDrvrInit);
+  DrvrMatchAdd(d,DMK_PCI_CLASS,0x060000,0xFFFF00);
+  d=DrvrNew("pci-bridge","PCI-to-PCI bridge (buses behind it are scanned)",
+	DRVT_BUS,&PciBridgeDrvrInit);
+  DrvrMatchAdd(d,DMK_PCI_CLASS,0x060400,0xFFFF00);
+  DrvrMatchAdd(d,DMK_PCI_CLASS,0x060900,0xFFFF00);
+  d=DrvrNew("isa-bridge","ISA/LPC bridge (legacy PC devices behind it)",
+	DRVT_BUS,&PciBridgeDrvrInit);
+  DrvrMatchAdd(d,DMK_PCI_CLASS,0x060100,0xFFFF00);
+}
+#endif
