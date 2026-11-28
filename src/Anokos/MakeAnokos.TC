@@ -20,4 +20,7 @@ LBts(&sys_run_level,RLf_DOC);
 #include "ADefine"
 #include "Host"
 #include "Term"
+#include "Gfx/MakeGfx"
+#include "Wnd/MakeWnd"
+#include "Desktop/MakeDesktop"
 Cd("..");;

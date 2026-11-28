@@ -583,6 +583,8 @@ I64 A64IntCond(I64 code,Bool is_unsigned)
 I64 A64FloatCond(I64 code)
 {//Conditions after FCMP that are false for NaNs.
   switch (code) {
+    case IC_EQU_EQU: case IC_BR_EQU_EQU:	return A64C_EQ;
+    case IC_NOT_EQU: case IC_BR_NOT_EQU:	return A64C_NE;
     case IC_LESS: case IC_BR_LESS:		return A64C_MI;
     case IC_GREATER_EQU: case IC_BR_GREATER_EQU:return A64C_GE;
     case IC_GREATER: case IC_BR_GREATER:	return A64C_GT;
@@ -642,8 +644,11 @@ U0 A64CmpBranch(Bool has_res,Bool is_float)
 }
 
 U0 A64TestBranch(I64 v,Bool nz)
-{
-  A64I(A64Cbz(v,A64LabelOff(a64.tmpi->ic_data),nz));
+{//A chain's pushing compare (a<b<c, F64) lands on the label's pop.
+  I64 adj=8;
+  if (a64.tmpi->ic_flags&ICF_PUSH_CMP)
+    adj=4;
+  A64I(A64Cbz(v,A64LabelOff(a64.tmpi->ic_data,adj),nz));
 }
 
 U0 A64AndBranch(Bool nz)
@@ -1176,7 +1181,7 @@ U0 A64Ic(COptReg *reg_offsets)
 
     case IC_EQU_EQU:
     case IC_NOT_EQU:
-      A64Compare(FALSE);
+      A64Compare(tmpi->ic_flags&ICF_USE_F64 && !(tmpi->ic_flags&ICF_USE_INT));
       break;
     case IC_LESS:
     case IC_GREATER_EQU:

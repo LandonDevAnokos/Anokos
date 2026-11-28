@@ -26,7 +26,8 @@ compiling anything.
 ```
   stage 1  stock TempleOS ISO + src/Kernel, src/Compiler   --VM-->  Kernel.BIN.C,
            (as .HC/.HH)                                             Compiler.BIN (serial)
-  stage 2  src/ + new binaries                    --build_iso.py-->  build/Anokos.ISO
+  stage 2  src/ + new binaries, src/Boot  --terryc, mkefi.py, build_iso.py-->  build/Anokos.ISO
+                                                                    (and .img, same bytes)
   stage 3  Anokos.ISO + Arm64Build.TC                       --VM-->  kernel8.img (serial)
 ```
 
@@ -44,13 +45,20 @@ you start from nothing, so stage 1 uses the stock TempleOS compiler from the ref
 
 With `--update-src` the binaries and `.MAP` files are also copied into `src/`.
 
-**Stage 2** (`python tools/anokos_build.py iso`). `stage2()` copies `src/`, drops in the binaries
-from `build/kernel/` (or uses the ones in `src/`), and writes `build/Anokos.ISO` with
-`tools/build_iso.py`. That tool writes a RedSea file system (see [File systems](filesystem.md))
-and takes the boot sector and El Torito boot catalog from the reference ISO. Text files go in as
-`.Z` files with a "stored" compression header, which the kernel reads like any other `.Z`.
+**Stage 2** (`python tools/anokos_build.py iso` or `image`). `stage2()` copies `src/`, drops in
+the binaries from `build/kernel/` (or uses the ones in `src/`), and builds the boot loaders in
+`src/Boot` (`boot_loaders()`): terryc compiles `BootDisk.PRJ` (MBR and BIOS stage 2) and
+`BootEFI.PRJ` (the UEFI loader) into `build/boot/`, and `tools/mkefi.py` wraps `BootEFI.BIN` in a
+PE32+ application, `build/boot/BOOTX64.EFI`. These are build products, not checked in. Then
+`tools/build_iso.py` writes `build/Anokos.ISO`: a RedSea file system (see
+[File systems](filesystem.md)) with 4 MiB free, the ISO descriptors and CD stage 1 taken from the
+reference ISO, its own El Torito catalog (BIOS and EFI entries), the MBR and BootDisk stage 2 in
+the ISO system area, and a FAT16 EFI system partition with `BOOTX64.EFI` at the end. `image`
+also writes the same bytes to `build/Anokos.img`. The layout and the boot paths are in
+[Booting](boot.md#booting-from-a-disk-usb-drive-or-uefi). Text files go in as `.Z` files with a
+"stored" compression header, which the kernel reads like any other `.Z`.
 
-`all` runs stage 1 then stage 2.
+`all` runs stage 1 then `image`.
 
 **Stage 3** (`python tools/anokos_build.py arm64`). The ARM64 kernel is compiled by Anokos
 itself. `arm64_hook()` copies `tools/stage3/Arm64Build.TC` into the ISO and adds an `#include` of
@@ -76,15 +84,18 @@ every buffer they copy into a module, so the output doesn't depend on what the h
 
 | Tool | Job |
 | --- | --- |
-| `tools/anokos_build.py` | the stages above, plus `run` (boot the ISO, take a screenshot) and `run-arm64` |
+| `tools/anokos_build.py` | the stages above, plus `image`, `run` (boot the ISO or the disk image with BIOS or UEFI, take a screenshot) and `run-arm64` |
 | `tools/qemu_util.py` | finds QEMU, starts it with a monitor socket, screenshots |
-| `tools/build_iso.py` | writes a RedSea ISO from a directory tree |
+| `tools/build_iso.py` | writes the hybrid image: a RedSea ISO from a directory tree, plus MBR, El Torito EFI entry and EFI system partition |
+| `tools/mkefi.py` | wraps a TerryC BIN module (the UEFI loader) in a PE32+ EFI application |
 | `tools/build_qemu.sh` | builds QEMU into `build/qemu/` (for macOS 14, which Homebrew no longer supports) |
 | `tools/redsea_extract.py` | reads RedSea ISOs; used to extract `src/` from the official TempleOS ISO |
 | `tools/codemap.py` | regenerates the website's Code City data from `src/` |
 
 The VM is QEMU (`--vm-backend qemu`) or, on x86 hosts, VirtualBox (`--vm-backend vbox`). QEMU runs
-an i440FX PC with an IDE CD drive and standard VGA. The tools wait for markers in the serial log
+an i440FX PC with an IDE CD drive and standard VGA. `run --firmware efi` boots it with UEFI
+(OVMF in QEMU), and `run --medium img --disk-ctl sata|ide|usb` boots `build/Anokos.img` from a
+hard disk or USB drive instead of the ISO. The tools wait for markers in the serial log
 rather than for fixed times, so a stage ends as soon as the VM is done.
 
 ## The edit-build-test loop

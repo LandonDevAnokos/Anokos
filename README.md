@@ -30,14 +30,17 @@ You need Python 3 and [QEMU](https://www.qemu.org/) (or [VirtualBox](https://www
 x86-64 host).
 
 ```sh
-python tools/anokos_build.py all    # build the compiler, kernel and build/Anokos.ISO
+python tools/anokos_build.py all    # build the compiler, kernel, build/Anokos.ISO and build/Anokos.img
 python tools/anokos_build.py run    # boot it in a virtual machine
+python tools/anokos_build.py run --firmware efi --medium img   # UEFI, from a disk
 
 python tools/anokos_build.py arm64      # compile the ARM64 kernel inside Anokos
 python tools/anokos_build.py run-arm64  # boot it in qemu-system-aarch64
 ```
 
-See [BUILDING.md](BUILDING.md) for how the build works and how to boot on real hardware.
+`build/Anokos.img` (the same bytes as the ISO) boots from a USB drive or hard disk with a legacy BIOS
+or UEFI. See [BUILDING.md](BUILDING.md) for writing it to a USB drive, how the build works and how to
+boot on real hardware.
 
 ## What's in the repository
 

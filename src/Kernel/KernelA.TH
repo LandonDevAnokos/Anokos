@@ -426,6 +426,21 @@ class CPatchTableAbsAddr
 #define IET_MAIN		25
 
 #help_index "Boot"
+class CVbeBootInfo
+{//Filled-in by the boot code: $LK,"VBE_SET_MODE",A="MN:VBE_SET_MODE"$ in real mode, or
+//the UEFI loader $LK,"BootEFI",A="FI:::/Boot/BootEFI.TC"$ from the GOP framebuffer.
+//See $LK,"SYS_VBE_INFO",A="FF:::/Kernel/KStart16.TC,SYS_VBE_INFO"$.
+  U16	mode,width,height,pitch,bpp,
+	pref_width,pref_height,pad;
+  U32	fb;
+  U32	pad2;
+};
+
+//Anokos: firmware that started the boot loader. $LK,"sys_boot_firmware",A="MN:sys_boot_firmware"$
+#define BOOT_FW_NULL		0
+#define BOOT_FW_BIOS		1
+#define BOOT_FW_UEFI		2
+
 class CKernel
 {//Must match $LK,"OSStartUp",A="FF:::/Kernel/KStart16.TC,MEM_BOOT_BASE"$
   CBinFile h;
@@ -445,6 +460,17 @@ class CKernel
   U16	sys_pci_busses;
   ;$$=($$+15)&-16;
   CGDT	sys_gdt;
+
+//Anokos: boot information. Filled in by KStart16 and the BIOS loaders,
+//or by the UEFI loader, which also jumps to boot_entry64. Copied by
+//$LK,"BootRAM",A="MN:BootRAM"$, like everything after start.
+  CVbeBootInfo sys_vbe_info;
+  U64	ramdsk_base,	//RAM disk with the system files, 0 if none
+	ramdsk_size,
+	acpi_rsdp,	//ACPI RSDP, 0 if not known yet
+	smbios_entry;	//SMBIOS entry point, 0 if not known yet
+  U32	boot_firmware,	//$LK,"BOOT_FW_BIOS",A="MN:BOOT_FW_BIOS"$ or $LK,"BOOT_FW_UEFI",A="MN:BOOT_FW_UEFI"$
+	boot_entry64;	//Offset of $LK,"CORE0_64BIT_INIT",A="MN:CORE0_64BIT_INIT"$ from start of code
 };
 
 //Run-Levels
@@ -3393,13 +3419,7 @@ public class CTextGlbls
 #define VBE_DFT_MAX_WIDTH	1920	//Used when the monitor has no EDID
 #define VBE_DFT_MAX_HEIGHT	1080
 
-class CVbeBootInfo
-{//Filled-in by real-mode boot code. See $LK,"SYS_VBE_INFO",A="FF:::/Kernel/KStart16.TC,SYS_VBE_INFO"$.
-  U16	mode,width,height,pitch,bpp,
-	pref_width,pref_height,pad;
-  U32	fb;
-  U32	pad2;
-};
+//$LK,"CVbeBootInfo",A="MN:CVbeBootInfo"$ is with $LK,"CKernel",A="MN:CKernel"$.
 
 public class CVbeGlbls
 {//Anokos framebuffer console state.
@@ -3571,6 +3591,12 @@ public class CDbgGlbls
 #define BOOT_SRC_RAM		2
 #define BOOT_SRC_HARDDRV	3
 #define BOOT_SRC_DVD		4
+
+//Anokos: a boot loader that reads the system files into a RAM disk
+//(USB, SATA or eMMC disks and UEFI, which Anokos has no drivers for yet)
+//puts it at or above this address. KMain mounts it as this drive.
+#define BOOT_RAMDSK_MIN_ADDR	0x1000000
+#define BOOT_RAMDSK_DRV_LET	'A'
 
 // $LK,"In",A="MN:In"$("") StdIn for call to $LK,"BootHDIns",A="MN:BootHDIns"$().
 #define STD_DISTRO_DVD_CFG	"TB\nScale2Mem(2048,0x40000)\nT\n\n\n\n"

@@ -2,8 +2,9 @@
 
 Anokos boots into a full-screen, black-and-white text terminal drawn straight onto the
 framebuffer at the display's native resolution, or into 80x25 VGA text mode when there is no
-framebuffer. It is the only user interface: the TempleOS desktop (window manager, wallpaper, DolDoc
-terminal windows and editor) and its graphics library were removed in Starved Rock 1.0.0. The
+framebuffer. The TempleOS desktop (window manager, wallpaper, DolDoc terminal windows and editor) and its
+graphics library were removed in Starved Rock 1.0.0; `Desktop;` starts the new
+[Anokos desktop](desktop.md) on the framebuffer. The
 command line is still the TerryC compiler; only the screen and the line editor are new. The code is
 [src/Anokos/Term.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/Term.TC).
 
@@ -50,10 +51,16 @@ scrolling clears one row and moves `top` instead of copying the whole screen.
 
 ## Drawing
 
-Rows are drawn only when they change. `TermDirty(y)` marks a row, and `TermRender` draws dirty
-rows with `TermDrawRow`, which renders each character from the kernel font (`text.font`), scaled
-by `vbe.scale`, into a one-line pixel buffer and copies that line to the framebuffer (`vbe.fb`,
-`vbe.pitch`) `vbe.scale` times. The cursor is an inverted cell.
+Rows are drawn only when they change. `TermDirty(t,y)` marks a row, and `TermRender(t)` draws
+dirty rows with `TermDrawRow`, which renders each character from the kernel font (`text.font`),
+scaled by the terminal's `scale`, into a one-line pixel buffer and copies that line to the render
+target `scale` times. The cursor is an inverted cell.
+
+Each `CAnoTerm` has its own render target: `fb` (the top left pixel), `pitch` (bytes per pixel
+row) and `scale`. For the full-screen terminal `term` they are `vbe.fb`, `vbe.pitch` and
+`vbe.scale`. After drawing, `TermRender` calls the optional `drawn(t,y,h)` callback with the pixel
+rows it changed; a window uses it to tell the compositor. While `paused` is set nothing is drawn
+and the rows stay dirty, so the terminal is complete when it shows again.
 
 In text mode `TermDrawRowText` copies the row into VGA text memory (`text.vga_text_alias`, two
 bytes per cell: the character and an attribute). Text is white on black (`TERM_TEXT_ATTR`) and
@@ -77,7 +84,8 @@ The Term Pump task loops every 15 ms:
 
 If the focus task has died, focus goes back to the Terminal task. There is no window manager,
 so this task is what feeds the keyboard to programs and frees dead tasks on core 0 (other cores'
-Seth tasks free their own).
+Seth tasks free their own). While `term.paused` is set (the desktop is running) the pump only
+frees dead tasks: the desktop's window server is the input pump then.
 
 ## The line editor
 
@@ -116,7 +124,8 @@ work, and any function in the system can be called by name. Ctrl+Alt+C stops a r
 There is no text editor, graphics or sound. `Ed`, `Man`, `E` and `Fix` print the source lines at
 their target instead of opening an editor (`Ed` in `src/Anokos/DolDoc/DocLink.TC`), `Type` prints
 a file, and `DocForm` asks for each field on its own line. TempleOS programs that draw (the
-`Examples/Graphics` folder in the repository) don't run on Anokos.
+`Examples/Graphics` folder in the repository) don't run on Anokos. `Desktop;` starts
+[the Anokos desktop](desktop.md), which has its own windows and 2D library.
 
 ## On ARM64
 
@@ -135,6 +144,21 @@ compiler on ARM64 yet to load it from StartOS. Differences, all in `#ifdef ARCH_
   [ARM64](arm64.md). With no framebuffer `AnoTermStart` returns at once (there is no VGA text
   mode), and the same shell runs on the serial console alone.
 
+## Terminals in windows
+
+There can be more terminals than the full-screen one. `TermNew(fb,pitch,cols,rows,scale,fg,bg)`
+makes a terminal that draws anywhere, for example into a desktop window's surface, and
+`TermAttach(t,task)` puts it in the list `term_lst` for a task. `TermOf(task)` picks the terminal
+a task prints to: the one attached to the task or to the nearest of its parents, else `term`. The
+KeyDev hooks (`AnoTermPutKey`, `AnoTermPutS`), `Cls` and the line editor `AnoGetStr2` all use
+`TermOf(Fs)`, so a shell task attached to a window terminal prints and edits there and nothing
+else changes. Whoever owns such a terminal calls `TermTick(t)` regularly (it blinks the cursor
+when `focused` is set and draws what changed), and `TermDel(t)` when it is done. The desktop's
+Terminal app is built this way; see [the desktop](desktop.md#apps).
+
+Before its first prompt, the Terminal task calls `fp_term_autorun` if it is set. The desktop uses
+it to start itself at boot when that setting is on.
+
 ## Changing it
 
 - Colors: `term.fg` and `term.bg` (0x00RRGGBB) are set in `AnoTermStart`; in text mode,
@@ -143,4 +167,5 @@ compiler on ARM64 yet to load it from StartOS. Differences, all in `#ifdef ARCH_
   `src/Kernel/KMain.TC`; `ArmVideoInit` on ARM64).
 - New editor keys: add a case to the `switch (sc.u8[0])` (scan codes) or `switch (ch)` (ASCII)
   in `AnoGetStr2`.
-- Mind the lock: functions named `...NoLock` and `TermPutChar` expect `TermLock` to be held.
+- Mind the lock: functions named `...NoLock` and `TermPutChar` expect `TermLock(t)` to be held.
+  Every terminal has its own lock.

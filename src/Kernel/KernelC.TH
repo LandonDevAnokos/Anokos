@@ -12,6 +12,7 @@ public extern U8 *rev_bits_table,*set_bits_table;
 #help_index "Boot"
 #help_file "::/Doc/Boot"
 public extern U0 Reboot();
+public extern U0 BootInfoRep(); //Anokos: firmware, boot device, RAM disk, ACPI
 
 #help_index "Call"
 public argpop extern I64 CallStkGrow(I64 stk_size_threshold,I64 stk_size,

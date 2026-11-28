@@ -130,17 +130,24 @@ def OptIC4(tmpi):
     return False
 
 
-def _rip_ok(t):
+_imm_rip = True
+
+
+def _rip_ok(t, imm_rip):
     """`tmpi1->ic_code==IC_ABS_ADDR || tmpi1->ic_code==IC_MOV &&
-    tmpi1->arg1.type==MDF_IMM+RT_I64 && 0<=tmpi1->arg1.disp<=I32_MAX`,
-    then `&& !(tmpi1->ic_flags&ICF_NO_RIP)`."""
+    tmpi1->arg1.type==MDF_IMM+RT_I64 && 0<=tmpi1->arg1.disp<=I32_MAX &&
+    imm_rip`, then `&& !(tmpi1->ic_flags&ICF_NO_RIP)`.  `imm_rip` is false
+    for AOT code: a constant address is absolute, and RIP-relative in a
+    module means module-relative."""
     return (t.ic_code == IC_ABS_ADDR or
             (t.ic_code == IC_MOV and t.arg1.type == MDF_IMM + RT_I64 and
-             0 <= t.arg1.disp <= I32_MAX)) and not (t.ic_flags & ICF_NO_RIP)
+             0 <= t.arg1.disp <= I32_MAX and imm_rip)) and not (t.ic_flags & ICF_NO_RIP)
 
 
 def OptPass4(cc, reg_offsets, _type):
     """OptPass4 (OptPass4.TC).  `_type` is a Ref or None."""
+    global _imm_rip
+    _imm_rip = not (cc.flags & CCF_AOT_COMPILE)   # TerryC: local imm_rip
     ict = cinit.intermediate_code_table
     nop = cmp.ic_nop
     dead_code = False
@@ -215,7 +222,7 @@ def OptPass4(cc, reg_offsets, _type):
                             tmpi.arg1.reg = i
                             tmpi.arg1.disp = 0
                             OptFree(tmpi1)
-                elif _rip_ok(tmpi1):
+                elif _rip_ok(tmpi1, _imm_rip):
                     if tmpi1.ic_code == IC_ABS_ADDR:
                         tmpi.arg1.disp = tmpi1.ic_data
                     else:
@@ -247,7 +254,7 @@ def OptPass4(cc, reg_offsets, _type):
                         tmpi.arg1.disp = tmpi1.arg1.disp
                         tmpi.ic_flags |= ICF_BY_VAL
                         OptSetNOP2(tmpi1)
-                elif _rip_ok(tmpi1):
+                elif _rip_ok(tmpi1, _imm_rip):
                     tmpi.ic_flags |= tmpi1.ic_flags
                     if tmpi1.ic_code == IC_ABS_ADDR:
                         tmpi.arg1.disp = tmpi1.ic_data
@@ -297,7 +304,7 @@ def OptPass4(cc, reg_offsets, _type):
                             tmpi2.arg2.reg = tmpi.arg1.reg
                             tmpi2.arg2.disp = tmpi.arg1.disp
                         tmpi.ic_flags |= ICF_BY_VAL
-                elif _rip_ok(tmpi1):
+                elif _rip_ok(tmpi1, _imm_rip):
                     tmpi.ic_flags |= tmpi1.ic_flags
                     if tmpi1.ic_code == IC_ABS_ADDR:
                         tmpi.arg1.disp = tmpi1.ic_data
@@ -467,7 +474,8 @@ def _p4_bt(tmpi, tmpi2):
                     return   # break
                 elif (tmpil2.ic_code != IC_ABS_ADDR and
                       not (tmpil2.ic_code == IC_MOV and tmpil2.arg1.type == MDF_IMM + RT_I64 and
-                           0 <= tmpil2.arg1.disp <= I32_MAX)) or tmpil2.ic_flags & ICF_NO_RIP:
+                           0 <= tmpil2.arg1.disp <= I32_MAX and _imm_rip)) or \
+                        tmpil2.ic_flags & ICF_NO_RIP:
                     tmpil2 = None
                 else:
                     if tmpil2.ic_code == IC_ABS_ADDR:
@@ -476,7 +484,7 @@ def _p4_bt(tmpi, tmpi2):
                         tmpi.arg2.disp = tmpil2.arg1.disp
         else:
             if tmpi2.arg1.type == MDF_IMM + RT_I64 and 0 <= tmpi2.arg1.disp <= I32_MAX and \
-                    not (tmpi2.ic_flags & ICF_NO_RIP):
+                    _imm_rip and not (tmpi2.ic_flags & ICF_NO_RIP):
                 tmpil2 = tmpi2
                 tmpi2 = None
                 tmpi.arg2.disp = tmpil2.arg1.disp
@@ -492,7 +500,7 @@ def _p4_bt(tmpi, tmpi2):
             OptFree(tmpil2)
     elif tmpi2.ic_code == IC_MOV and tmpi2.res.type & MDF_STK and \
             tmpi2.arg1.type == MDF_IMM + RT_I64 and 0 <= tmpi2.arg1.disp <= I32_MAX and \
-            not (tmpi2.ic_flags & ICF_NO_RIP):
+            _imm_rip and not (tmpi2.ic_flags & ICF_NO_RIP):
         tmpi.arg2.disp = tmpi2.arg1.disp
         tmpi.ic_flags |= tmpi2.ic_flags | ICF_BY_VAL
         tmpi.arg2.type = MDF_RIP_DISP32 + _raw(tmpi.arg2.type)

@@ -613,7 +613,7 @@ def ICTestAndBranch(tmpi, rip, is_, buf, rip2):
             ICTest(tmpi, REG_RAX)
     else:
         ICTest(tmpi, tmpi.arg1.reg)
-    _branch_tail(tmpi, rip, is_, buf, 8)
+    _branch_tail(tmpi, rip, is_, buf, 4 if tmpi.ic_flags & ICF_PUSH_CMP else 8)
 
 
 def ICFlagBranch(tmpi, rip, is_, buf):

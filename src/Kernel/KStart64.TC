@@ -40,6 +40,72 @@ USE64
 	JMP	I32 &KMain
 
 //************************************
+//Anokos: UEFI entry point. The UEFI loader $LK,"BootEFI",A="FI:::/Boot/BootEFI.TC"$ copies the
+//kernel to BOOT_RAM_BASE, fills in the boot information in $LK,"CKernel",A="MN:CKernel"$
+//(memory map, framebuffer, RAM disk, ACPI), calls ExitBootServices() and
+//jumps here: long mode, the firmware's identity-mapped page tables and
+//GDT, interrupts off.  This does what the end of $LK,"KStart16",A="FF:::/Kernel/KStart16.TC,MEM_BOOT_BASE"$ does
+//(boot base, patch table, boot GDT entries), leaves long mode the way
+//$LK,"SYS_RAM_REBOOT",A="MN:SYS_RAM_REBOOT"$ does and continues at CORE0_32BIT_INIT, which
+//relocates the kernel, builds Anokos's page tables and enters long mode
+//again.  The kernel isn't patched yet, so a label's value is its offset.
+CORE0_64BIT_INIT::
+	CLI
+	CLD
+	CALL	CORE0_64BIT_RIP
+CORE0_64BIT_RIP:
+	POP	RBX
+	SUB	RBX,CORE0_64BIT_RIP	//RBX=SYS_KERNEL, the code after the CBinFile
+
+	MOV	U32 MEM_BOOT_BASE[RBX],EBX
+	MOV	EAX,U32 CBinFile.patch_table_offset-sizeof(CBinFile)[RBX]
+	ADD	EAX,EBX
+	SUB	EAX,sizeof(CBinFile)
+	MOV	U32 SYS_BOOT_PATCH_TABLE_BASE[RBX],EAX
+
+	ADD	U32 GDT_BOOT_DS+2[RBX],EBX
+	ADD	U32 GDT_BOOT_CS+2[RBX],EBX
+	MOV	EAX,SYS_GDT
+	ADD	EAX,EBX
+	MOV	U32 SYS_GDT_PTR+CSysLimitBase.base[RBX],EAX
+	MOV	U32 SYS_GDT_PTR+CSysLimitBase.base+4[RBX],0
+	LGDT	U64 SYS_GDT_PTR[RBX]
+
+	MOV	ECX,0x1B		//IA32_APIC_BASE. Firmware may have left the
+	RDMSR				//local APIC in x2APIC mode, which Anokos
+	BT	EAX,10			//doesn't use: turn the APIC off, then on
+	JNC	@@05			//in xAPIC (memory-mapped) mode.
+	AND	EAX,~0xC00
+	WRMSR
+	OR	EAX,0x800
+	WRMSR
+@@05:
+
+	MOV	ESI,CORE0_32BIT_INIT
+	ADD	ESI,EBX
+	MOV	EAX,CORE0_64BIT_32
+	ADD	EAX,EBX
+	MOV	RSP,BOOT_RAM_LIMIT
+	PUSH	U32 CGDT.ds		//stk seg
+	PUSH	U32 BOOT_RAM_LIMIT	//stk
+	PUSH	U32 0			//flags
+	PUSH	U32 CGDT.cs32
+	PUSH	RAX
+	IRET				//To 32-bit compatibility mode
+USE32
+CORE0_64BIT_32:
+	MOV_EAX_CR0
+	BTR	EAX,31
+	MOV_CR0_EAX			//Paging off, which leaves long mode
+
+	MOV	ECX,IA32_EFER
+	XOR	EDX,EDX
+	XOR	EAX,EAX
+	WRMSR
+	MOV_CR4_EAX			//Clear the firmware's CR4 (PAE, LA57, SMEP...)
+	JMP	ESI			//CORE0_32BIT_INIT
+
+//************************************
 USE32
 SYS_ENTER_LONG_MODE:: //Switch to long 64-bit mode
 	MOV_EAX_CR4

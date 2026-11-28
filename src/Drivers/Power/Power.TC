@@ -129,10 +129,12 @@ U0 Reboot()
 {//Hardware reset: the ACPI reset register, then port 0xCF9, the
 //keyboard controller, port 0x92 and finally a triple fault.
   I64 i;
+  U16 *bios_warm_boot_flag=0x472;
   CLI
   if (mp_cnt>1)
     MPHalt;
-  *0x472(U16 *)=0;	//BIOS: cold boot
+  *bios_warm_boot_flag=0; //BIOS: cold boot. Not *0x472(U16 *): in AOT code
+			  //that's relative to the kernel's load address.
   OutU8(0x70,0x8F);	//CMOS shutdown status: normal reset
   OutU8(0x71,0x00);
   OutU8(0x70,0x00);

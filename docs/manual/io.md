@@ -301,8 +301,9 @@ has two layers:
   copied `ms_hard` into `ms` and drew the pointer; it was removed in Starved Rock 1.0.0, with the
   snap grid `ms_grid`.
 
-Nothing moves `ms` now, and there is no pointer on screen; the terminal doesn't use the mouse.
-The new desktop will.
+Nothing moves `ms` now, and the terminal doesn't use the mouse. The desktop's window server
+reads the mouse itself: it decodes the packets in `ms_hard.fifo2` one by one and moves its own
+cursor over the whole screen (see [the desktop](desktop.md#the-server-and-input)).
 
 ## Serial ports
 

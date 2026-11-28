@@ -117,6 +117,7 @@ The full list is in `src/Kernel/KernelA.TH` (search for `RLf_`).
 | `src/Kernel/Arm64/` | ARM64 versions of the x86-specific parts, see [ARM64](arm64.md) |
 | `src/Compiler/` | the compiler, see [The compiler](compiler.md) |
 | `src/Anokos/` | the Anokos layer; `Term.TC` is [the terminal](terminal.md) |
+| `src/Anokos/Gfx/`, `Wnd/`, `Desktop/` | 2D graphics, windows and [the desktop](desktop.md) |
 | `src/StartOS.TC` | runs at boot after the kernel |
 | `src/Doc/` | the original TempleOS documentation, in DolDoc |
 | `tools/` | host-side build tools (Python), see [Building](build.md) |

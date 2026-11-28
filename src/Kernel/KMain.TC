@@ -94,15 +94,120 @@ U0 SysGrInit()
   }
 }
 
+U0 BootE820Ins(CMemE820 *m20,I64 i,I64 n)
+{//Make room for an entry at i. n entries are in use, plus the terminator.
+  I64 j;
+  for (j=n;j>=i;j--)
+    MemCpy(&m20[j+1],&m20[j],sizeof(CMemE820));
+}
+
+U0 BootRAMDskReserve()
+{//Anokos: take the RAM disk that the boot loader filled with the system
+//files out of the usable memory in the E820 map, so $LK,"BlkPoolsInit",A="MN:BlkPoolsInit"$ won't
+//hand it out. Runs again after $LK,"BootRAM",A="MN:BootRAM"$, so it must cope with a map it
+//already changed.
+  CMemE820 *m20=MEM_E820;
+  I64 i,n=0,lo=sys_boot_ramdsk_base,hi=lo+sys_boot_ramdsk_size,b,e;
+  if (!sys_boot_ramdsk_size)
+    return;
+  while (n<MEM_E820_ENTRIES_NUM-1 && m20[n].type)
+    n++;
+  for (i=0;i<n;i++) {
+    b=m20[i].base;
+    e=b+m20[i].len;
+    if (m20[i].type==1 && b<hi && lo<e) {
+      if (b<lo) {//Keep [b,lo) usable.
+	if (n>=MEM_E820_ENTRIES_NUM-1) {
+	  m20[i].len=lo-b; //No room, lose what's above the RAM disk.
+	  break;
+	}
+	BootE820Ins(m20,i,n++);
+	m20[i].len=lo-b;
+	i++;
+	m20[i].base=lo;
+	m20[i].len=e-lo;
+	b=lo;
+      }
+      if (hi<e) {//Keep [hi,e) usable.
+	if (n<MEM_E820_ENTRIES_NUM-1) {
+	  BootE820Ins(m20,i+1,n++);
+	  m20[i+1].base=hi;
+	  m20[i+1].len=e-hi;
+	  m20[i+1].type=1;
+	}
+	m20[i].len=hi-b;
+      }
+      m20[i].type=2; //Reserved
+    }
+  }
+}
+
+U0 BootFwHooksSet()
+{//Anokos: hand what the boot loader found to the drivers
+//($LK,"FwHooks",A="FI:::/Drivers/Firmware/FwHooks.TC"$) before $LK,"HwDetect",A="MN:HwDetect"$. With a BIOS the tables are found by
+//scanning low memory.
+  if (sys_boot_firmware==BOOT_FW_UEFI)
+    sys_fw_type=FW_UEFI;
+  else
+    sys_fw_type=FW_BIOS;
+  if (sys_boot_acpi_rsdp)
+    sys_acpi_rsdp=sys_boot_acpi_rsdp;
+  if (sys_boot_smbios)
+    sys_smbios_ep=sys_boot_smbios;
+}
+
+U0 BootRAMDskMount()
+{//Anokos: mount the RAM disk that the boot loader filled with the system
+//files ($LK,"BootDisk",A="FI:::/Boot/BootDisk.TC"$, $LK,"BootEFI",A="FI:::/Boot/BootEFI.TC"$) and make it the boot drive.
+//It holds the boot image from its first block, so the RedSea file system
+//starts where it does on the CD.
+  CBlkDev *bd;
+  I64 i;
+  if (!sys_boot_ramdsk_base)
+    return;
+  for (i=0;i<BLKDEVS_NUM;i++) {//CD drives $LK,"GetBaseUnit",A="MN:GetBaseUnit"$ skipped
+    bd=&blkdev.blkdevs[i];
+    if (bd->bd_signature==BD_SIGNATURE_VAL && bd->type==BDT_ATAPI && !bd->base0)
+      BlkDevDel(bd);
+  }
+  bd=BlkDevNextFreeSlot(BOOT_RAMDSK_DRV_LET,BDT_RAM);
+  bd->RAM_dsk=sys_boot_ramdsk_base;
+  bd->max_blk=sys_boot_ramdsk_size>>BLK_SIZE_BITS-1;
+  bd->drv_offset=19<<2+(DVD_BLK_SIZE*2+DVD_BOOT_LOADER_SIZE)/BLK_SIZE;
+  if (BlkDevAdd(bd,,FALSE,TRUE))
+    blkdev.boot_drv_let=BOOT_RAMDSK_DRV_LET;
+  blkdev.dvd_boot_is_good=FALSE;
+}
+
+U0 BootInfoRep()
+{//Anokos: how this machine booted. $LK,"HwRep",A="MN:HwRep"$ has the rest.
+  if (sys_boot_firmware==BOOT_FW_UEFI)
+    "Boot: UEFI";
+  else
+    "Boot: BIOS";
+  if (sys_boot_src.u16[0]==BOOT_SRC_DVD)
+    " from CD/DVD";
+  else if (sys_boot_src.u16[0]==BOOT_SRC_HARDDRV)
+    " from disk/USB";
+  else if (sys_boot_src.u16[0]==BOOT_SRC_RAM)
+    " (BootRAM)";
+  if (sys_boot_ramdsk_base)
+    ", system in a %d MiB RAM disk at 0x%X",
+	  sys_boot_ramdsk_size>>20,sys_boot_ramdsk_base;
+  '\n';
+}
+
 U0 KMain()
 {//Continued from $LK,"KStart64.TC",A="FF:::/Kernel/KStart64.TC,I32 &KMain"$
   CBlkDev *bd;
   OutU8(0x61,InU8(0x61)&~3); //PC speaker off
   adam_task=Fs;
+  BootRAMDskReserve;
   BlkPoolsInit;
   SysGlblsInit;
   Mem32DevInit;
   UncachedAliasAlloc;
+  BootFwHooksSet;
   LoadKernel;
   SysGrInit;
   StrCpy(Fs->task_name,"Adam Task CPU00");
@@ -121,9 +226,13 @@ U0 KMain()
   LBts(&sys_run_level,RLf_RAW);
   "Anokos V%5.3f\t%D %T\n",
 	sys_os_version,sys_compile_time,sys_compile_time;
-  if (Bt(&sys_run_level,RLf_VBE))
-    "Display: %dx%d (VBE mode 0x%X)\n\n",vbe.width,vbe.height,vbe.mode;
-  else
+  BootInfoRep;
+  if (Bt(&sys_run_level,RLf_VBE)) {
+    if (sys_boot_firmware==BOOT_FW_UEFI)
+      "Display: %dx%d (UEFI GOP mode %d)\n\n",vbe.width,vbe.height,vbe.mode;
+    else
+      "Display: %dx%d (VBE mode 0x%X)\n\n",vbe.width,vbe.height,vbe.mode;
+  } else
     "Display: VBE unavailable, using 80x25 VGA text mode\n\n";
 
   HwDetect; //CPU, ACPI, SMBIOS, PCI: see ::/Drivers
@@ -141,6 +250,7 @@ U0 KMain()
   TimeCal;
   DrvrsInit; //Match drivers to devices
   BlkDevsInitAll;
+  BootRAMDskMount;
   "DskChg(':');\n";
   DskChg(':');
   #exe {
