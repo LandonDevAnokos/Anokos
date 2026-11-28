@@ -23,6 +23,8 @@ If you're new, read [How Anokos is put together](overview.md) first, then
 - [Exceptions and the debugger](exceptions.md): `try`/`catch`/`throw`, faults and `Dbg`.
 - [Input and output](io.md): `Print`, the KeyDev chain, the raw console, keyboard and mouse.
 - [Block devices and file systems](filesystem.md): drives, RedSea, FAT32 and the file API.
+- [Drivers and hardware detection](drivers.md): `src/Drivers`, PCI, ACPI, SMBIOS, the driver
+  model, machine profiles, power off and reboot.
 
 ## The compiler
 

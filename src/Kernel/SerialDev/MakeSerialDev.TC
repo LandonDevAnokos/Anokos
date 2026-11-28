@@ -1,5 +1,5 @@
 #exe {Cd(__DIR__);};
-#include "Keyboard"
-#include "Mouse"
+#include "/Drivers/Input/Keyboard"
+#include "/Drivers/Input/Mouse"
 #include "Message"
 #exe {Cd("..");};

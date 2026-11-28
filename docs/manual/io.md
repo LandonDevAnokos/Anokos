@@ -5,6 +5,9 @@ chain of output hooks (the "KeyDev" chain); whichever hook claims it draws it. K
 runs the other way: an IRQ handler stores raw PS/2 bytes, a polling step turns them into
 64-bit scan codes, and those are posted as `MSG_KEY_DOWN`/`MSG_KEY_UP` messages to the task
 that has the focus. This page follows both paths, plus the mouse and the raw console.
+The device drivers here (the raw console, the PS/2 keyboard and mouse, and their ARM64
+versions) are in `src/Drivers`; at boot the driver model records them as `vbe-fb` or `vga-text`,
+`ps2-kbd` and `ps2-mouse` (see [Drivers](drivers.md)).
 
 ## The big picture
 
@@ -147,7 +150,7 @@ terminal in between. It's used during boot, in the debugger and after a crash.
 - `KDRawPutKey`/`KDRawPutS` call `RawPutChar` for each character when `IsRaw` is true.
 
 `RawPutChar` in
-[src/Kernel/Display.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Display.TC)
+[src/Drivers/Video/Display.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Video/Display.TC)
 first deals with DolDoc formatting. Everything between two `$` characters is a DolDoc command
 like `$FG,4$`; the raw console can't show colors or links, so it drops the command and keeps
 only the surrounding text (`text.raw_flags`, `RWF_IN_DOLLAR`, `RWF_LAST_DOLLAR`). A doubled
@@ -187,7 +190,7 @@ framebuffer, so the register panel and `EdLite` drew in the wrong place.)
 ## The PS/2 keyboard
 
 The driver is
-[src/Kernel/SerialDev/Keyboard.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/SerialDev/Keyboard.TC),
+[src/Drivers/Input/Keyboard.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Input/Keyboard.TC),
 with its state in the `kbd` global (`CKbdStateGlbls`).
 
 **Setup.** `KbdMsInit` (in `Mouse.TC`) allocates the FIFOs: `kbd.fifo` (8 bytes),
@@ -282,7 +285,7 @@ temporarily puts back `SysGetStr2`. See [the line editor](terminal.md#the-line-e
 
 ## The mouse
 
-[src/Kernel/SerialDev/Mouse.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/SerialDev/Mouse.TC)
+[src/Drivers/Input/Mouse.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Input/Mouse.TC)
 has two layers:
 
 - `ms_hard` (`CMsHardStateGlbls`) is the device. `MsHardDrvrInstall`, spawned as its own task
@@ -310,7 +313,7 @@ from a start-up file; nothing in the kernel or the KeyDev chain uses it.
 ## On ARM64
 
 - **Serial console.** The PL011 UART driver is
-  [src/Kernel/Arm64/Serial.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Arm64/Serial.TC):
+  [src/Drivers/Arm64/Serial.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Arm64/Serial.TC):
   `ArmSerInit` (8N1, FIFOs on, 115200 baud; if the board's UART clock is unknown it keeps
   the firmware's divisor),
   `ArmSerPutChar` (adds CR before LF), `ArmSerGetChar` (returns -1 when empty). It is polled.
@@ -318,7 +321,7 @@ from a start-up file; nothing in the kernel or the KeyDev chain uses it.
   commands, and also draws it on the framebuffer if there is one. The terminal's
   `TermRawChar` also copies its output to the UART.
 - **The serial console is the keyboard.**
-  [src/Kernel/Arm64/Keyboard.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Arm64/Keyboard.TC)
+  [src/Drivers/Arm64/Keyboard.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Arm64/Keyboard.TC)
   replaces `KbdPktRead` and `KbdInit`. Its `KbdPktRead` drains the UART and converts each
   byte into the PS/2 set 1 bytes a real keyboard would send, modifier presses and releases
   included, straight into `kbd.fifo2`. Ctrl+letter arrives as a control character, Esc
@@ -328,13 +331,13 @@ from a start-up file; nothing in the kernel or the KeyDev chain uses it.
   jiffies (`ARM_KBD_ESC_MS`). From `kbd.fifo2` on, the shared x86 code (`KbdHndlr`,
   `KbdMsgsQue`) runs unchanged.
 - There's no UART receive IRQ yet, so the ARM64 `KbdMsHndlr`
-  ([src/Kernel/Arm64/Mouse.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Arm64/Mouse.TC))
+  ([src/Drivers/Arm64/Mouse.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Arm64/Mouse.TC))
   always polls. Because nothing runs `KbdBuildSC` in interrupt context, the hot keys marked
   "in IRQ" above (Ctrl+Alt+C, D, N, V, X) don't fire on ARM64.
 - `Arm64/KbdCtrl.TC` stubs out the 8042 functions, and `Arm64/MsHard.TC`'s `MsHardRst`
   reports no mouse. A virtio-input or USB driver would feed `ms_hard.fifo2` later.
 - **Framebuffer.**
-  [src/Kernel/Arm64/Video.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Arm64/Video.TC)
+  [src/Drivers/Arm64/Video.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Arm64/Video.TC)
   does what VBE does on x86. On QEMU `virt` it sets up a `ramfb` (needs `-device ramfb`)
   through the fw_cfg DMA interface, size from `fb=WxH` in the kernel command line or
   1920x1080. On a Raspberry Pi it asks the VideoCore firmware through the mailbox, at the

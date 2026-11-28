@@ -1,4 +1,4 @@
-$WW,1$The PS/2 mouse driver is in the kernel ($LK,"::/Kernel/SerialDev/Mouse.TC"$).  Anokos has no mouse pointer yet: the TempleOS window manager drew it and passed clicks to windows, and it is gone.  The driver still tracks the mouse for programs that read it.
+$WW,1$The PS/2 mouse driver is in the kernel ($LK,"::/Drivers/Input/Mouse.TC"$).  Anokos has no mouse pointer yet: the TempleOS window manager drew it and passed clicks to windows, and it is gone.  The driver still tracks the mouse for programs that read it.
 
 $LK,"ms.pos.x",A="MN:ms"$ and $LK,"ms.pos.y",A="MN:ms"$ are the coordinates of the mouse in pixels, within the framebuffer (or the text grid in 8x8 cells when there is none).  $LK,"ms.pos.z",A="MN:ms"$ is the wheel.  $LK,"ms.pos_text.x",A="MN:CMsStateGlbls"$ and $LK,"ms.pos_text.y",A="MN:CMsStateGlbls"$ are the text column and row.  $LK,"ms.lb",A="MN:CMsStateGlbls"$ and $LK,"ms.rb",A="MN:CMsStateGlbls"$ are the buttons.
 

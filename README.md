@@ -41,7 +41,7 @@ See [BUILDING.md](BUILDING.md) for how the build works and how to boot on real h
 
 ## What's in the repository
 
-- [`src/`](src/): the operating system: `Kernel/`, `Compiler/`, the `Anokos/` system layer
+- [`src/`](src/): the operating system: `Kernel/`, `Drivers/`, `Compiler/`, the `Anokos/` system layer
   (including the terminal), `Apps/` and `Doc/`
 - [`Examples/`](Examples/): TerryC programming examples (formerly the OS's `/Demo` folder)
 - [`tools/`](tools/): build tools

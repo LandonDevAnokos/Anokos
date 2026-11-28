@@ -94,52 +94,6 @@ U0 SysGrInit()
   }
 }
 
-U0 TimersInit()
-{
-  I64 i,*_q;
-  U32 *_d;
-
-  OutU8(0x43,0x34);
-  OutU8(0x40,SYS_TIMER0_PERIOD);
-  OutU8(0x40,SYS_TIMER0_PERIOD>>8);
-
-  //High Precision Event Timer
-  if (PCIReadU16(0,31,0,0)==0x8086) {//Intel?
-//D31 F0, cfg 0xF0=RCBA of PCI-LPC Bridge
-    _d=PCIReadU32(0,31,0,0xF0)(U8 *)&~0x3FFF+0x3404; //HPET cfg
-//7	enable
-    //1:0 HPET is at 0xFED00000,0xFED01000, 0xFED02000 or 0xFED03000.
-    *_d=*_d&3|0x80;
-  }
-
-  _q=dev.uncached_alias+HPET_GCAP_ID;
-  i=*_q; //i.u32[1]= period in femtoS (10e-15)
-  if (100000<i.u32[1]<1000000000) {
-    cnts.HPET_freq    =1000000000000000/i.u32[1];
-    cnts.HPET_kHz_freq=1000000000000/i.u32[1];
-    _q=dev.uncached_alias+HPET_GEN_CONF;
-    *_q|=1; //Enable counting
-    cnts.HPET_initial=HPET;
-  } else {
-    cnts.HPET_freq=0;
-    cnts.HPET_kHz_freq=0;
-    cnts.HPET_initial=0;
-  }
-}
-
-U0 Reboot()
-{//Hardware reset.
-  CLI
-  if (mp_cnt>1)
-    MPHalt;
-  *0x472(U16 *)=0;
-  OutU8(0x70,0x8F);
-  OutU8(0x71,0x00);
-  OutU8(0x70,0x00);
-  OutU8(0x92,InU8(0x92)|1);
-  SysHlt;
-}
-
 U0 KMain()
 {//Continued from $LK,"KStart64.TC",A="FF:::/Kernel/KStart64.TC,I32 &KMain"$
   CBlkDev *bd;
@@ -172,6 +126,7 @@ U0 KMain()
   else
     "Display: VBE unavailable, using 80x25 VGA text mode\n\n";
 
+  HwDetect; //CPU, ACPI, SMBIOS, PCI: see ::/Drivers
   TimersInit;
   if (BIOSTotalMem<ToI64(0.95*MEM_MIN_MEG*0x100000))
     RawPrint(4000,"!!! Requires $TX,"512Meg",D="DD_MEM_MIN_MEG"$ of RAM Memory !!!");
@@ -184,6 +139,7 @@ U0 KMain()
   LBts(&sys_run_level,RLf_INTERRUPTS);
 
   TimeCal;
+  DrvrsInit; //Match drivers to devices
   BlkDevsInitAll;
   "DskChg(':');\n";
   DskChg(':');

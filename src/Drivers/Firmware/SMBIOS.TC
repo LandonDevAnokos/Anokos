@@ -1,0 +1,166 @@
+//SMBIOS (DMI) tables (x86): who made the machine, what it is called, the
+//board, the BIOS, and the installed memory. Machine profiles
+//($LK,"MachineDetect",A="MN:MachineDetect"$) go by these names.
+//$LK,"sys_smbios_ep",A="MN:sys_smbios_ep"$ (set by the UEFI boot path) wins over scanning 0xF0000-0xFFFFF.
+
+CSmbiosGlbls smbios;
+
+U8 *SmbiosStr(U8 *s,I64 n,U8 *end)
+{//String n (1-based) of a structure, copied and trimmed. NULL if missing.
+  U8 *ptr=s+s[1],*res,*dst;
+  I64 len;
+  if (!n)
+    return NULL;
+  while (--n) {
+    while (ptr<end && *ptr)
+      ptr++;
+    ptr++;
+    if (ptr>=end || !*ptr)
+      return NULL;
+  }
+  while (*ptr==' ')
+    ptr++;
+  len=StrLen(ptr);
+  while (len && ptr[len-1]==' ')
+    len--;
+  if (!len)
+    return NULL;
+  if (len>63)
+    len=63;
+  res=dst=AMAlloc(len+1);
+  while (len--) {
+    if (CH_SPACE<=*ptr<0x7F && *ptr!='$$')
+      *dst++=*ptr;
+    else
+      *dst++='?';
+    ptr++;
+  }
+  *dst=0;
+  return res;
+}
+
+U8 *SmbiosEpScan()
+{
+  U8 *base=HwPhysPtr(0xF0000,0x10000);
+  I64 i;
+  if (!base)
+    return NULL;
+  for (i=0;i+32<=0x10000;i+=16) {
+    if (!MemCmp(base+i,"_SM3_",5) && base[i+6]>=24 &&
+	  !HwByteSum(base+i,base[i+6]))
+      return base+i;
+  }
+  for (i=0;i+32<=0x10000;i+=16) {
+    if (!MemCmp(base+i,"_SM_",4) && base[i+5]>=31 &&
+	  !HwByteSum(base+i,base[i+5]))
+      return base+i;
+  }
+  return NULL;
+}
+
+U0 SmbiosStructParse(U8 *s,U8 *end)
+{
+  I64 size;
+  switch (s[0]) {
+    case 0: //BIOS
+      smbios.bios_vendor=SmbiosStr(s,s[4],end);
+      smbios.bios_ver=SmbiosStr(s,s[5],end);
+      smbios.bios_date=SmbiosStr(s,s[8],end);
+      break;
+    case 1: //System
+      smbios.sys_vendor=SmbiosStr(s,s[4],end);
+      smbios.sys_product=SmbiosStr(s,s[5],end);
+      smbios.sys_ver=SmbiosStr(s,s[6],end);
+      if (s[1]>=0x1B)
+	smbios.sys_family=SmbiosStr(s,s[0x1A],end);
+      break;
+    case 2: //Baseboard
+      if (!smbios.board_vendor) {
+	smbios.board_vendor=SmbiosStr(s,s[4],end);
+	smbios.board_product=SmbiosStr(s,s[5],end);
+	smbios.board_ver=SmbiosStr(s,s[6],end);
+      }
+      break;
+    case 3: //Chassis
+      if (s[1]>5)
+	smbios.chassis_type=s[5]&0x7F;
+      break;
+    case 17: //Memory device
+      if (s[1]>=0x0E) {
+	size=*(s+0x0C)(U16 *);
+	if (size && size!=0xFFFF) {
+	  if (size==0x7FFF && s[1]>=0x20)
+	    size=(*(s+0x1C)(U32 *)&0x7FFFFFFF)<<20;
+	  else if (size&0x8000)
+	    size=(size&0x7FFF)<<10;
+	  else
+	    size<<=20;
+	  smbios.mem_installed+=size;
+	  smbios.mem_dev_cnt++;
+	}
+      }
+      break;
+  }
+}
+
+public Bool SmbiosInit()
+{//Find the SMBIOS entry point and read the structures the kernel uses.
+  U8 *ep=NULL,*s,*end,*nxt;
+  I64 n=0,max_n=I64_MAX;
+  if (sys_smbios_ep)
+    ep=HwPhysPtr(sys_smbios_ep,32);
+  if (!ep)
+    ep=SmbiosEpScan;
+  if (!ep)
+    return FALSE;
+  smbios.ep=ep;
+  if (!MemCmp(ep,"_SM3_",5)) {
+    smbios.ver_major=ep[7];
+    smbios.ver_minor=ep[8];
+    smbios.tbl_len=*(ep+0x0C)(U32 *);
+    smbios.tbl_phys=*(ep+0x10)(U64 *);
+  } else {
+    smbios.ver_major=ep[6];
+    smbios.ver_minor=ep[7];
+    smbios.tbl_len=*(ep+0x16)(U16 *);
+    smbios.tbl_phys=*(ep+0x18)(U32 *);
+    max_n=*(ep+0x1C)(U16 *);
+  }
+  if (!smbios.tbl_len || !(s=smbios.tbl=HwPhysPtr(smbios.tbl_phys,smbios.tbl_len)))
+    return FALSE;
+  end=s+smbios.tbl_len;
+  while (s+4<=end && s[1]>=4 && n<max_n) {
+    nxt=s+s[1];
+    while (nxt+1<end && (nxt[0] || nxt[1]))
+      nxt++;
+    nxt+=2;
+    SmbiosStructParse(s,end);
+    n++;
+    if (s[0]==127) //End of table
+      break;
+    s=nxt;
+  }
+  smbios.struct_cnt=n;
+  return TRUE;
+}
+
+U8 *SmbiosChassisName(I64 type)
+{
+  switch (type) {
+    case 3: return "desktop";
+    case 4: return "low-profile desktop";
+    case 6: return "mini tower";
+    case 7: return "tower";
+    case 8: return "portable";
+    case 9: return "laptop";
+    case 10: return "notebook";
+    case 13: return "all-in-one";
+    case 14: return "sub-notebook";
+    case 17: return "server";
+    case 30: return "tablet";
+    case 31: return "convertible";
+    case 32: return "detachable";
+    case 35: return "mini PC";
+  }
+  return NULL;
+}

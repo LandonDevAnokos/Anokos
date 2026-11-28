@@ -47,14 +47,31 @@ U0 DeathWait(CTask **_task,Bool send_exit=FALSE)
 
 Bool Kill(CTask *task,Bool wait=TRUE,Bool just_break=FALSE)
 {//Terminate other task.
-  I64 i;
+  I64 i,timeout;
+  CTask *old_focus;
+  Bool self_focus;
   if (TaskValidate(task)) {
     if (just_break) {
-      if (task!=Fs)
+//TempleOS had these two cases the wrong way round: Kill(task,,TRUE)
+//broke the calling task and never the one asked for.
+      if (task==Fs)
 	Break;
-      else {//TODO wait
+      else {
+//The scheduler on core 0 breaks the focus task, as for <CTRL-ALT-c>:
+//point the focus at task until it has done that, then give it back.
+//It skips tasks with WIf_SELF_FOCUS (most spawned tasks), so clear that
+//for the moment.
+	self_focus=LBtr(&task->win_inhibit,WIf_SELF_FOCUS);
+	old_focus=sys_focus_task;
 	sys_focus_task=task;
 	LBts(sys_ctrl_alt_flags,CTRL_ALT_C);
+	timeout=cnts.jiffies+JIFFY_FREQ;
+	while (Bt(sys_ctrl_alt_flags,CTRL_ALT_C) && cnts.jiffies<timeout)
+	  Yield;
+	if (sys_focus_task==task && TaskValidate(old_focus))
+	  sys_focus_task=old_focus;
+	if (self_focus && TaskValidate(task))
+	  LBts(&task->win_inhibit,WIf_SELF_FOCUS);
 	return TRUE;
       }
     } else {

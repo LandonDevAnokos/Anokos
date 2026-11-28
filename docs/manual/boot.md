@@ -15,11 +15,12 @@ no ELF and no linker. A tiny boot loader copies the file to physical address `BO
 ```
 BIOS -> boot block (BootHD / BootDVD / BootMHD)
      -> Kernel.BIN.C at 0x7C00, real mode
-KStart16.TC   VBE mode, E801/E820 memory maps, PCI BIOS, A20, GDT, CR0.PE
+KStart16.TC   VBE mode, E801/E820 memory maps, PCI BIOS bus count, A20, GDT, CR0.PE
 KStart32.TC   patch absolute addresses, build page tables, first code BlkPool
 KStart64.TC   long mode, boot CPU struct, Adam's heap and task, jump to KMain
-KMain.TC      KMain(): pools, globals, display, interrupts, timers, drives,
-              other cores, keyboard/mouse, load the Compiler, ExeFile("StartOS")
+KMain.TC      KMain(): pools, globals, display, hardware detection, timers,
+              interrupts, drivers, drives, other cores, keyboard/mouse,
+              load the Compiler, ExeFile("StartOS")
 StartOS.TC    JIT-compile headers and the Anokos layer, registry, ~/MakeHome,
               AnoTermStart
 KMain.TC      SrvTaskCont(): Adam becomes a server task, forever
@@ -118,7 +119,8 @@ TerryC code reaches them through `_extern` globals in `KernelB.TH`, such as `sys
 6. Reads the memory maps: `INT 0x15` AX=0xE801 into `MEM_E801`, and `INT 0x15` EAX=0xE820 in a
    loop into `MEM_E820` (up to `MEM_E820_ENTRIES_NUM`-1 entries; a zero `type` ends the table).
 7. Computes `MEM_PHYSICAL_SPACE`: the highest end address of any E820 entry, or the E801 limit.
-8. Asks the PCI BIOS (`INT 0x1A` AX=0xB101) for the number of buses.
+8. Asks the PCI BIOS (`INT 0x1A` AX=0xB101) for the number of buses (`sys_pci_busses`). Nothing
+   needs it any more: `PciInit` finds the buses itself (see [Drivers](drivers.md)).
 9. Disables interrupts, enables the A20 line (port `0x92`), and stores `MEM_BOOT_BASE`, the
    linear address of the code (just after the `CBinFile` header).
 10. Finds the patch table (`SYS_BOOT_PATCH_TABLE_BASE`), patches the boot GDT entries with the
@@ -140,8 +142,9 @@ others). `CORE0_32BIT_INIT` is also the entry point for `BootRAM`.
 2. Walks the `CPatchTableAbsAddr` record at the start of the patch table and adds
    `MEM_BOOT_BASE` to every listed 32-bit absolute address. Then it jumps to the flat 32-bit code
    segment and sets `RLf_PATCHED`. From here on the kernel's absolute addresses are correct.
-3. `SYS_FIND_PCIBIOS_SERVICE_DIR` and `SYS_FIND_PCI_SERVICES` (in `PCIBIOS.TC`) locate the
-   BIOS32 PCI services.
+3. `SYS_FIND_PCIBIOS_SERVICE_DIR` and `SYS_FIND_PCI_SERVICES` (in `Drivers/Bus/PCIBIOS.TC`)
+   locate the BIOS32 PCI services. TempleOS read PCI config space through them; Anokos uses ECAM
+   or ports 0xCF8/0xCFC instead, so this is only kept for other BIOS32 users.
 4. `SYS_INIT_PAGE_TABLES` builds the identity map, and `SYS_INIT_16MEG_SYS_CODE_BP` gives the
    first code block pool the free RAM below 16 MiB. Both are in
    [Mem/PageTables.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Mem/PageTables.TC)
@@ -184,10 +187,12 @@ ordinary TerryC, running as Adam on CPU 0.
 | `SysDefinesLoad` | Loads the system define lists (`ST_MONTHS`, `ST_FILE_ATTRS` and so on) |
 | `Core0Init`, `IntInit1` | Allocates `cpu_structs`, starts the local APIC, loads an IDT of `IntNop` entries |
 | `LBts(..,RLf_RAW)` | From here, `RawPrint` and the raw console work; before this only `Busy` can help you debug |
-| `TimersInit` | Programs the PIT and enables the HPET |
+| `HwDetect` | CPU, RAM, ACPI tables, SMBIOS, PCI enumeration, machine profile ([Drivers](drivers.md)) |
+| `TimersInit` | Programs the PIT and enables the HPET (`Drivers/Timer/Timers.TC`) |
 | Memory check | Warns if `BIOSTotalMem` is under `MEM_MIN_MEG` (512 MiB) |
 | `IntsInit`, `IntInit2` | Programs the 8259 PICs, turns interrupts on, installs the fault, timer and IPI handlers, sets `RLf_INTERRUPTS` ([Interrupts](interrupts.md)) |
 | `TimeCal` | Calibrates the time-stamp counter |
+| `DrvrsInit` | Registers the drivers, lists the devices and binds them; prints the device count and the machine |
 | `BlkDevsInitAll`, `DskChg(':')` | Finds and mounts drives, changes to the boot drive, sets the home directory, sets `RLf_BLKDEV` ([I/O](io.md)) |
 | `Core0StartMP` | Unless built with `CFG_NO_MP`: wakes the other cores, sets `RLf_MP` ([Multicore](multicore.md)) |
 | `KbdMsInit`, `MsInit`, `KbdInit` | PS/2 keyboard and mouse; `Spawn(&MsHardDrvrInstall)` |

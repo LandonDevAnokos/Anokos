@@ -1,0 +1,18 @@
+//QEMU's PC machines (i440FX "pc" and Q35) with SeaBIOS or OVMF.
+
+U0 MachQEMUReg()
+{
+  CMachine *m=MachineNew("QEMU","QEMU\0",NULL,NULL,"QEMU virtual machine.");
+  MachNeedAdd(m,"IDE controller (PIIX3)","ata",
+	DMK_PCI_ID,0x80867010,0xFFFFFFFF,NULL,"i440FX machine");
+  MachNeedAdd(m,"SATA controller (ICH9 AHCI)","ahci",
+	DMK_PCI_ID,0x80862922,0xFFFFFFFF,NULL,"Q35 machine; no driver yet");
+  MachNeedAdd(m,"Display (std VGA)","vbe-fb",
+	DMK_PCI_CLASS,0x030000,0xFF0000,NULL,NULL);
+  MachNeedAdd(m,"PS/2 keyboard","ps2-kbd",0,0,0,"PNP0303",NULL);
+  MachNeedAdd(m,"USB 3 controller (qemu-xhci)","xhci",
+	DMK_PCI_ID,0x1B36000D,0xFFFFFFFF,NULL,"Stage 5 tests xHCI here");
+  MachNeedAdd(m,"SD host controller (sdhci-pci)","sdhci",
+	DMK_PCI_CLASS,0x080500,0xFFFF00,NULL,"Stage 5 tests SDHCI here");
+  MachNeedAdd(m,"ACPI power off and reset","acpi-pm",0,0,0,"ACPI-PM",NULL);
+}

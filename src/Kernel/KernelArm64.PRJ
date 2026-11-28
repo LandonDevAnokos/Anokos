@@ -40,11 +40,13 @@
 #exe {Option(OPTf_EXTERNS_TO_IMPORTS,OFF);};
 #exe {Option(OPTf_KEEP_PRIVATE,OFF);};
 #include "KernelB.TH"
+#include "/Drivers/DrvA.TH"
 #include "Arm64/KMathSoft"	//TerryC for what x87 did in KMathA
-#include "Arm64/Board"
-#include "Arm64/Serial"
+#include "/Drivers/Arm64/Board"
+#include "/Drivers/Arm64/Serial"
 #include "Arm64/Fault"
 #include "KExts"
+#include "/Drivers/DrvExts"
 #include "StrA"
 #include "KGlbls"
 #include "KMathB"
@@ -63,12 +65,12 @@
 #include "StrPrint"
 #include "StrScan"
 #include "KDefine"
-#include "Display"
+#include "/Drivers/Video/Display"
 #include "KMisc"
 #include "KDbg"
 #include "KeyDev"
 #include "KExcept"
-#include "SerialDev/MakeSerialDev" //Keyboard: the serial console, see Arm64/Keyboard
+#include "SerialDev/MakeSerialDev" //Keyboard: the serial console, see /Drivers/Arm64/Keyboard
 #include "QSort"
 #include "KTask"
 #include "Job"
@@ -76,8 +78,9 @@
 #include "MultiProc"
 #include "EdLite"
 #include "BlkDev/MakeBlkDev"
+#include "/Drivers/MakeDrivers"
 #include "FunSeg"
-#include "Arm64/Video"		//x86: VBE in KStart16, SysGrInit
+#include "/Drivers/Arm64/Video"		//x86: VBE in KStart16, SysGrInit
 #include "/Anokos/Term"		//x86: loaded by StartOS
 #include "Arm64/KMain"		//x86: KMain
 

@@ -21,6 +21,8 @@ progress).
 | --- | --- |
 | `src/Kernel/` | kernel (AOT-compiled). `Kernel.PRJ` = x86-64 file list, `KernelArm64.PRJ` = ARM64 |
 | `src/Kernel/Arm64/` | ARM64 versions of the x86-specific parts |
+| `src/Drivers/` | every driver, compiled into the kernel: storage, file systems, input, PCI, video, timers, power, ACPI/SMBIOS, the driver model, machine profiles (`src/Drivers/README.md`) |
+| `src/Drivers/Arm64/` | ARM64 board drivers (UART, interrupt controllers, framebuffer, clock) |
 | `src/Compiler/` | TerryC compiler and assemblers (x86-64 and ARM64 back ends) |
 | `src/Anokos/` | system layer, JIT-compiled at boot (DolDoc, utilities, `Term.TC` terminal) |
 | `src/StartOS.TC` | runs at boot after the kernel |
@@ -41,7 +43,8 @@ progress).
   produce identical binaries. Host-side Python tooling in `tools/` is fine.
 - **The ARM64 port converts the existing kernel; it isn't a rewrite.** In shared files, wrap
   x86-only parts as below and put the ARM64 version in `src/Kernel/Arm64/` with the same
-  labels/function names, so callers don't change:
+  labels/function names, so callers don't change (ARM64 versions of drivers go in
+  `src/Drivers/Arm64/`):
 
   ```
   #ifdef ARCH_ARM64
@@ -80,7 +83,7 @@ python3 tools/codemap.py                                     # refresh the websi
   `@@ARM64 START` (filter out hex dump lines and `ParenWarning`s, which are normal).
 - `run-arm64` waits for `@@ARM64 BOOT OK`, types `--keys` on the serial console (the ARM64
   keyboard), and saves `build/arm64/run_<board>.png`. Look at the screenshot.
-- Changes outside `src/Kernel` and `src/Compiler` are JIT-compiled at boot: `iso` + `run` is
+- Changes outside `src/Kernel`, `src/Drivers` and `src/Compiler` are JIT-compiled at boot: `iso` + `run` is
   enough to test them.
 
 Before you call a change done:

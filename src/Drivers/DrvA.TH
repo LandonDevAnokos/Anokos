@@ -1,0 +1,237 @@
+//Drivers: classes and constants, for the kernel and for JIT code.
+//Included after KernelB.TH by $LK,"Kernel.PRJ",A="FI:::/Kernel/Kernel.PRJ"$, $LK,"KernelArm64.PRJ",A="FI:::/Kernel/KernelArm64.PRJ"$ and $LK,"StartOS",A="FI:::/StartOS.TC"$.
+//The function declarations for JIT code are in $LK,"DrvC.TH",A="FI:::/Drivers/DrvC.TH"$.
+//How it fits together: ::/Drivers/README.md (src/Drivers/README.md).
+
+#help_index "Drivers"
+extern class CHwDev;
+
+//Where a device was found: $LK,"CHwDev",A="MN:CHwDev"$.bus
+#define HWB_LEGACY	0 //Fixed PC resources (ISA ports, CMOS, VGA)
+#define HWB_PCI		1 //$LK,"PciInit",A="MN:PciInit"$()
+#define HWB_ACPI	2 //An ACPI table (MADT, HPET, FADT)
+#define HWB_PLATFORM	3 //ARM64 board table
+#define HWB_NUM		4
+
+//$LK,"CHwDev",A="MN:CHwDev"$.state
+#define HWS_FOUND	0 //No driver
+#define HWS_BOUND	1 //A driver serves it
+#define HWS_FAILED	2 //A driver matched, its init failed
+
+//Driver types: $LK,"CDrvr",A="MN:CDrvr"$.type
+#define DRVT_OTHER	0
+#define DRVT_BUS	1
+#define DRVT_STORAGE	2
+#define DRVT_FILESYS	3
+#define DRVT_INPUT	4
+#define DRVT_VIDEO	5
+#define DRVT_TIMER	6
+#define DRVT_POWER	7
+#define DRVT_INTCTRL	8
+#define DRVT_SERIAL	9
+#define DRVT_USB	10
+#define DRVT_NET	11
+#define DRVT_AUDIO	12
+#define DRVT_NUM	13
+
+//How a driver matches a device: $LK,"CDrvrMatch",A="MN:CDrvrMatch"$.kind
+#define DMK_NONE	0 //Matches nothing (file systems, drivers bound by hand)
+#define DMK_PCI_CLASS	1 //val=class<<16|subclass<<8|prog_if, mask picks the bits
+#define DMK_PCI_ID	2 //val=vendor<<16|device, mask 0xFFFF0000 for any device
+#define DMK_HWID	3 //id: a PNP or ACPI _HID style string like "PNP0303"
+
+#define DRVR_MATCHES_NUM	8
+
+class CDrvrMatch
+{
+  I64	kind,val,mask;
+  U8	*id;
+};
+
+//$LK,"CDrvr",A="MN:CDrvr"$.flags
+#define DRVRf_BOOT	0 //The kernel's boot code starts it; binding records it
+#define DRVRF_BOOT	1
+
+public class CDrvr
+{//A driver. $LK,"DrvrNew",A="MN:DrvrNew"$() makes one, $LK,"DrvrMatchAdd",A="MN:DrvrMatchAdd"$() says what it serves.
+  CDrvr *next,*last;
+  U8	*name,*desc;
+  I64	type,prio,flags,
+	dev_cnt,	//Devices it serves
+	match_cnt;
+  CDrvrMatch match[DRVR_MATCHES_NUM];
+  Bool	(*probe)(CHwDev *hd); //Checked after a match, NULL=accept
+  Bool	(*init)(CHwDev *hd);  //Starts the device, NULL=nothing to do
+};
+
+public class CHwDev
+{//A device the kernel found. $LK,"HwDevAdd",A="MN:HwDevAdd"$() makes one.
+  CHwDev *next,*last,*parent;
+  U8	*name,		//What it is
+	*id;		//$LK,"DMK_HWID",A="MN:DMK_HWID"$ id, or NULL
+  I64	bus,state,num,
+	io_base,io_base2,//I/O ports, 0=none
+	mmio_base,mmio_size,
+	irq;		//-1=none
+  CPCIDev *pci;		//$LK,"HWB_PCI",A="MN:HWB_PCI"$
+  CDrvr	*drvr;		//The driver serving it
+  U8	*drvr_data;	//The driver's own data
+};
+
+public class CDrvrGlbls
+{
+  CDrvr	drvr_head;
+  CHwDev dev_head;
+  I64	drvr_cnt,dev_cnt;
+  Bool	inited,pad[7];
+};
+
+#help_index "Drivers/Machines"
+#define MACH_NEEDS_NUM	16
+
+//$LK,"CMachine",A="MN:CMachine"$.flags
+#define MACHf_GENERIC	0 //Matches any machine, used when nothing else does
+#define MACHF_GENERIC	1
+
+class CMachNeed
+{//A device a machine has and the driver for it.
+  U8	*what,*drvr_name,*note;
+  I64	kind,val,mask; //How to find the device, as in $LK,"CDrvrMatch",A="MN:CDrvrMatch"$
+  U8	*id;
+};
+
+public class CMachine
+{//A machine profile. See ::/Drivers/Machines.
+  CMachine *next,*last;
+  U8	*name,
+	*sys_vendor,	//SMBIOS system manufacturer, NULL=any
+	*sys_product,	//SMBIOS product names, '\0'-separated, NULL=any
+	*board_product, //SMBIOS baseboard product, NULL=any
+	*desc;
+  I64	prio,flags,need_cnt;
+  CMachNeed need[MACH_NEEDS_NUM];
+  U0	(*quirks)(CMachine *m); //Runs at boot when this is the machine
+};
+
+#help_index "Drivers/PCI"
+//$LK,"CPCIDev",A="MN:CPCIDev"$.bar_type
+#define PCIBT_NONE	0
+#define PCIBT_IO	1
+#define PCIBT_MEM32	2
+#define PCIBT_MEM64	3	//Takes two BAR slots; the second is PCIBT_NONE
+#define PCIBT_MEM1M	4	//Old 20-bit memory BAR
+#define PCIBTF_PREFETCH	0x80	//OR'd in: prefetchable memory
+
+//How config space is reached: $LK,"CPciGlbls",A="MN:CPciGlbls"$.mech
+#define PCIM_NONE	0
+#define PCIM_CF8	1	//Legacy ports 0xCF8/0xCFC
+#define PCIM_ECAM	2	//Memory mapped, from the ACPI MCFG table
+
+//Config space registers
+#define PCIR_VENDOR	0x00
+#define PCIR_DEV_ID	0x02
+#define PCIR_CMD	0x04
+#define PCIR_STATUS	0x06
+#define PCIR_REV	0x08
+#define PCIR_PROG_IF	0x09
+#define PCIR_SUB_CODE	0x0A
+#define PCIR_BASE_CODE	0x0B
+#define PCIR_HDR_TYPE	0x0E
+#define PCIR_BAR0	0x10
+#define PCIR_PRI_BUS	0x18	//Bridges
+#define PCIR_SEC_BUS	0x19
+#define PCIR_SUB_BUS	0x1A
+#define PCIR_SUB_VENDOR	0x2C
+#define PCIR_SUB_ID	0x2E
+#define PCIR_CAP_PTR	0x34
+#define PCIR_INT_LINE	0x3C
+#define PCIR_INT_PIN	0x3D
+
+#define PCI_CMD_IO	0x01
+#define PCI_CMD_MEM	0x02
+#define PCI_CMD_MASTER	0x04
+#define PCI_STATUS_CAPS	0x10
+
+#define PCI_CAP_PM	0x01
+#define PCI_CAP_MSI	0x05
+#define PCI_CAP_PCIE	0x10
+#define PCI_CAP_MSIX	0x11
+
+public class CPciGlbls
+{
+  I64	cnt,		//Functions found
+	bus_cnt,	//Buses found
+	mech,		//$LK,"PCIM_CF8",A="MN:PCIM_CF8"$ or $LK,"PCIM_ECAM",A="MN:PCIM_ECAM"$
+	ecam_base,	//Physical, from MCFG
+	ecam_bus_start,ecam_bus_end,
+	lock;
+  U8	*ecam;		//Where the CPU reaches ecam_base (uncached)
+  Bool	enumerated,names_loaded,pad[6];
+};
+
+#help_index "Drivers/ACPI"
+#define ACPI_TBLS_NUM	32
+
+public class CAcpiGlbls
+{//What $LK,"AcpiInit",A="MN:AcpiInit"$() found. Addresses are physical unless noted.
+  U8	*rsdp,		//CPU pointers to the tables
+	*fadt,*madt,*mcfg,*hpet,*dsdt;
+  I64	rsdp_phys,rev,tbl_cnt,
+	bad_sums;	//Bit n: tbls[n]'s checksum is wrong (used anyway)
+  U8	*tbls[ACPI_TBLS_NUM];
+  U8	oem_id[8];
+//FADT
+  I64	fadt_rev,fadt_flags,boot_arch,sci_irq,smi_cmd,acpi_enable,
+	pm1a_evt,pm1b_evt,pm_tmr,
+	pm1a_cnt,pm1b_cnt,pm1a_cnt_space,pm1b_cnt_space, //Space 1=I/O, 0=memory
+	reset_space,reset_addr,reset_val,
+	sleep_ctl_space,sleep_ctl_addr; //HW-reduced ACPI
+//\_S5 (soft off) sleep types, from the DSDT
+  I64	s5_typa,s5_typb;
+  Bool	s5_found,pad[7];
+//MADT
+  I64	lapic_base,cpu_cnt,ioapic_cnt,ioapic_base,madt_flags;
+//HPET
+  I64	hpet_base;
+};
+
+//$LK,"CAcpiGlbls",A="MN:CAcpiGlbls"$.fadt_flags
+#define ACPI_FADTf_RESET_REG	10
+#define ACPI_FADTf_HW_REDUCED	20
+//$LK,"CAcpiGlbls",A="MN:CAcpiGlbls"$.boot_arch (IAPC_BOOT_ARCH)
+#define ACPI_BOOTf_LEGACY_DEVS	0
+#define ACPI_BOOTf_8042		1
+#define ACPI_BOOTf_NO_VGA	2
+#define ACPI_BOOTf_NO_CMOS_RTC	5
+
+#help_index "Drivers/Hardware Detection"
+public class CSmbiosGlbls
+{//What $LK,"SmbiosInit",A="MN:SmbiosInit"$() found. Strings are NULL when missing.
+  U8	*ep,*tbl;
+  I64	ep_phys,tbl_phys,tbl_len,ver_major,ver_minor,struct_cnt;
+  U8	*bios_vendor,*bios_ver,*bios_date,
+	*sys_vendor,*sys_product,*sys_ver,*sys_family,
+	*board_vendor,*board_product,*board_ver;
+  I64	chassis_type,
+	mem_installed,	//Bytes, sum of the memory devices
+	mem_dev_cnt;
+};
+
+//$LK,"CHwInfo",A="MN:CHwInfo"$.fw_type
+#define FW_BIOS		0
+#define FW_UEFI		1
+
+public class CHwInfo
+{//What $LK,"HwDetect",A="MN:HwDetect"$() found. See $LK,"HwRep",A="MN:HwRep"$().
+  I64	fw_type,
+	cpu_max_leaf,cpu_max_ext_leaf,
+	cpu_family,cpu_model,cpu_stepping,
+	cpu_features_ecx,cpu_features_edx,
+	ram_total;	//Bytes of usable RAM in the memory map
+  U8	cpu_vendor[16],cpu_name[52];
+  CMachine *mach;
+  Bool	i8042,detected,pad[6];
+};
+
+
+#help_index ""

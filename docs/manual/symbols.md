@@ -207,7 +207,7 @@ private. A function's link also carries its `CDbgInfo` as an attached binary:
 
 ```
 $LK,"MAlloc",A="FL:::/Kernel/Mem/MAllocFree.TC.Z,391"$
-$LK,"KbdLEDsSet",A="FL:::/Kernel/SerialDev/Keyboard.TC.Z,55",BI=3$
+$LK,"KbdLEDsSet",A="FL:::/Drivers/Input/Keyboard.TC.Z,55",BI=3$
 ```
 
 A `CDbgInfo` holds `min_line`, `max_line` and the code address of each line in between.

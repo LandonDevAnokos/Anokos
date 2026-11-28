@@ -1,0 +1,64 @@
+//Drivers: declarations for JIT code (the kernel's own are in DrvExts.TC
+//and the files themselves). Included by $LK,"StartOS",A="FI:::/StartOS.TC"$ after $LK,"DrvA.TH",A="FI:::/Drivers/DrvA.TH"$.
+
+#help_index "Drivers"
+public extern CDrvrGlbls drvrs;
+public extern CDrvr *DrvrNew(U8 *name,U8 *desc,I64 type,
+	Bool (*fp_init)(CHwDev *hd),I64 flags=0,I64 prio=0);
+public extern U0 DrvrMatchAdd(CDrvr *d,I64 kind,I64 val=0,I64 mask=0,
+	U8 *id=NULL);
+public extern Bool DrvrMatchTest(I64 kind,I64 val,I64 mask,U8 *id,CHwDev *hd);
+public extern Bool DrvrMatches(CDrvr *d,CHwDev *hd);
+public extern CHwDev *HwDevAdd(U8 *name,I64 bus,U8 *id=NULL,
+	CHwDev *parent=NULL);
+public extern CHwDev *HwDevFind(U8 *id,I64 n=0);
+public extern CDrvr *DrvrFind(U8 *name);
+public extern I64 DrvrsBind();
+public extern U0 DrvrsInit();
+public extern U0 HwDevRep();
+public extern U0 DrvrRep();
+
+#help_index "Drivers/PCI"
+public extern CPciGlbls pci;
+public extern U0 PciInit();
+public extern CPCIDev *PciDevFind(I64 vendor,I64 dev_id=0xFFFF,I64 n=0);
+public extern CPCIDev *PciAddrFind(I64 addr);
+public extern U8 *PciClassName(I64 base,I64 sub,I64 prog_if);
+public extern U8 *PciVendorName(I64 vendor);
+public extern U0 PciNamesLoad();
+public extern U0 PciRep(Bool full=TRUE);
+
+#help_index "Drivers/ACPI"
+public extern CAcpiGlbls acpi;
+public extern Bool AcpiInit();
+public extern U8 *AcpiTblFind(U8 *sig,I64 n=0);
+public extern U0 AcpiRep();
+public extern Bool AcpiEnable();
+
+#help_index "Drivers/Hardware Detection"
+public _extern SYS_FW_TYPE I64 sys_fw_type;
+public _extern SYS_ACPI_RSDP I64 sys_acpi_rsdp;
+public _extern SYS_SMBIOS_EP I64 sys_smbios_ep;
+public extern CHwInfo hw_info;
+public extern CSmbiosGlbls smbios;
+public extern U8 *HwPhysPtr(I64 phys,I64 size=1);
+public extern Bool SmbiosInit();
+public extern U0 HwDetect();
+public extern U0 HwRep();
+
+#help_index "Drivers/Machines"
+public extern CMachine *MachineNew(U8 *name,U8 *sys_vendor,U8 *sys_product,
+	U8 *board_product,U8 *desc,I64 prio=0,I64 flags=0);
+public extern U0 MachNeedAdd(CMachine *m,U8 *what,U8 *drvr_name,
+	I64 kind,I64 val,I64 mask,U8 *id,U8 *note);
+public extern Bool MachineMatches(CMachine *m);
+public extern CHwDev *MachNeedDev(CMachNeed *n);
+public extern CMachine *MachineDetect();
+public extern CMachine *MachineFind(U8 *name);
+public extern U0 MachineLst();
+public extern U0 MachineRep(CMachine *m=NULL);
+
+#help_index "Drivers/Power"
+public extern U0 PowerOff();
+
+#help_index ""
