@@ -40,7 +40,7 @@ TerryC's compiler runs inside the OS, and also as terryc, a port of it to Python
 
 1. **Stage 1** (`anokos_build.py kernel`): compiles the compiler and the kernel, by default with
    terryc (no VM; `python tools/terryc/verify.py` checks the output against `src/`). With
-   `--compiler vm` it builds an ISO of stock TempleOS with `src/Compiler` and `src/Kernel` added
+   `--compiler vm` it builds an ISO of stock TempleOS with `src/Compiler`, `src/Kernel` and `src/Drivers` added
    under TempleOS's `.HC`/`.HH` file names, boots it headless in VirtualBox or QEMU, compiles the
    compiler and the kernel there, and receives both binaries over the VM's serial port
    (`build/stage1_serial.log` has the full compiler output). With `--update-src` the results are
@@ -53,7 +53,7 @@ TerryC's compiler runs inside the OS, and also as terryc, a port of it to Python
    `src/Kernel/KernelArm64.PRJ` with its ARM64 back end, and the image comes back over the serial
    port as `build/arm64/kernel8.img`. See [ARM64.md](ARM64.md).
 
-Everything outside `Kernel/` and `Compiler/` (the Anokos system layer and apps) is compiled
+Everything outside `Kernel/`, `Drivers/` and `Compiler/` (the Anokos system layer and apps) is compiled
 just-in-time at boot, so changes there only need stage 2.
 
 ### Checking the in-OS compiler against terryc

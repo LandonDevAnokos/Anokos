@@ -193,7 +193,7 @@ debugger prints in raw mode.
 `Raw(ON)` clears the current task's `DISPLAYf_NOT_RAW` flag, and `IsRaw()` tests it. In raw
 mode the raw put-key handlers in the KeyDev chain (`KDRawPutKey`, `KDRawPutS` in `KeyDev.TC`)
 send every character to `RawPutChar` in
-[Display.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Display.TC), which
+[Display.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Video/Display.TC), which
 draws straight into the framebuffer (or VGA text memory), bypassing the terminal and DolDoc.
 `text.raw_flags` controls the details. `RWF_SHOW_DOLLAR`, which the debugger sets, prints DolDoc
 `$` codes as plain text instead of hiding them.

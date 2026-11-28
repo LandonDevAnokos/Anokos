@@ -43,6 +43,17 @@ U0 BlkPoolsInit()
     code_heap_limit=total/4;
   else
     code_heap_limit=0x80000000;
+//Keep the code heap inside the usable (E820 type 1) range that holds
+//16 MiB. TempleOS ran it up to the BIOS total, which can cover the ACPI
+//tables and ACPI NVS memory the firmware keeps at the top of RAM (on a
+//2 GiB VirtualBox VM it overwrote the FADT and the DSDT).
+  while (m20->type) {
+    if (m20->type==1 && m20->base<=SYS_16MEG_AREA_LIMIT<m20->base+m20->len &&
+	  m20->base+m20->len<code_heap_limit)
+      code_heap_limit=m20->base+m20->len;
+    m20++;
+  }
+  m20=MEM_E820;
 
   i=code_heap_limit-SYS_16MEG_AREA_LIMIT; //See $LK,"RLf_16MEG_SYS_CODE_BP",A="FF:::/Kernel/Mem/PageTables.TC,RLf_16MEG_SYS_CODE_BP"$
   BlkPoolAdd(sys_code_bp,SYS_16MEG_AREA_LIMIT,i>>MEM_PAG_BITS);

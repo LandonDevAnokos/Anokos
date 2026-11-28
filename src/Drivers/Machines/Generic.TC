@@ -1,0 +1,22 @@
+//Generic PC: any x86-64 machine without a profile of its own. Its devices
+//are matched to drivers by class and legacy id like everywhere else.
+
+U0 MachGenericReg()
+{
+  CMachine *m=MachineNew("Generic PC",NULL,NULL,NULL,
+	"Any PC: legacy BIOS or UEFI, PS/2 or USB input, IDE/SATA/NVMe disks.",
+	-100,MACHF_GENERIC);
+  MachNeedAdd(m,"Display",NULL,DMK_PCI_CLASS,0x030000,0xFF0000,"PNP0900",
+	"VBE framebuffer, VGA text mode, or UEFI GOP (stage 4)");
+  MachNeedAdd(m,"PS/2 keyboard","ps2-kbd",0,0,0,"PNP0303",NULL);
+  MachNeedAdd(m,"IDE/ATA disk or CD/DVD controller","ata",
+	DMK_PCI_CLASS,0x010100,0xFFFF00,"PNP0600",NULL);
+  MachNeedAdd(m,"SATA (AHCI) controller","ahci",
+	DMK_PCI_CLASS,0x010601,0xFFFFFF,NULL,"No driver yet");
+  MachNeedAdd(m,"NVMe controller","nvme",
+	DMK_PCI_CLASS,0x010802,0xFFFFFF,NULL,"No driver yet");
+  MachNeedAdd(m,"USB 3 controller (xHCI)","xhci",
+	DMK_PCI_CLASS,0x0C0330,0xFFFFFF,NULL,"Planned in stage 5");
+  MachNeedAdd(m,"Timer (PIT)","pit",0,0,0,"PNP0100",NULL);
+  MachNeedAdd(m,"ACPI power off and reset","acpi-pm",0,0,0,"ACPI-PM",NULL);
+}

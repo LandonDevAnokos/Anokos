@@ -156,3 +156,35 @@ U0 WinDerivedValsUpdate(CTask *task)
   task->win_height=task->win_bottom-task->win_top+1;
   POPFD
 }
+
+#ifndef ARCH_ARM64
+Bool VbeDrvrProbe(CHwDev *hd)
+{//Is this the display controller whose framebuffer VBE set up at boot?
+  CPCIDev *p;
+  if (!Bt(&sys_run_level,RLf_VBE))
+    return FALSE;
+  if (!hd->pci)
+    return TRUE;
+  p=PciAddrFind(vbe.fb_phys);
+  return !p || p==hd->pci;
+}
+
+Bool VgaTextDrvrProbe(CHwDev *hd)
+{
+  no_warn hd;
+  return !Bt(&sys_run_level,RLf_VBE);
+}
+
+U0 DisplayDrvrsReg()
+{//The raw console's two screens. SysGrInit() starts whichever KStart16 set up.
+  CDrvr *d;
+  d=DrvrNew("vbe-fb","VBE linear framebuffer console",DRVT_VIDEO,NULL,DRVRF_BOOT);
+  d->probe=&VbeDrvrProbe;
+  DrvrMatchAdd(d,DMK_PCI_CLASS,0x030000,0xFF0000);
+  DrvrMatchAdd(d,DMK_HWID,,,"PNP0900");
+  d=DrvrNew("vga-text","80x25 VGA text mode console",DRVT_VIDEO,NULL,DRVRF_BOOT);
+  d->probe=&VgaTextDrvrProbe;
+  DrvrMatchAdd(d,DMK_PCI_CLASS,0x030000,0xFFFF00);
+  DrvrMatchAdd(d,DMK_HWID,,,"PNP0900");
+}
+#endif

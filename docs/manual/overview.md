@@ -28,16 +28,20 @@ machinery between a program and the hardware, and the whole system fits in one p
   |  Compiler        src/Compiler -> Compiler.BIN                |  AOT, loaded by
   |                  lexer, parser, optimizer, x86-64/ARM64 code |  the kernel
   +--------------------------------------------------------------+
-  |  Kernel          src/Kernel -> Kernel.BIN.C                  |  AOT, loaded by
-  |                  boot, memory, tasks, interrupts, drives ... |  the boot loader
+  |  Kernel          src/Kernel + src/Drivers -> Kernel.BIN.C    |  AOT, loaded by
+  |                  boot, memory, tasks, interrupts, drivers... |  the boot loader
   +--------------------------------------------------------------+
   |  Hardware        x86-64 PC (BIOS), or ARM64: QEMU virt, Pi   |
   +--------------------------------------------------------------+
 ```
 
-- **Kernel** (`src/Kernel`). Boot code, memory, tasks and the scheduler, interrupts, keyboard and
-  mouse, the raw console (framebuffer or VGA text mode), block devices and file systems, hash tables (symbol
-  tables), the binary loader and a small debugger. It's compiled to `Kernel.BIN.C`, which the boot
+- **Kernel** (`src/Kernel`). Boot code, memory, tasks and the scheduler, interrupts, the key and
+  message layer, block devices, drives and the file API, hash tables (symbol tables), the binary
+  loader and a small debugger.
+- **Drivers** (`src/Drivers`), compiled into the kernel: disks and CD/DVD, RedSea and FAT32,
+  keyboard and mouse, PCI, the raw console (framebuffer or VGA text mode), timers, power off and
+  reboot, the ARM64 board drivers, ACPI and SMBIOS, the driver model that matches drivers to the
+  devices found at boot, and machine profiles. See [Drivers](drivers.md). It's compiled to `Kernel.BIN.C`, which the boot
   loader puts in memory. See [Booting](boot.md).
 - **Compiler** (`src/Compiler`). The TerryC compiler and assembler. The kernel loads
   `Compiler.BIN` during boot, after which source code can be compiled and run. See
@@ -105,8 +109,10 @@ The full list is in `src/Kernel/KernelA.TH` (search for `RLf_`).
 | `src/Kernel/Sched.TC`, `KTask.TC`, `Job.TC`, `MultiProc.TC` | tasks, scheduling, jobs, cores |
 | `src/Kernel/KInts.TC` | interrupts and the timer, see [Interrupts](interrupts.md) |
 | `src/Kernel/KExcept.TC`, `KDbg.TC` | try/catch and the debugger, see [Exceptions](exceptions.md) |
-| `src/Kernel/KeyDev.TC`, `Display.TC`, `SerialDev/` | output and input, see [Input and output](io.md) |
-| `src/Kernel/BlkDev/` | drives, RedSea and FAT32, see [File systems](filesystem.md) |
+| `src/Kernel/KeyDev.TC`, `SerialDev/` | output and input, see [Input and output](io.md) |
+| `src/Kernel/BlkDev/` | block devices, drives and the file API, see [File systems](filesystem.md) |
+| `src/Drivers/` | every driver, PCI, ACPI, SMBIOS, the driver model, machine profiles, see [Drivers](drivers.md) |
+| `src/Drivers/Arm64/` | the ARM64 board drivers (UART, interrupt controllers, framebuffer, clock) |
 | `src/Kernel/KHashA.TC`, `KHashB.TC`, `KLoad.TC` | symbol tables and the loader |
 | `src/Kernel/Arm64/` | ARM64 versions of the x86-specific parts, see [ARM64](arm64.md) |
 | `src/Compiler/` | the compiler, see [The compiler](compiler.md) |

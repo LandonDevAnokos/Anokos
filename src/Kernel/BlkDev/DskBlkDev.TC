@@ -38,17 +38,7 @@ Bool BlkDevInit(CBlkDev *bd)
     bd->flags|=BDF_INIT_IN_PROGRESS;
     switch (bd->type) {
       case BDT_RAM:
-	if (!bd->RAM_dsk) {
-	  bd->RAM_dsk=AMAlloc((bd->max_blk+1)<<BLK_SIZE_BITS);
-	  bd->max_blk=MSize(bd->RAM_dsk)>>BLK_SIZE_BITS-1;
-	}
-	dv->fs_type=FSt_REDSEA;
-	dv->size=bd->max_blk+1-bd->drv_offset;
-	if (RedSeaValidate(bd->first_drv_let))
-	  RedSeaInit(dv);
-	else
-	  RedSeaFmt(bd->first_drv_let);
-	res=TRUE;
+	res=RAMDskInit(bd,dv);
 	break;
       case BDT_ISO_FILE_READ:
 	if (FileFind(bd->file_dsk_name,&de,FUF_JUST_FILES)) {

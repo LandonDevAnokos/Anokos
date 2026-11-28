@@ -1,0 +1,50 @@
+//Dell Chromebook 3180, board "Kefka": Intel Celeron N3060 (Braswell),
+//4 GiB DDR3, 32 GiB eMMC. Booting anything but ChromeOS needs
+//MrChromebox's UEFI firmware (coreboot), which reports SMBIOS
+//manufacturer "GOOGLE" and product "Kefka".
+//
+//Starved Rock stage 5 writes the drivers listed here. The PCI ids are
+//Braswell's. coreboot can put the LPSS (I2C) and SCC (eMMC, SD) devices in
+//ACPI mode, which hides them from PCI; then they only show up as ACPI
+//devices with the ids given, and finding those needs the ACPI namespace
+//(an AML interpreter), which the kernel doesn't have yet. Check what the
+//real machine reports with $LK,"PciRep",A="MN:PciRep"$ and $LK,"HwRep",A="MN:HwRep"$.
+
+U0 Kefka3180Quirks(CMachine *m)
+{//Nothing yet: the place for Chromebook-specific setup (the EC, keyboard
+//backlight, lid switch...).
+  no_warn m;
+}
+
+U0 MachChromebook3180Reg()
+{
+  CMachine *m=MachineNew("Dell Chromebook 3180","GOOGLE\0Google\0",
+	"Kefka\0",NULL,
+	"Braswell N3060, 4 GiB, 32 GiB eMMC. Needs MrChromebox UEFI firmware.",
+	10);
+  m->quirks=&Kefka3180Quirks;
+  MachNeedAdd(m,"eMMC (SDHCI)","sdhci",
+	DMK_PCI_ID,0x80862294,0xFFFFFFFF,"80860F14",
+	"Stage 5. PCI 8086:2294, or ACPI 80860F14 in ACPI mode");
+  MachNeedAdd(m,"SD card reader (SDHCI)","sdhci",
+	DMK_PCI_ID,0x80862296,0xFFFFFFFF,"80860F16","Stage 5, optional");
+  MachNeedAdd(m,"USB 3 controller (xHCI)","xhci",
+	DMK_PCI_ID,0x808622B5,0xFFFFFFFF,NULL,
+	"Stage 5: USB keyboards and drives. PCI 8086:22B5");
+  MachNeedAdd(m,"Keyboard (8042 via the Chrome EC)","ps2-kbd",
+	0,0,0,"PNP0303","Works with the PS/2 driver if the 8042 is present");
+  MachNeedAdd(m,"LPSS I2C controllers","lpss-i2c",
+	DMK_PCI_ID,0x808622C0,0xFFFFFFF0,"808622C1",
+	"Stage 5. PCI 8086:22C1-22C7, or ACPI 808622C1 in ACPI mode");
+  MachNeedAdd(m,"Touchpad (I2C HID)","i2c-hid",
+	0,0,0,"PNP0C50","Stage 5. On an LPSS I2C bus; address from ACPI");
+  MachNeedAdd(m,"Display (UEFI GOP framebuffer)","gop-fb",
+	DMK_PCI_CLASS,0x030000,0xFF0000,NULL,
+	"Stage 4 takes the GOP framebuffer; Intel HD 400 is 8086:22B1");
+  MachNeedAdd(m,"ACPI power off and reset","acpi-pm",0,0,0,"ACPI-PM",
+	"FADT PM1a/PM1b with \\_S5; reset register");
+  MachNeedAdd(m,"Audio (HD Audio)",NULL,
+	DMK_PCI_ID,0x80862284,0xFFFFFFFF,NULL,"Later update");
+  MachNeedAdd(m,"Wi-Fi",NULL,DMK_PCI_CLASS,0x028000,0xFFFF00,NULL,
+	"Later update");
+}

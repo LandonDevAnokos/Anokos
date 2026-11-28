@@ -13,6 +13,7 @@ Bool BootDVDProbe(CBlkDev *bd)
 	  if ((img+sys_boot_src.u16[1]<<BLK_SIZE_BITS)(CKernel *)
 		->compile_time==sys_compile_time) {
 	    "Found\n";
+	    Free(img); //TempleOS leaked it here.
 	    return TRUE;
 	  } else
 	    "Read";
@@ -86,6 +87,7 @@ Bool BootDVDProbeAll(CBlkDev *bd)
     if (BootDVDProbe(bd))
       return TRUE;
   }
+  return FALSE; //TempleOS fell off the end and returned whatever was in RAX.
 }
 
 U0 ATARepEntry(I64 base0,I64 base1,I64 unit,U8 *msg,
@@ -290,4 +292,29 @@ I64 MountIDEAuto()
   LinkedLstDel(head);
   blkdev.mount_ide_auto_cnt=res;
   return res;
+}
+
+Bool AtaDrvrInit(CHwDev *hd)
+{//Note the channels' command block ports. Drives are probed and mounted
+//later by $LK,"BlkDevsInitAll",A="MN:BlkDevsInitAll"$ ($LK,"MountIDEAuto",A="MN:MountIDEAuto"$, $LK,"GetBaseUnit",A="MN:GetBaseUnit"$), as before.
+  CPCIDev *p=hd->pci;
+  if (p) {
+    if (p->bar_type[0]==PCIBT_IO && p->bar_type[1]==PCIBT_IO)
+      hd->io_base=p->bar[0];
+    else
+      hd->io_base=0x1F0;
+    if (p->bar_type[2]==PCIBT_IO && p->bar_type[3]==PCIBT_IO)
+      hd->io_base2=p->bar[2];
+    else
+      hd->io_base2=0x170;
+  }
+  return TRUE;
+}
+
+U0 AtaDrvrReg()
+{
+  CDrvr *d=DrvrNew("ata","IDE/ATA disks and ATAPI CD/DVD, polled PIO",
+	DRVT_STORAGE,&AtaDrvrInit,DRVRF_BOOT);
+  DrvrMatchAdd(d,DMK_PCI_CLASS,0x010100,0xFFFF00);
+  DrvrMatchAdd(d,DMK_HWID,,,"PNP0600"); //Legacy IDE channel
 }

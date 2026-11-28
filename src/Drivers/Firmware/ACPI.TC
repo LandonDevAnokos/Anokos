@@ -1,0 +1,329 @@
+//ACPI tables (x86): find the RSDP, walk the RSDT or XSDT, and keep what
+//the kernel uses from the FADT (power off, reset), MADT (CPUs, APICs),
+//MCFG (PCI Express ECAM) and HPET tables. There is no AML interpreter:
+//the \_S5 sleep type for power off comes from a byte scan of the DSDT.
+//$LK,"HwDetect",A="MN:HwDetect"$() calls $LK,"AcpiInit",A="MN:AcpiInit"$(); the results are in $LK,"acpi",A="MN:CAcpiGlbls"$.
+
+CAcpiGlbls acpi;
+
+public U8 *HwPhysPtr(I64 phys,I64 size=1)
+{//Where the CPU reaches physical memory: the identity map below
+//mem_physical_space, else the uncached alias of the low 4 GiB. NULL if neither.
+  if (0<phys && phys+size<=mem_physical_space)
+    return phys;
+  if (0<phys && phys+size<=0x100000000 && dev.uncached_alias)
+    return dev.uncached_alias+phys;
+  return NULL;
+}
+
+I64 HwByteSum(U8 *ptr,I64 len)
+{
+  I64 res=0;
+  while (len-->0)
+    res+=*ptr++;
+  return res&0xFF;
+}
+
+U8 *AcpiRsdpScan(I64 phys,I64 len)
+{
+  U8 *ptr=HwPhysPtr(phys,len);
+  I64 i;
+  if (!ptr)
+    return NULL;
+  for (i=0;i+20<=len;i+=16)
+    if (!MemCmp(ptr+i,"RSD PTR ",8) && !HwByteSum(ptr+i,20))
+      return ptr+i;
+  return NULL;
+}
+
+U8 *AcpiTblMap(I64 phys)
+{//A table's CPU address, if its header looks sane. Like Linux, a wrong
+//checksum doesn't stop it being used: VirtualBox's FACP and SSDT have one.
+  U8 *ptr=HwPhysPtr(phys,36);
+  I64 len,i;
+  if (!ptr)
+    return NULL;
+  for (i=0;i<4;i++)
+    if (!('A'<=ptr[i]<='Z' || '0'<=ptr[i]<='9' || ptr[i]=='_'))
+      return NULL;
+  len=*(ptr+4)(U32 *);
+  if (len<36 || len>0x1000000 || !(ptr=HwPhysPtr(phys,len)))
+    return NULL;
+  return ptr;
+}
+
+I64 AcpiTblLen(U8 *tbl)
+{
+  return *(tbl+4)(U32 *);
+}
+
+public U8 *AcpiTblFind(U8 *sig,I64 n=0)
+{//Nth ACPI table with this 4-letter signature, like "APIC".
+  I64 i;
+  for (i=0;i<acpi.tbl_cnt;i++)
+    if (!MemCmp(acpi.tbls[i],sig,4) && !n--)
+      return acpi.tbls[i];
+  return NULL;
+}
+
+U0 AcpiGas(U8 *gas,I64 *_space,I64 *_addr)
+{//Generic Address Structure: space (0=memory, 1=I/O, 2=PCI config), address.
+  *_space=gas[0];
+  *_addr=*(gas+4)(U64 *);
+}
+
+I64 AmlInt(U8 *aml,I64 *_i,I64 end)
+{//An AML integer constant at aml[*_i]; moves *_i past it.
+  I64 i=*_i,res=0;
+  if (i>=end)
+    return 0;
+  switch (aml[i]) {
+    case 0x00: i++;	res=0; break; //ZeroOp
+    case 0x01: i++;	res=1; break; //OneOp
+    case 0xFF: i++;	res=0xFF; break; //OnesOp
+    case 0x0A: res=aml[i+1]; i+=2; break; //BytePrefix
+    case 0x0B: res=*(aml+i+1)(U16 *); i+=3; break; //WordPrefix
+    case 0x0C: res=*(aml+i+1)(U32 *); i+=5; break; //DWordPrefix
+    default:  res=aml[i]; i++;
+  }
+  *_i=i;
+  return res;
+}
+
+Bool AcpiS5Find(U8 *tbl)
+{//Find Name(\_S5_,Package(){typa,typb,...}) in a DSDT or SSDT.
+  U8 *aml=tbl+36;
+  I64 i,j,len=AcpiTblLen(tbl)-36;
+  for (i=1;i+8<len;i++) {
+    if (aml[i]=='_' && aml[i+1]=='S' && aml[i+2]=='5' && aml[i+3]=='_' &&
+	  (aml[i-1]==0x08 || aml[i-1]=='\\' && aml[i-2]==0x08) &&
+	  aml[i+4]==0x12) { //NameOp ... PackageOp
+      j=i+5;
+      j+=aml[j]>>6+1;	//PkgLength: 1-4 bytes
+      j++;		//NumElements
+      acpi.s5_typa=AmlInt(aml,&j,len);
+      acpi.s5_typb=AmlInt(aml,&j,len);
+      acpi.s5_found=TRUE;
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+U0 AcpiFadtParse(U8 *t)
+{
+  I64 len=AcpiTblLen(t),dsdt=0,space,addr;
+  acpi.fadt=t;
+  acpi.fadt_rev=t[8];
+  acpi.sci_irq=*(t+46)(U16 *);
+  acpi.smi_cmd=*(t+48)(U32 *);
+  acpi.acpi_enable=t[52];
+  acpi.pm1a_evt=*(t+56)(U32 *);
+  acpi.pm1b_evt=*(t+60)(U32 *);
+  acpi.pm1a_cnt=*(t+64)(U32 *);
+  acpi.pm1b_cnt=*(t+68)(U32 *);
+  acpi.pm_tmr=*(t+76)(U32 *);
+  acpi.pm1a_cnt_space=1;
+  acpi.pm1b_cnt_space=1;
+  if (len>=111)
+    acpi.boot_arch=*(t+109)(U16 *);
+  if (len>=116)
+    acpi.fadt_flags=*(t+112)(U32 *);
+  if (len>=129) {
+    AcpiGas(t+116,&acpi.reset_space,&acpi.reset_addr);
+    acpi.reset_val=t[128];
+  }
+  dsdt=*(t+40)(U32 *);
+  if (len>=148 && *(t+140)(U64 *))
+    dsdt=*(t+140)(U64 *);
+//The 64-bit X_PM1x_CNT_BLK registers, when the 32-bit ones are empty.
+  if (len>=196 && !acpi.pm1a_cnt) {
+    AcpiGas(t+172,&space,&addr);
+    if (space<=1 && addr) {
+      acpi.pm1a_cnt=addr;
+      acpi.pm1a_cnt_space=space;
+      AcpiGas(t+184,&space,&addr);
+      if (space<=1 && addr) {
+	acpi.pm1b_cnt=addr;
+	acpi.pm1b_cnt_space=space;
+      }
+    }
+  }
+  if (len>=256)
+    AcpiGas(t+244,&acpi.sleep_ctl_space,&acpi.sleep_ctl_addr);
+  if (dsdt && (acpi.dsdt=AcpiTblMap(dsdt)))
+    AcpiS5Find(acpi.dsdt);
+}
+
+U0 AcpiMadtParse(U8 *t)
+{
+  U8 *e=t+44,*end=t+AcpiTblLen(t);
+  acpi.madt=t;
+  acpi.lapic_base=*(t+36)(U32 *);
+  acpi.madt_flags=*(t+40)(U32 *);
+  while (e+2<=end && e[1]>=2) {
+    switch (e[0]) {
+      case 0: //Processor local APIC
+	if (*(e+4)(U32 *)&1) //Enabled
+	  acpi.cpu_cnt++;
+	break;
+      case 1: //I/O APIC
+	if (!acpi.ioapic_cnt++)
+	  acpi.ioapic_base=*(e+4)(U32 *);
+	break;
+      case 5: //Local APIC address override
+	acpi.lapic_base=*(e+4)(U64 *);
+	break;
+      case 9: //Processor local x2APIC
+	if (*(e+8)(U32 *)&1)
+	  acpi.cpu_cnt++;
+	break;
+    }
+    e+=e[1];
+  }
+}
+
+U0 AcpiMcfgParse(U8 *t)
+{//PCI Express ECAM. Only segment 0 is used.
+  U8 *e=t+44,*end=t+AcpiTblLen(t);
+  acpi.mcfg=t;
+  while (e+16<=end) {
+    if (!*(e+8)(U16 *)) {
+      pci.ecam_base=*e(U64 *);
+      pci.ecam_bus_start=e[10];
+      pci.ecam_bus_end=e[11];
+      break;
+    }
+    e+=16;
+  }
+}
+
+U0 AcpiTblAdd(I64 phys)
+{
+  U8 *t=AcpiTblMap(phys);
+  if (!t || acpi.tbl_cnt>=ACPI_TBLS_NUM)
+    return;
+  if (HwByteSum(t,AcpiTblLen(t)))
+    LBts(&acpi.bad_sums,acpi.tbl_cnt);
+  acpi.tbls[acpi.tbl_cnt++]=t;
+  if (!MemCmp(t,"FACP",4))
+    AcpiFadtParse(t);
+  else if (!MemCmp(t,"APIC",4))
+    AcpiMadtParse(t);
+  else if (!MemCmp(t,"MCFG",4))
+    AcpiMcfgParse(t);
+  else if (!MemCmp(t,"HPET",4)) {
+    acpi.hpet=t;
+    acpi.hpet_base=*(t+44)(U64 *);
+  }
+}
+
+public Bool AcpiInit()
+{//Find and parse the ACPI tables. $LK,"sys_acpi_rsdp",A="MN:sys_acpi_rsdp"$ (set by the UEFI boot
+//path) wins over scanning the EBDA and the BIOS area 0xE0000-0xFFFFF.
+  U8 *rsdp=NULL,*root;
+  I64 i,n,ebda,root_phys=0;
+  Bool x=FALSE;
+  if (sys_acpi_rsdp)
+    rsdp=HwPhysPtr(sys_acpi_rsdp,36);
+  if (!rsdp) {
+    ebda=*0x40E(U16 *)<<4;
+    if (0x80000<=ebda<0xA0000)
+      rsdp=AcpiRsdpScan(ebda,1024);
+  }
+  if (!rsdp)
+    rsdp=AcpiRsdpScan(0xE0000,0x20000);
+  if (!rsdp)
+    return FALSE;
+  acpi.rsdp=rsdp;
+  acpi.rsdp_phys=rsdp;
+  if (dev.uncached_alias<=rsdp)
+    acpi.rsdp_phys=rsdp-dev.uncached_alias;
+  acpi.rev=rsdp[15];
+  MemCpy(acpi.oem_id,rsdp+9,6);
+  acpi.oem_id[6]=0;
+  if (acpi.rev>=2 && *(rsdp+20)(U32 *)>=36 && *(rsdp+24)(U64 *)) {
+    root_phys=*(rsdp+24)(U64 *);
+    x=TRUE;
+  }
+  if (!root_phys || !(root=AcpiTblMap(root_phys))) {
+    root_phys=*(rsdp+16)(U32 *);
+    x=FALSE;
+    if (!(root=AcpiTblMap(root_phys)))
+      return FALSE;
+  }
+  if (x) {
+    n=(AcpiTblLen(root)-36)/8;
+    for (i=0;i<n;i++)
+      AcpiTblAdd(*(root+36+i*8)(U64 *));
+  } else {
+    n=(AcpiTblLen(root)-36)/4;
+    for (i=0;i<n;i++)
+      AcpiTblAdd(*(root+36+i*4)(U32 *));
+  }
+//Some firmware puts \_S5 in an SSDT.
+  for (i=0;!acpi.s5_found && i<acpi.tbl_cnt;i++)
+    if (!MemCmp(acpi.tbls[i],"SSDT",4))
+      AcpiS5Find(acpi.tbls[i]);
+  return TRUE;
+}
+
+U8 *AcpiSpaceName(I64 space)
+{
+  switch (space) {
+    case 0: return "mem";
+    case 1: return "I/O";
+    case 2: return "PCI";
+  }
+  return "?";
+}
+
+public U0 AcpiRep()
+{//What the ACPI tables say.
+  I64 i;
+  U8 sig[5];
+  if (!acpi.rsdp) {
+    "$$PURPLE$$ACPI$$FG$$     not found\n";
+    return;
+  }
+  "$$PURPLE$$ACPI$$FG$$     rev %d, OEM \"%s\", RSDP at 0x%X, %d tables:\n        ",
+	acpi.rev,acpi.oem_id,acpi.rsdp_phys,acpi.tbl_cnt;
+  sig[4]=0;
+  for (i=0;i<acpi.tbl_cnt;i++) {
+    MemCpy(sig,acpi.tbls[i],4);
+    " %s",sig;
+    if (Bt(&acpi.bad_sums,i))
+      "(bad checksum)";
+  }
+  '\n';
+  if (acpi.fadt) {
+    "  FADT   rev %d, SCI IRQ %d, PM1a ctl %s 0x%X",acpi.fadt_rev,acpi.sci_irq,
+	  AcpiSpaceName(acpi.pm1a_cnt_space),acpi.pm1a_cnt;
+    if (acpi.pm1b_cnt)
+      ", PM1b ctl 0x%X",acpi.pm1b_cnt;
+    if (acpi.s5_found)
+      ", \\_S5 type %d/%d",acpi.s5_typa,acpi.s5_typb;
+    else
+      ", no \\_S5";
+    "\n         reset ";
+    if (Bt(&acpi.fadt_flags,ACPI_FADTf_RESET_REG))
+      "%s 0x%X=0x%02X",AcpiSpaceName(acpi.reset_space),
+	    acpi.reset_addr,acpi.reset_val;
+    else
+      "register not supported";
+    ", boot flags 0x%X",acpi.boot_arch;
+    if (Bt(&acpi.boot_arch,ACPI_BOOTf_8042))
+      " (8042)";
+    if (Bt(&acpi.fadt_flags,ACPI_FADTf_HW_REDUCED))
+      ", HW-reduced";
+    '\n';
+  }
+  if (acpi.madt)
+    "  MADT   local APIC 0x%X, %d CPUs, %d I/O APICs (first at 0x%X)\n",
+	  acpi.lapic_base,acpi.cpu_cnt,acpi.ioapic_cnt,acpi.ioapic_base;
+  if (acpi.mcfg)
+    "  MCFG   ECAM at 0x%X, buses %d-%d\n",
+	  pci.ecam_base,pci.ecam_bus_start,pci.ecam_bus_end;
+  if (acpi.hpet)
+    "  HPET   at 0x%X\n",acpi.hpet_base;
+}

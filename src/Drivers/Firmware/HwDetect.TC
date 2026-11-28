@@ -1,0 +1,173 @@
+//Hardware detection at boot (x86): CPU, firmware, ACPI, SMBIOS, RAM,
+//PCI and the machine profile. $LK,"KMain",A="MN:KMain"$ calls $LK,"HwDetect",A="MN:HwDetect"$() before the timers
+//are set up; $LK,"HwRep",A="MN:HwRep"$() prints what it found.
+
+CHwInfo hw_info;
+
+extern CMachine *MachineDetect();
+
+U0 CpuDetect()
+{//CPUID: vendor, family/model/stepping, name.
+  CRAXRBCRCXRDX r;
+  I64 i,eax;
+  U8 *name;
+  CPUId(0,&r);
+  hw_info.cpu_max_leaf=r.rax.u32[0];
+  MemCpy(hw_info.cpu_vendor,&r.rbx,4);
+  MemCpy(hw_info.cpu_vendor+4,&r.rdx,4);
+  MemCpy(hw_info.cpu_vendor+8,&r.rcx,4);
+  hw_info.cpu_vendor[12]=0;
+  if (hw_info.cpu_max_leaf>=1) {
+    CPUId(1,&r);
+    eax=r.rax.u32[0];
+    hw_info.cpu_stepping=eax&0xF;
+    hw_info.cpu_model=eax>>4&0xF;
+    hw_info.cpu_family=eax>>8&0xF;
+    if (hw_info.cpu_family==0xF)
+      hw_info.cpu_family+=eax>>20&0xFF;
+    if (hw_info.cpu_family==6 || hw_info.cpu_family>=0xF)
+      hw_info.cpu_model+=(eax>>16&0xF)<<4;
+    hw_info.cpu_features_ecx=r.rcx.u32[0];
+    hw_info.cpu_features_edx=r.rdx.u32[0];
+  }
+  CPUId(0x80000000,&r);
+  hw_info.cpu_max_ext_leaf=r.rax.u32[0];
+  hw_info.cpu_name[0]=0;
+  if (hw_info.cpu_max_ext_leaf>=0x80000004) {
+    for (i=0;i<3;i++) {
+      CPUId(0x80000002+i,&r);
+      MemCpy(hw_info.cpu_name+i*16,&r.rax,4);
+      MemCpy(hw_info.cpu_name+i*16+4,&r.rbx,4);
+      MemCpy(hw_info.cpu_name+i*16+8,&r.rcx,4);
+      MemCpy(hw_info.cpu_name+i*16+12,&r.rdx,4);
+    }
+    hw_info.cpu_name[48]=0;
+    name=hw_info.cpu_name;
+    while (*name==CH_SPACE)
+      name++;
+    if (name!=hw_info.cpu_name)
+      StrCpy(hw_info.cpu_name,name);
+  }
+}
+
+Bool I8042Present()
+{//The FADT says so (ACPI 2+), or the controller's status port answers.
+  if (acpi.fadt && acpi.fadt_rev>=3 && acpi.boot_arch)
+    return Bt(&acpi.boot_arch,ACPI_BOOTf_8042);
+  return InU8(0x64)!=0xFF;
+}
+
+public U0 HwDetect()
+{//Find out what this machine is. Runs once at boot, before $LK,"TimersInit",A="MN:TimersInit"$.
+  hw_info.fw_type=sys_fw_type;
+  CpuDetect;
+  hw_info.ram_total=BIOSTotalMem;
+  AcpiInit;
+  SmbiosInit;
+  PciInit;
+  hw_info.i8042=I8042Present;
+  hw_info.mach=MachineDetect;
+  if (hw_info.mach && hw_info.mach->quirks)
+    (*hw_info.mach->quirks)(hw_info.mach);
+  hw_info.detected=TRUE;
+}
+
+U0 HwStrPrint(U8 *a,U8 *b=NULL,U8 *c=NULL)
+{//Print the strings that exist, separated by spaces.
+  Bool first=TRUE;
+  if (a) {
+    "%s",a;
+    first=FALSE;
+  }
+  if (b) {
+    if (!first) ' ';
+    "%s",b;
+    first=FALSE;
+  }
+  if (c) {
+    if (!first) ' ';
+    "%s",c;
+    first=FALSE;
+  }
+  if (first)
+    "unknown";
+}
+
+U0 HwLbl(U8 *st)
+{//Start a report line: a label in a 9-column field.
+  "$$PURPLE$$%-9s$$FG$$",st;
+}
+
+public U0 HwRep()
+{//Report the machine: what $LK,"HwDetect",A="MN:HwDetect"$() found at boot.
+  U8 *st,*indent="\n         ";
+  HwLbl("Machine");
+  HwStrPrint(smbios.sys_vendor,smbios.sys_product,smbios.sys_ver);
+  if (st=SmbiosChassisName(smbios.chassis_type))
+    " (%s)",st;
+  if (hw_info.mach)
+    "%sprofile: %s",indent,hw_info.mach->name;
+  '\n';
+  HwLbl("Board");
+  HwStrPrint(smbios.board_vendor,smbios.board_product,smbios.board_ver);
+  '\n';
+  HwLbl("Firmware");
+  if (hw_info.fw_type==FW_UEFI)
+    "UEFI";
+  else
+    "BIOS";
+  if (smbios.bios_vendor || smbios.bios_ver) {
+    ": ";
+    HwStrPrint(smbios.bios_vendor,smbios.bios_ver,smbios.bios_date);
+  }
+  if (smbios.ep)
+    "%sSMBIOS %d.%d, %d structures at 0x%X",indent,
+	  smbios.ver_major,smbios.ver_minor,smbios.struct_cnt,smbios.tbl_phys;
+  else
+    "%sno SMBIOS",indent;
+  '\n';
+  HwLbl("CPU");
+  if (*hw_info.cpu_name)
+    "%s%s",hw_info.cpu_name,indent;
+  "%s family %d model %d stepping %d",
+	hw_info.cpu_vendor,hw_info.cpu_family,hw_info.cpu_model,
+	hw_info.cpu_stepping;
+  if (cnts.time_stamp_freq)
+    ", TSC %d MHz",cnts.time_stamp_freq/1000000;
+  "%s%d cores running",indent,mp_cnt;
+  if (acpi.cpu_cnt)
+    ", %d in the ACPI MADT",acpi.cpu_cnt;
+  '\n';
+  HwLbl("RAM");
+  "%d MiB usable",hw_info.ram_total>>20;
+  if (smbios.mem_installed)
+    ", %d MiB installed in %d slots",
+	  smbios.mem_installed>>20,smbios.mem_dev_cnt;
+  '\n';
+  HwLbl("Display");
+  if (Bt(&sys_run_level,RLf_VBE))
+    "%dx%d framebuffer at 0x%X",vbe.width,vbe.height,vbe.fb_phys;
+  else
+    "80x25 VGA text mode";
+  '\n';
+  HwLbl("Timers");
+  "PIT %d Hz",JIFFY_FREQ;
+  if (cnts.HPET_freq)
+    ", HPET %d MHz",cnts.HPET_freq/1000000;
+  '\n';
+  HwLbl("Input");
+  if (hw_info.i8042)
+    "8042 PS/2 controller\n";
+  else
+    "no 8042 PS/2 controller\n";
+  HwLbl("PCI");
+  "%d functions on %d buses, config through ",pci.cnt,pci.bus_cnt;
+  switch (pci.mech) {
+    case PCIM_ECAM: "ECAM at 0x%X\n",pci.ecam_base; break;
+    case PCIM_CF8:  "ports 0xCF8/0xCFC\n"; break;
+    default:	    "nothing (no PCI)\n";
+  }
+  AcpiRep;
+  "More: $$GREEN$$PciRep;$$FG$$ $$GREEN$$DrvrRep;$$FG$$ "
+	"$$GREEN$$MachineRep;$$FG$$\n";
+}

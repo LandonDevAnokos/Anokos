@@ -6,7 +6,7 @@
 //$LK,"IntEntrySet",A="MN:IntEntrySet"$(). Handlers are ordinary TerryC functions (not interrupt
 //functions); they run with IRQs masked and needn't acknowledge anything.
 //
-//Interrupt controllers:
+//Interrupt controllers ($LK,"IntCtrl",A="FI:::/Drivers/Arm64/IntCtrl.TC"$):
 //  GICv2		QEMU virt, Raspberry Pi 4 and 5 (GIC-400)
 //  BCM2836 local	Raspberry Pi 3 (per-core timer interrupts)
 //IRQ numbers are GIC numbers: 0-15 SGIs, 16-31 per-core (the generic
@@ -15,74 +15,10 @@
 #define ARM_IRQS_NUM		1020
 #define ARM_IRQ_TIMER		30	//Non-secure physical generic timer
 
-#define GICD_CTLR		0x000
-#define GICD_TYPER		0x004
-#define GICD_ISENABLER		0x100
-#define GICD_ICENABLER		0x180
-#define GICD_ICPENDR		0x280
-#define GICD_IPRIORITYR		0x400
-#define GICD_ITARGETSR		0x800
-#define GICC_CTLR		0x000
-#define GICC_PMR		0x004
-#define GICC_BPR		0x008
-#define GICC_IAR		0x00C
-#define GICC_EOIR		0x010
-
-#define LOCAL_TIMER_CTL0	0x40	//BCM2836: core 0 timer IRQ enables
-#define LOCAL_IRQ_SRC0		0x60	//BCM2836: core 0 IRQ source
-
 extern U0 IntCore0TimerHndlr(CTask *);
 
 U8 *arm_irq_hndlrs[ARM_IRQS_NUM]; //Handler addresses, see IntEntrySet
 I64 arm_irq_cnt,arm_irq_spurious,arm_timer_interval,arm_timer_cval;
-
-U32 *ArmGicd(I64 offset)
-{
-  return arm_board.gicd_base+offset;
-}
-
-U32 *ArmGicc(I64 offset)
-{
-  return arm_board.gicc_base+offset;
-}
-
-U0 ArmGicInit()
-{//GICv2: everything off, all to CPU 0, middle priority, then on.
-  I64 i,lines;
-  *ArmGicd(GICD_CTLR)=0;
-  lines=((*ArmGicd(GICD_TYPER)&0x1F)+1)*32;
-  for (i=0;i<lines;i+=32) {
-    *ArmGicd(GICD_ICENABLER+i/8)=0xFFFFFFFF;
-    *ArmGicd(GICD_ICPENDR+i/8)=0xFFFFFFFF;
-  }
-  for (i=0;i<lines;i+=4) {
-    *ArmGicd(GICD_IPRIORITYR+i)=0xA0A0A0A0;
-    if (i>=32)
-      *ArmGicd(GICD_ITARGETSR+i)=0x01010101;
-  }
-  *ArmGicd(GICD_CTLR)=1;
-  *ArmGicc(GICC_PMR)=0xF0;
-  *ArmGicc(GICC_BPR)=0;
-  *ArmGicc(GICC_CTLR)=1;
-}
-
-U0 ArmIrqEnable(I64 irq,Bool val=TRUE)
-{//Unmask or mask an IRQ at the interrupt controller.
-  U32 *reg;
-  if (arm_board.gicd_base) {
-    if (val)
-      reg=ArmGicd(GICD_ISENABLER+(irq>>5)*4);
-    else
-      reg=ArmGicd(GICD_ICENABLER+(irq>>5)*4);
-    *reg=1<<(irq&31);
-  } else if (arm_board.local_intc && irq==ARM_IRQ_TIMER) {
-    reg=arm_board.local_intc+LOCAL_TIMER_CTL0;
-    if (val)
-      *reg=*reg|2;	//nCNTPNSIRQ
-    else
-      *reg=*reg&~2;
-  }
-}
 
 U0 ArmIrqDispatch(I64 irq)
 {
@@ -93,24 +29,7 @@ U0 ArmIrqDispatch(I64 irq)
     arm_irq_spurious++;
 }
 
-U0 ArmIrq()
-{//Called from $LK,"ARM64_IRQ",A="FF:::/Kernel/Arm64/KStart.TC,ARM64_IRQ"$ with IRQs masked.
-  U32 iar;
-  if (arm_board.gicc_base) {
-    while (TRUE) {
-      iar=*ArmGicc(GICC_IAR);
-      if (iar&0x3FF>=1020)
-	break;
-      ArmIrqDispatch(iar&0x3FF);
-      *ArmGicc(GICC_EOIR)=iar;
-    }
-  } else if (arm_board.local_intc) {
-    if (*(arm_board.local_intc+LOCAL_IRQ_SRC0)(U32 *)&2)
-      ArmIrqDispatch(ARM_IRQ_TIMER);
-    else
-      arm_irq_spurious++;
-  }
-}
+#include "/Drivers/Arm64/IntCtrl" //ArmGicInit, ArmIrqEnable, ArmIrq
 
 U0 ArmTimerIrq()
 {//The generic timer at JIFFY_FREQ: what x86 IRQ_TIMER does.

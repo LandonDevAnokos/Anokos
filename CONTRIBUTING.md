@@ -33,9 +33,9 @@ the TerryC rename (milestone 1) will touch most files in `src/`.
 
 See [BUILDING.md](BUILDING.md). In short:
 
-- Changes outside `src/Kernel/` and `src/Compiler/` are compiled at boot, so
+- Changes outside `src/Kernel/`, `src/Drivers/` and `src/Compiler/` are compiled at boot, so
   `python tools/anokos_build.py iso` followed by `python tools/anokos_build.py run` is enough.
-- If you change `src/Kernel/`, rebuild the kernel with
+- If you change `src/Kernel/` or `src/Drivers/`, rebuild the kernel with
   `python tools/anokos_build.py all --update-src` and commit the regenerated
   `src/0000Boot/0000Kernel.BIN.C` and `src/Kernel/Kernel.MAP` along with your source change.
 - After changing source files, run `python tools/codemap.py` and commit the updated
