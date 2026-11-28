@@ -186,11 +186,47 @@ U8 *UsbDmaAlloc(I64 size,I64 align=4096)
   return CAllocAligned(size,align,adam_task->code_heap);
 }
 
+I64 *HwPtNext(I64 *e)
+{//The page table an entry points to; a new empty one if not present.
+  I64 *t;
+  if (!(*e&1)) {
+    t=CAllocAligned(4096,4096,adam_task->code_heap);
+    *e=t(I64)|7;
+  }
+  return *e&0x000FFFFFFFFFF000;
+}
+
 public U8 *HwMmioPtr(I64 phys,I64 size=0x1000)
-{//Uncached CPU address of device registers below 4 GiB, NULL if none.
-  if (0<phys && phys+size<=0x100000000 && dev.uncached_alias)
-    return dev.uncached_alias+phys;
-  return NULL;
+{//Uncached CPU address of device registers, NULL if they can't be reached.
+//Below 4 GiB: the uncached alias. In the identity map above that: the
+//same address, its 2 MiB pages made uncached. Past the mapped space (64-bit
+//BARs that UEFI put high): mapped at the same address with new tables.
+  I64 a,*pml3,*pml2,*pte;
+  if (phys<=0 || size<=0)
+    return NULL;
+  if (phys+size<=0x100000000) {
+    if (dev.uncached_alias)
+      return dev.uncached_alias+phys;
+    return NULL;
+  }
+  if (phys>=0x1000000000000)
+    return NULL;
+  for (a=phys&~0x1FFFFF;a<phys+size;a+=0x200000) {
+    if (a+0x200000<=mem_physical_space) {
+      pte=MemPageTable(a);
+      *pte|=0x10; //Cache disable
+    } else if (a>=mem_mapped_space) {
+      pml3=HwPtNext(*MEM_PML4(U64 *)+(a>>39&511)*8);
+      if (pml3[a>>30&511]&0x80) //A 1 GiB page: not made by Anokos
+	return NULL;
+      pml2=HwPtNext(&pml3[a>>30&511]);
+      pml2[a>>21&511]=a|0x197;
+    } else //Inside the uncached alias's virtual range
+      return NULL;
+    InvlPg(a);
+  }
+  DrvrLog("MMIO 0x%X (%d bytes) mapped at its own address\n",phys,size);
+  return phys;
 }
 
 U0 MmioW64(U8 *p,I64 v)

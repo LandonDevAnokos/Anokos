@@ -74,9 +74,9 @@ U0 MachChromebook3180Reg()
   MachNeedAdd(m,"Touchpad (Elan on I2C)","i2c-hid",
 	0,0,0,"ELAN0000",
 	"Elan protocol, or HID over I2C (PNP0C50); polled. I2cRep");
-  MachNeedAdd(m,"Display (UEFI GOP framebuffer)","gop-fb",
+  MachNeedAdd(m,"Display (UEFI GOP framebuffer)","vbe-fb",
 	DMK_PCI_CLASS,0x030000,0xFF0000,NULL,
-	"Stage 4 takes the GOP framebuffer; Intel HD 400 is 8086:22B1");
+	"The GOP framebuffer, through vbe-fb; Intel HD 400 is 8086:22B1");
   MachNeedAdd(m,"ACPI power off and reset","acpi-pm",0,0,0,"ACPI-PM",
 	"FADT PM1a/PM1b with \\_S5; reset register");
   MachNeedAdd(m,"Chrome EC (battery, lid, backlight)",NULL,

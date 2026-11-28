@@ -155,8 +155,9 @@ public U0 DrvrsInit()
 public U0 DrvrsLateInit()
 {//KMain calls it once the drives, the keyboard and tasks work: drivers
 //that need those start here (USB devices, the eMMC's drives, I2C input).
+  MmcStart;		//Storage/Sdhci: drive letters for eMMC/SD partitions (first: the
+		//internal disk gets C:)
   UsbStart;		//Usb/UsbCore
-  MmcStart;		//Storage/Sdhci: drive letters for eMMC/SD partitions
   DrvrsBind;		//Again: I2C devices whose bus came later
   I2cInStart;		//Input/I2cHid: poll the touchpads
 }
