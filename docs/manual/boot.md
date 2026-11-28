@@ -13,9 +13,12 @@ no ELF and no linker. A tiny boot loader copies the file to physical address `BO
 (`0x7C00`) and jumps to it in 16-bit real mode. From there the kernel does everything itself:
 
 ```
-BIOS -> boot block (BootHD / BootDVD / BootMHD)
+BIOS -> boot block (BootDVD / BootDisk / BootHD / BootMHD)
      -> Kernel.BIN.C at 0x7C00, real mode
 KStart16.TC   VBE mode, E801/E820 memory maps, PCI BIOS bus count, A20, GDT, CR0.PE
+                 UEFI -> BOOTX64.EFI (BootEFI): RAM disk, GOP, memory map
+                      -> Kernel.BIN.C at 0x7C00, CORE0_64BIT_INIT in KStart64.TC:
+                         boot GDT, leave long mode
 KStart32.TC   patch absolute addresses, build page tables, first code BlkPool
 KStart64.TC   long mode, boot CPU struct, Adam's heap and task, jump to KMain
 KMain.TC      KMain(): pools, globals, display, hardware detection, timers,
@@ -64,9 +67,11 @@ nothing more than a start block and a count.
 
 ## Boot loaders
 
-The loaders are in
+TempleOS's loaders are in
 [src/Anokos/Opt/Boot/](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/Opt/Boot/).
-Each first copies itself high, just below `BOOT_RAM_LIMIT` (`0x97000`), so it is not overwritten
+The loaders for disks, USB drives and UEFI are in [src/Boot/](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Boot/); see
+[Booting from a disk, USB drive or UEFI](#booting-from-a-disk-usb-drive-or-uefi).
+Each of TempleOS's first copies itself high, just below `BOOT_RAM_LIMIT` (`0x97000`), so it is not overwritten
 while it loads the kernel at `0x7C00`. Each ends with a hand-coded far jump to
 `BOOT_RAM_BASE:0000` and passes the boot source in `EAX` (`BOOT_SRC_HARDDRV`, `BOOT_SRC_DVD`,
 `BOOT_SRC_RAM`) and a block number in `EBX`.
@@ -81,17 +86,160 @@ while it loads the kernel at `0x7C00`. Each ends with a hand-coded far jump to
 | `BootMHD.TC`, `BootMHD2.TC`, `BootMHDIns.TC` | Master boot record and its second stage, for choosing a partition |
 | `BootRAM.TC` | `BootRAM` soft-reboots into a new kernel file without a hardware reset |
 
-The project's build does not run `DskISORedSea`. `tools/build_iso.py` takes the first 88 blocks
-(ISO descriptors, El Torito catalog and the stage-1 loader) from the reference TempleOS ISO,
-patches the stage-1 loader for the new layout, and writes the prebuilt kernel
-`src/0000Boot/0000Kernel.BIN.C` into the image. See [Building](build.md).
+The project's build does not run `DskISORedSea`. `tools/build_iso.py` takes the ISO descriptors
+and the stage-1 loader from the reference TempleOS ISO, patches the stage-1 loader for the new
+layout, writes its own El Torito catalog, MBR and EFI system partition, and writes the prebuilt
+kernel `src/0000Boot/0000Kernel.BIN.C` into the image. See [Building](build.md).
 
 `BootRAM` is different: it reads the new kernel into memory, copies the boot variables from the
 running kernel's `CKernel` area into it, copies the small `SYS_RAM_REBOOT` routine (end of
 `KStart64.TC`) to a heap block above 1 MiB, copies the new image over the old one, and calls
 the routine. It turns paging and long mode off and
 jumps to `CORE0_32BIT_INIT`, so a soft reboot skips the 16-bit stage and reuses the BIOS data
-gathered at the first boot.
+gathered at the first boot. The boot information (framebuffer, RAM disk, firmware) is in
+`CKernel`, so it is kept too.
+
+## Booting from a disk, USB drive or UEFI
+
+The build writes one hybrid image, `build/Anokos.ISO` (`build/Anokos.img` is the same bytes), that
+boots four ways: BIOS from CD, BIOS from a disk or USB drive, UEFI from CD and UEFI from a disk or
+USB drive. Only the first uses Anokos's own disk driver. Anokos has no USB, AHCI, NVMe or eMMC
+driver yet, so the other three loaders read the system into memory with the firmware's disk
+services and Anokos mounts it as a RAM disk. The kernel never needs a driver for the device it
+booted from.
+
+### The image
+
+`tools/build_iso.py` writes it, in 512-byte blocks
+([Boot.TH](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Boot/Boot.TH)):
+
+| Blocks | What |
+| --- | --- |
+| 0 | MBR: BootDisk stage 1 and the partition table (1: EFI system partition, type `0xEF`; 2: RedSea, type `0x88`, active) |
+| 1 to 63 | BootDisk stage 2. Its first bytes are the `CBootDiskDesc`: kernel block and size, RAM disk size, RedSea offset |
+| 64 to 79 | ISO9660 volume descriptors (primary, El Torito boot record, supplementary with the "Anokos RedSea" publisher, terminator) |
+| 80 to 83 | El Torito boot catalog: the BIOS entry (BootDVD) and an EFI section whose entry is the EFI system partition |
+| 84 to 87 | BootDVD, the CD stage 1 |
+| 88 to end of RedSea | The RedSea file system with every file of `src/` (about 30 MB) and 4 MiB free |
+| next 1 MiB boundary, 4 MiB | FAT16 EFI system partition with `/EFI/BOOT/BOOTX64.EFI` |
+
+The ISO system area (the first 32 KiB) is free for the MBR and stage 2, so the CD descriptors and
+the disk partition table don't get in each other's way. A CD-ROM firmware reads the El Torito
+catalog; a disk firmware reads the MBR. UEFI firmware may use either on a USB drive: both lead to
+the same FAT partition.
+
+### The RAM disk
+
+The RAM disk is image blocks 0 up to the end of the RedSea file system, loaded at or above
+`BOOT_RAMDSK_MIN_ADDR` (16 MiB). Because it starts at block 0, the RedSea file system sits at
+block 88 in it, as on the CD. The loader writes its address and size into the kernel's
+`CKernel` (`ramdsk_base`, `ramdsk_size`); the kernel reads them as `sys_boot_ramdsk_base` and
+`sys_boot_ramdsk_size`, and in `KMain`:
+
+1. `BootRAMDskReserve`, before `BlkPoolsInit`, marks the RAM disk reserved in the E820 map, so
+   no heap gets it. `BlkPoolsInit` only uses usable (type 1) E820 ranges.
+2. `GetBaseUnit` doesn't look for a boot CD (and doesn't ask for I/O ports) when there's a RAM
+   disk.
+3. `BootRAMDskMount`, after `BlkDevsInitAll`, removes the CD drive that wasn't probed, mounts the
+   RAM disk as `A:` (`BDT_RAM`, `drv_offset` 88, the RAM disk driver in
+   [RAMDsk.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Storage/RAMDsk.TC)) and makes it the boot drive, so
+   `DskChg(':')`, `/Compiler` and `~/` all come from it.
+
+The drive is writable, but writes stay in memory.
+
+### BIOS, disk or USB drive
+
+[BootDisk.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Boot/BootDisk.TC) is TerryC 16-bit assembly, compiled by terryc
+when the image is built:
+
+1. The BIOS loads the MBR to `0x7C00`. It normalizes `CS` to `0x07C0`, sets a stack at
+   `0x9000:6000`, and reads stage 2 (`INT 0x13` AH=0x42) to `0x9000:0200`.
+2. Stage 2 checks for a 64-bit CPU and enables A20.
+3. It reads the RAM disk 32 KiB at a time to a buffer at `0x80000` and copies each chunk above
+   16 MiB in unreal mode (load `DS`/`ES` with a 4 GiB limit in protected mode, return to real
+   mode, `REP MOVSD` with 32-bit addresses). It prints a dot per MiB.
+4. It reads the kernel the same way to `BOOT_RAM_BASE`, writes `ramdsk_base` and `ramdsk_size`
+   into its `CKernel`, clears the upper halves of the registers (the VirtualBox VGA BIOS, which
+   `KStart16` calls, uses 32-bit offsets) and jumps to `07C0:0000` with `EAX=BOOT_SRC_HARDDRV`.
+
+From there the boot is the normal BIOS one (`KStart16`).
+
+### UEFI, CD or disk
+
+[BootEFI.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Boot/BootEFI.TC) is TerryC and x86-64 assembly. terryc compiles
+`BootEFI.PRJ` into an ordinary BIN module and
+[tools/mkefi.py](https://github.com/LandonDevAnokos/Anokos/blob/main/tools/mkefi.py) puts the whole BIN file into the `.text` section of
+a PE32+ EFI application, with the entry point at the exported label `EFI_ENTRY`.
+
+1. **Relocation.** TerryC code uses 32-bit absolute addresses, which a PE loader can't fix up if
+   it puts the image above 4 GiB. `EFI_ENTRY` is position-independent: it allocates pages below
+   2 GiB (`AllocatePages`, `AllocateMaxAddress`), copies the BIN file there, adds the new base to
+   every address in the module's patch table (as `KStart32` does for the kernel) and calls
+   `EfiMain`. The PE has an empty `.reloc` section so the firmware may load it anywhere.
+2. **Calls.** `EfiCall(fn,a1..a6)` turns TerryC's stack arguments into the Microsoft x64
+   convention: `RCX`, `RDX`, `R8`, `R9`, then the stack above 32 bytes of shadow space, `RSP`
+   16-byte aligned, and it saves `RSI`, `RDI`, `R10`, `R11`, which TerryC callees must keep and
+   UEFI may change.
+3. **Boot disk.** The loaded image's device handle is the EFI system partition (or the El Torito
+   image). Its device path minus the last (media) node, given to `LocateDevicePath`, is the whole
+   disk's Block I/O. A block size of 2048 means a CD. If that fails, the loader looks for a disk
+   whose block 1 holds the `CBootDiskDesc`.
+4. **RAM disk.** It reads the RAM disk with `ReadBlocks` in 4 MiB pieces into pages it allocates
+   (`AllocateAddress`) in free memory at or above 16 MiB.
+5. **Display.** It picks a GOP mode like `VBE_SET_MODE` does: the monitor's native size from the
+   EDID (EDID Active or Discovered protocol), otherwise the largest mode up to 1920x1080, with
+   32-bit pixels in VBE order (`PixelBlueGreenRedReserved8BitPerColor`, or an equal bit mask), and
+   fills a `CVbeBootInfo` (`mode` is the GOP mode number). The kernel's `SysGrInit` and the
+   `vbe-fb` driver then work as with VBE.
+6. **Firmware tables.** The ACPI 2.0 (else 1.0) RSDP and the SMBIOS (else SMBIOS 3) entry point
+   come from the configuration table.
+7. **Exit.** `GetMemoryMap` and `ExitBootServices` (retried if the map changed). From here there
+   are no firmware services; messages go to COM1 only.
+8. **Memory map.** UEFI descriptors become E820 entries, sorted and merged: loader, boot-services
+   and conventional memory are usable (1), ACPI reclaim 3, ACPI NVS 4, unusable 5, persistent 7,
+   runtime services and the rest reserved (2); memory-mapped I/O is left out. `MEM_E801` gets the
+   usable run from 1 MiB (up to 16 MiB), which `KStart32` gives to the first code pool, and
+   `mem_physical_space` covers at least 4 GiB and the framebuffer.
+9. **Kernel.** It copies the kernel from the RAM disk to `BOOT_RAM_BASE`, fills in its `CKernel`
+   (`boot_src` = `BOOT_SRC_DVD` or `BOOT_SRC_HARDDRV`, `sys_run_level` = `RLF_VBE` with a
+   framebuffer, the memory maps, `sys_vbe_info`, the RAM disk, the RSDP and SMBIOS addresses,
+   `boot_firmware` = `BOOT_FW_UEFI`) and jumps to `CORE0_64BIT_INIT`, whose offset is in
+   `CKernel.boot_entry64`.
+
+Low memory: the kernel goes at `BOOT_RAM_BASE`, its boot stack ends at `BOOT_RAM_LIMIT` and the
+other cores start at `MP_VECT_ADDR` (`0x97000`), so the loader allocates `0x1000`-`0x98000` early,
+and after `ExitBootServices` warns on COM1 if any of it, or 1-4 MiB, isn't free memory.
+
+### The 64-bit kernel entry
+
+`CORE0_64BIT_INIT` (in [KStart64.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KStart64.TC)) runs in long mode on
+the firmware's identity-mapped page tables. The kernel isn't relocated yet, so it finds its base
+with `CALL`/`POP` and addresses its data relative to it. It does what the end of `KStart16`
+does: sets `MEM_BOOT_BASE` and `SYS_BOOT_PATCH_TABLE_BASE`, adds the base to the boot GDT
+entries and loads the kernel's GDT. If the firmware left the local APIC in x2APIC mode it turns
+it back to xAPIC. Then it leaves long mode the way `SYS_RAM_REBOOT` does: `IRETQ` to the 32-bit
+code segment, paging off, `EFER` and `CR4` cleared, and on to `CORE0_32BIT_INIT`, which relocates
+the kernel, builds Anokos's page tables and enters long mode again. From there UEFI and BIOS
+boots are the same.
+
+### Boot information
+
+The boot information is part of `CKernel`, after the GDT, so a loader can fill it in at a fixed
+offset and `BootRAM` copies it to the new kernel:
+
+| `CKernel` field | Label, TerryC name | Set by |
+| --- | --- | --- |
+| `sys_vbe_info` | `SYS_VBE_INFO`, `sys_vbe_info` | `KStart16` (VBE) or BootEFI (GOP) |
+| `ramdsk_base`, `ramdsk_size` | `SYS_BOOT_RAMDSK_BASE`, `sys_boot_ramdsk_base`; `..._SIZE` | BootDisk, BootEFI |
+| `acpi_rsdp`, `smbios_entry` | `SYS_BOOT_ACPI_RSDP`, `SYS_BOOT_SMBIOS` | BootEFI |
+| `boot_firmware` | `SYS_BOOT_FIRMWARE`, `sys_boot_firmware` | `BOOT_FW_BIOS` in the file, BootEFI writes `BOOT_FW_UEFI` |
+| `boot_entry64` | `SYS_BOOT_ENTRY64` | the compiler: offset of `CORE0_64BIT_INIT` |
+
+`KMain`'s `BootFwHooksSet` hands the firmware type, RSDP and SMBIOS entry point to the drivers'
+hooks (`sys_fw_type`, `sys_acpi_rsdp`, `sys_smbios_ep` in
+[FwHooks.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Firmware/FwHooks.TC)) before `HwDetect`; with a BIOS the
+drivers find the tables by scanning low memory. `BootInfoRep;` prints how the machine booted, and
+`HwRep;` shows the firmware type.
 
 ## KStart16: real mode
 
@@ -169,6 +317,9 @@ exist before any heap does: the boot `CCPU`, Adam's `CTask`, the first `CBlkPool
    the stack pointer moves to Adam's stack.
 4. `JMP I32 &KMain`.
 
+`KStart64.TC` also holds `CORE0_64BIT_INIT`, the UEFI entry point (see
+[The 64-bit kernel entry](#the-64-bit-kernel-entry)), and `SYS_RAM_REBOOT` for `BootRAM`.
+
 ## KMain step by step
 
 `KMain` in
@@ -178,9 +329,11 @@ ordinary TerryC, running as Adam on CPU 0.
 | Step | What it does |
 | --- | --- |
 | `adam_task=Fs` | Remembers Adam |
+| `BootRAMDskReserve` | Takes the boot RAM disk, if any, out of the usable E820 memory |
 | `BlkPoolsInit` | Gives the rest of RAM to the code and data block pools, sets `RLf_FULL_HEAPS` ([Memory](memory.md#block-pools)) |
 | `SysGlblsInit` | Cache line width, bit tables, `ext` table, `KeyDevInit`, disk cache, `pow10_I64`, progress bars, `dev.mem64_ptr`, fault handler stubs |
 | `Mem32DevInit`, `UncachedAliasAlloc` | Device address bookkeeping and the uncached alias of the low 4 GiB |
+| `BootFwHooksSet` | Gives the firmware type and the UEFI loader's RSDP and SMBIOS addresses to the drivers |
 | `LoadKernel` | Registers the kernel's exported symbols in Adam's hash table (`LoadPass1` with `LDF_NO_ABSS`, since the addresses are already patched) |
 | `SysGrInit` | Fills `vbe` from `sys_vbe_info` and clears the screen, or sets up the 80x25 text console; sets `text.cols`/`text.rows` |
 | Task name, `TaskDerivedValsUpdate` | Names Adam "Adam Task CPU00" |
@@ -193,7 +346,8 @@ ordinary TerryC, running as Adam on CPU 0.
 | `IntsInit`, `IntInit2` | Programs the 8259 PICs, turns interrupts on, installs the fault, timer and IPI handlers, sets `RLf_INTERRUPTS` ([Interrupts](interrupts.md)) |
 | `TimeCal` | Calibrates the time-stamp counter |
 | `DrvrsInit` | Registers the drivers, lists the devices and binds them; prints the device count and the machine |
-| `BlkDevsInitAll`, `DskChg(':')` | Finds and mounts drives, changes to the boot drive, sets the home directory, sets `RLf_BLKDEV` ([I/O](io.md)) |
+| `BootInfoRep` | Prints the firmware, the boot device and the RAM disk |
+| `BlkDevsInitAll`, `BootRAMDskMount`, `DskChg(':')` | Finds and mounts drives, changes to the boot drive, sets the home directory, sets `RLf_BLKDEV` ([I/O](io.md)) |
 | `Core0StartMP` | Unless built with `CFG_NO_MP`: wakes the other cores, sets `RLf_MP` ([Multicore](multicore.md)) |
 | `KbdMsInit`, `MsInit`, `KbdInit` | PS/2 keyboard and mouse; `Spawn(&MsHardDrvrInstall)` |
 | `Load("Compiler")` | Loads `/Compiler/Compiler.BIN` and links it to the kernel, sets `RLf_COMPILER` ([Compiler](compiler.md)) |
