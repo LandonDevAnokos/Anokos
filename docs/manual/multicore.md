@@ -126,9 +126,13 @@ All of this is in `MultiProc.TC` and uses the job queues described in
   target core's Seth task, which calls `fp(data)`. If the queue was empty and the Seth task was
   waiting, it also sends `I_WAKE` to that core so a halted core wakes up. With `flags=0` the job
   is kept, and `JobResGet(job)` waits for it and returns the function's result.
-- `Spawn(fp,data,name,target_cpu)` with `target_cpu>=0` calls `SpawnQue`, which queues a
-  `JOBT_SPAWN_TASK`. The target's Seth task calls `Spawn` locally, so the new task lands in that
-  core's ring, and `SpawnQue` yields until it's done and returns the new `CTask`.
+- `Spawn(fp,data,name,target_cpu)` with `target_cpu>=0` and not the caller's own core calls
+  `SpawnQue`, which queues a `JOBT_SPAWN_TASK`. The target's Seth task calls `Spawn` locally, so
+  the new task lands in that core's ring, and `SpawnQue` yields until it's done and returns the
+  new `CTask`. When `target_cpu` is the caller's own core, `Spawn` makes the task directly, like
+  `target_cpu=-1`. Queueing it would wait on this core's Seth task, which never answers when it
+  is the caller: Adam during boot, or a Seth task running a job. TempleOS queued it anyway and
+  hung there. On ARM64, where Adam never serves jobs, it hung from every task.
 
 From [Examples/MultiCore/Lock.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/Examples/MultiCore/Lock.TC):
 

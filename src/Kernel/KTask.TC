@@ -266,9 +266,11 @@ CTask *Spawn(U0 (*fp_start_addr)(U8 *data),U8 *data=NULL,U8 *task_name=NULL,
 //Alloc $LK,"CTask",A="MN:CTask"$ structure from code heap so addr will be short.
   //Could be alloced off of data heap.
   CTask *task;
-  if (target_cpu>=0)
+  if (target_cpu>=0 && target_cpu!=Gs->num)
     return SpawnQue(fp_start_addr,data,task_name,target_cpu,
 	  parent,stk_size,flags);
+//A task for this core is made here, not queued: $LK,"SpawnQue",A="MN:SpawnQue"$ waits for
+  //this core's Seth task, which never answers when it is the caller (Adam at boot).
   task=CAlloc(sizeof(CTask),adam_task->code_heap);
   task->task_signature=TASK_SIGNATURE_VAL;
   if (!task_name) task_name="Unnamed Task";

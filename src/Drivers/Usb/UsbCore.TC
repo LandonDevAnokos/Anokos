@@ -295,7 +295,7 @@ public U0 UsbStart()
   if (!usb.hcs || usb.task)
     return;
   DrvrLog("USB: starting the USB task\n");
-  usb.task=Spawn(&UsbTask,NULL,"USB"); //Adam runs on core 0
+  usb.task=Spawn(&UsbTask,NULL,"USB",0);
   t0=tS;
   while (!usb.scanned && tS-t0<5.0)
     Sleep(10);
