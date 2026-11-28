@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anokos update history</title>
+<meta name="description" content="Every Anokos release, newest first: Starved Rock 1.0.0 and the milestones before it.">
+<meta property="og:title" content="Anokos update history">
+<meta property="og:description" content="Every Anokos release, newest first.">
+<meta property="og:image" content="assets/anokos-terminal.png">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+<link rel="icon" type="image/png" sizes="64x64" href="assets/favicon-64.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #000;
+    --surface: #0b0b0d;
+    --surface2: #131316;
+    --border: #232327;
+    --text: #f4f4f4;
+    --muted: #a3a3ab;
+    --faint: #6a6a72;
+    --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --max: 1080px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 76px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans);
+    font-size: 16px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+  a { color: var(--text); text-underline-offset: 3px; }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
+  code { font-family: var(--mono); font-size: 0.9em; background: var(--surface2); border: 1px solid var(--border);
+    border-radius: 5px; padding: 0.05em 0.35em; overflow-wrap: anywhere; }
+
+  header { position: sticky; top: 0; z-index: 10; background: rgba(0, 0, 0, 0.82);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
+  nav { display: flex; align-items: center; gap: 24px; height: 60px; }
+  .logo { font-family: var(--mono); font-weight: 600; font-size: 18px; text-decoration: none; letter-spacing: 0.02em;
+    display: inline-flex; align-items: center; gap: 10px; }
+  .logo img { width: 30px; height: 30px; }
+  .logo::after { content: ""; display: inline-block; width: 0.55em; height: 1em; background: var(--text);
+    margin-left: 4px; vertical-align: -0.15em; animation: blink 1.1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .navlinks { display: flex; gap: 22px; margin-left: auto; font-size: 14.5px; }
+  .navlinks a { color: var(--muted); text-decoration: none; white-space: nowrap; }
+  .navlinks a:hover, .navlinks a.on { color: var(--text); }
+
+  .hero { padding-top: 72px; padding-bottom: 40px; }
+  .eyebrow { font-family: var(--mono); font-size: 13px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+  h1 { font-family: var(--mono); font-weight: 600; font-size: clamp(32px, 5.5vw, 52px); line-height: 1.1;
+    letter-spacing: -0.01em; margin: 14px 0 18px; }
+  .lede { font-size: clamp(17px, 2.2vw, 19px); color: var(--muted); max-width: 680px; margin: 0; }
+  .jump { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+  .jump a { font-family: var(--mono); font-size: 13px; color: var(--muted); text-decoration: none;
+    border: 1px solid var(--border); border-radius: 99px; padding: 4px 12px; }
+  .jump a:hover { color: var(--text); border-color: #55555c; }
+
+  section { padding: 56px 0 72px; border-top: 1px solid var(--border); }
+  h2 { font-family: var(--mono); font-size: clamp(24px, 3.2vw, 32px); font-weight: 600; margin: 0 0 10px; }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 18px;
+    font-family: var(--mono); font-size: 13.5px; color: var(--faint); }
+  .status { font-family: var(--mono); font-size: 12px; padding: 3px 9px; border-radius: 99px;
+    border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+  .status.done { background: var(--text); color: #000; border-color: var(--text); }
+  .section-lede { color: var(--muted); max-width: 720px; margin: 0 0 32px; }
+
+  .goals { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .goals > li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 16px; align-items: start;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; }
+  .num { font-family: var(--mono); color: var(--faint); font-size: 14px; padding-top: 2px; }
+  .goals h3, .timeline h3 { margin: 0 0 6px; font-size: 16.5px; font-weight: 600; }
+  .goals ul { margin: 0; padding-left: 20px; color: var(--muted); font-size: 15px; }
+  .goals li li { margin: 4px 0; }
+  .goals li li::marker { color: var(--faint); }
+
+  .timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .timeline li { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; align-items: start;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; }
+  .timeline time { font-family: var(--mono); color: var(--faint); font-size: 13.5px; padding-top: 2px; }
+  .timeline p { margin: 0; color: var(--muted); font-size: 15px; }
+  .note { color: var(--faint); font-size: 14px; margin-top: 18px; }
+
+  footer { border-top: 1px solid var(--border); padding: 40px 0 56px; color: var(--faint); font-size: 14px; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 16px 32px; justify-content: space-between; }
+  footer a { color: var(--muted); }
+
+  @media (max-width: 760px) {
+    .navlinks a.hide-sm { display: none; }
+    .navlinks { gap: 16px; }
+    .hero { padding-top: 48px; padding-bottom: 32px; }
+    section { padding: 44px 0 56px; }
+    .goals > li { grid-template-columns: 1fr; gap: 4px; padding: 16px; }
+    .timeline li { grid-template-columns: 1fr; gap: 4px; padding: 16px; }
+  }
+  @media (max-width: 400px) {
+    .wrap { padding: 0 16px; }
+    nav { gap: 16px; }
+    .navlinks { gap: 14px; font-size: 14px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .logo::after { animation: none; } html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <nav>
+      <a class="logo" href="./"><img src="assets/favicon-64.png" alt="" width="30" height="30">Anokos</a>
+      <div class="navlinks">
+        <a class="hide-sm" href="./">Home</a>
+        <a class="on" href="history.html" aria-current="page">History</a>
+        <a href="manual/">Docs</a>
+        <a href="code-map/">Code City</a>
+        <a class="hide-sm" href="https://github.com/LandonDevAnokos/Anokos">GitHub</a>
+      </div>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <div class="eyebrow">Update history</div>
+    <h1>Anokos releases</h1>
+    <p class="lede">Every Anokos release, newest first, with what changed in each. Dates come from the
+      commit history in the <a href="https://github.com/LandonDevAnokos/Anokos">repository</a>.</p>
+    <div class="jump">
+      <a href="#starved-rock-1-0-0">Starved Rock 1.0.0</a>
+      <a href="#before-1-0">Before 1.0</a>
+    </div>
+  </div>
+
+  <section id="starved-rock-1-0-0">
+    <div class="wrap">
+      <h2>Starved Rock 1.0.0</h2>
+      <div class="meta">
+        <!-- TODO stage7: replace with the release date when v1.0.0 is tagged. -->
+        <span>2026, in development</span>
+      </div>
+      <p class="section-lede">The first major update to Anokos. The changes are grouped under the goals of the
+        <a href="https://github.com/LandonDevAnokos/Anokos/blob/main/releases/starved-rock-1.0.0.md">release plan</a>.</p>
+      <ol class="goals">
+        <li><span class="num">01</span><div>
+          <h3>Build Anokos without running Anokos</h3>
+          <ul>
+            <li>terryc, the TerryC compiler ported to Python (<code>tools/terryc</code>): DolDoc-aware lexer and
+              preprocessor, parser, optimizer, x86-64 and ARM64 back ends and assemblers, the AOT writer, and an
+              emulator for the TerryC that the kernel build runs at compile time (<code>#exe</code> blocks).</li>
+            <li>It builds the compiler, the x86-64 kernel, their MAP files and the ARM64 <code>kernel8.img</code>
+              byte for byte the same as the compiler inside Anokos. <code>tools/terryc/verify.py</code> and
+              <code>anokos_build.py selfcheck</code> check this.</li>
+            <li><code>anokos_build.py</code> uses terryc by default, on Windows, Linux and macOS.
+              <code>--compiler vm</code> still builds inside Anokos in a VM.</li>
+            <li>The QEMU tools work on Windows hosts.</li>
+            <!-- TODO stage4: check against what stage 4 delivers. -->
+            <li>Bootable USB and disk images as well as the ISO.</li>
+          </ul>
+        </div></li>
+        <li><span class="num">02</span><div>
+          <h3>Drivers in one place</h3>
+          <ul>
+            <li>Every driver is in <code>src/Drivers/</code>: storage, file systems, input, PCI, video, timers,
+              power and the ARM64 board drivers. Existing files moved byte for byte.</li>
+            <li>Timers, the real-time clocks, the RAM disk, power and the ARM64 interrupt controllers were split out
+              of the kernel into drivers.</li>
+          </ul>
+        </div></li>
+        <li><span class="num">03</span><div>
+          <h3>Boot on BIOS and UEFI, detect the hardware</h3>
+          <ul>
+            <li>PCI and PCIe enumeration through ECAM or ports 0xCF8/0xCFC, with BARs and capabilities
+              (<code>PciRep</code>).</li>
+            <li>CPU, ACPI, SMBIOS and firmware detection (<code>HwRep</code>).</li>
+            <li>A driver registry that binds drivers to PCI, legacy and ACPI devices (<code>DrvrRep</code>).</li>
+            <li>Machine profiles for a generic PC, VirtualBox, QEMU and the Dell Chromebook 3180
+              (<code>MachineRep</code>).</li>
+            <li>ACPI power off and reset (<code>PowerOff</code>, <code>Reboot</code>).</li>
+            <!-- TODO stage4: check against what stage 4 delivers. -->
+            <li>Boot on legacy BIOS or UEFI, from disc, disk or USB.</li>
+          </ul>
+        </div></li>
+        <li><span class="num">04</span><div>
+          <h3>Dell Chromebook 3180</h3>
+          <ul>
+            <!-- TODO stage5: check against what stage 5 delivers. -->
+            <li>The first fully supported device: display, keyboard, touchpad, eMMC, USB keyboards and drives,
+              power off and reboot. It boots through MrChromebox's UEFI firmware.</li>
+          </ul>
+        </div></li>
+        <li><span class="num">05</span><div>
+          <h3>A first desktop environment</h3>
+          <ul>
+            <li>Gfx, a 2D library on the framebuffer with a backend boundary for a later GPU driver
+              (<code>src/Anokos/Gfx</code>).</li>
+            <li>Wnd, a window system with overlapping windows, a mouse cursor and focus
+              (<code>src/Anokos/Wnd</code>).</li>
+            <li>The desktop, modeled on Xfce's xfdesktop: wallpaper, desktop icons, a right-click menu, a panel, a
+              window list, and Terminal and Files apps (<code>src/Anokos/Desktop</code>). Start it with
+              <code>Desktop;</code>.</li>
+            <li>The terminal draws into a render target, so each window can have its own terminal.</li>
+          </ul>
+        </div></li>
+        <li><span class="num">06</span><div>
+          <h3>TempleOS graphics and sound removed</h3>
+          <ul>
+            <li>Removed: <code>src/Anokos/Gr</code> (2D/3D drawing and sprites), the window manager, the GUI, the
+              DolDoc editor and renderer, the sound engine, Psalmody and <code>GrModels</code>, and the kernel's
+              sound, 640x480 VGA mode and graphics types.</li>
+            <li>The DolDoc document model stays: the compiler reads source through it.</li>
+            <li>Without a VBE framebuffer the terminal runs in 80x25 VGA text mode.</li>
+            <li><code>Ed</code>, <code>Man</code>, <code>E</code> and <code>Fix</code> print the source at their
+              target, <code>Type</code> prints files and <code>DocForm</code> asks for fields on the terminal.</li>
+          </ul>
+        </div></li>
+        <li><span class="num">07</span><div>
+          <h3>Bible and Tour removed</h3>
+          <ul>
+            <li><code>Misc/Bible.TXT</code> and <code>Misc/Tour</code> are gone, with the DolDoc Bible links,
+              <code>BIBLE_FILENAME</code>, and the settings, tests and docs that used them.</li>
+          </ul>
+        </div></li>
+        <li><span class="num">08</span><div>
+          <h3>Examples moved out of the OS</h3>
+          <ul>
+            <li>The programming demos moved from <code>src/Demo</code> to <code>Examples/</code> at the top of the
+              repository. They are kept for reading and are no longer part of the OS image.</li>
+          </ul>
+        </div></li>
+        <li><span class="num">09</span><div>
+          <h3>Downloads emptied</h3>
+          <ul>
+            <li><code>src/Downloads</code> is empty.</li>
+          </ul>
+        </div></li>
+        <li><span class="num">10</span><div>
+          <h3>Anokos everywhere, documentation and bug fixes</h3>
+          <ul>
+            <li>"TempleOS" is "Anokos" throughout <code>src/</code>. Terry Davis's personal writings were removed;
+              the third-party credits they held are in <code>CREDITS.md</code>.</li>
+            <li>New manual pages on <a href="manual/#drivers">drivers and hardware detection</a> and
+              <a href="manual/#desktop">the desktop</a>, and this update history page.</li>
+            <li>Compiler fixes, in both compilers: IEEE-correct F64 compares (-0.0 and NaN), <code>TEST</code> byte
+              encoding and short jumps, <code>*p++=v</code> on a non-pointer, several statements that did nothing,
+              and uninitialized heap bytes in the output.</li>
+            <li>TempleOS bugs fixed: the code heap overwrote the ACPI tables, <code>Kill(task,,TRUE)</code> broke
+              the caller, and <code>BootDVDProbe</code> leaked its sector buffer and could return garbage.</li>
+            <li>Other fixes: CMOS clocks in 12-hour mode are read correctly, the HPET is no longer enabled through
+              the LPC bridge on chipsets that don't support it, and tasks that died on core 0 are freed.</li>
+          </ul>
+        </div></li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="before-1-0">
+    <div class="wrap">
+      <h2>Before 1.0</h2>
+      <p class="section-lede">The milestones on the main branch before Starved Rock 1.0.0, oldest last.</p>
+      <ol class="timeline">
+        <li><time datetime="2026-11-26">2026-11-26</time><div>
+          <h3>Manual and AGENTS.md</h3>
+          <p>The <a href="manual/">Anokos manual</a>: 16 pages on how the kernel and OS work, with a docs page on
+            the website. <code>AGENTS.md</code> gives guidance to AI coding agents.</p></div></li>
+        <li><time datetime="2026-11-26">2026-11-26</time><div>
+          <h3>ARM64 port started</h3>
+          <p>An ARM64 back end and assembler in the compiler, and an ARM64 kernel built from the shared source:
+            boot, memory, tasks, interrupts and the timer, the framebuffer, a serial keyboard and the Anokos
+            terminal. It boots on QEMU <code>virt</code>, the Raspberry Pi 3 and the Raspberry Pi 4. The build
+            tools gained a QEMU backend.</p></div></li>
+        <li><time datetime="2026-11-26">2026-11-26</time><div>
+          <h3>Logo and AI notice</h3>
+          <p>The Anokos logo and favicons, a shorter README, and a notice that the work so far was done by an AI
+            under the maintainer's direction.</p></div></li>
+        <li><time datetime="2026-11-26">2026-11-26</time><div>
+          <h3>Debloat</h3>
+          <p>Removed the games, the God programs and several apps. <code>src/Adam</code> became
+            <code>src/Anokos</code>.</p></div></li>
+        <li><time datetime="2026-11-26">2026-11-26</time><div>
+          <h3>TerryC</h3>
+          <p>HolyC was renamed TerryC. Source files use <code>.TC</code> and <code>.TH</code>; <code>.HC</code>
+            and <code>.HH</code> files are still accepted.</p></div></li>
+        <li><time datetime="2026-11-26">2026-11-26</time><div>
+          <h3>Website and Code City</h3>
+          <p>This website, with a 3D code map that was then replaced by the zoomable
+            <a href="code-map/">Code City</a>.</p></div></li>
+        <li><time datetime="2026-11-26">2026-11-26</time><div>
+          <h3>Roadmap</h3>
+          <p><a href="https://github.com/LandonDevAnokos/Anokos/blob/main/ROADMAP.md">ROADMAP.md</a> lists the
+            planned milestones in dependency order.</p></div></li>
+        <li><time datetime="2026-11-26">2026-11-26</time><div>
+          <h3>Native-resolution terminal</h3>
+          <p>The first bootable milestone: Anokos boots straight into a full-screen terminal at the display's
+            preferred resolution, read through VBE and EDID, with no desktop. The host tools build a bootable ISO.</p></div></li>
+        <li><time datetime="2026-11-26">2026-11-26</time><div>
+          <h3>Initial import</h3>
+          <p>The source tree extracted from the TempleOS ISO, with a clean-room RedSea and LZW extractor. Anokos is
+            licensed under GPL-2.0-only.</p></div></li>
+      </ol>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Anokos is licensed under <a href="https://github.com/LandonDevAnokos/Anokos/blob/main/LICENSE">GPL-2.0</a>.</span>
+    <span>Derived from TempleOS by Terry A. Davis, released into the public domain.</span>
+  </div>
+</footer>
+</body>
+</html>
