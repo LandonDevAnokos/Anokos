@@ -16,14 +16,16 @@ The manual page is `docs/manual/drivers.md` in the repository.
 | `DrvC.TH` | Function and global declarations for JIT code (included by `StartOS.TC`) |
 | `DrvExts.TC` | Declarations for kernel files compiled before `DrvModel.TC` |
 | `DrvModel.TC` | The driver model: device list, driver registry, matching, `DrvrRep` |
-| `DrvList.TC` | x86: registers the built-in drivers, adds the legacy devices, `DrvrsInit` |
+| `DrvList.TC` | x86: registers the built-in drivers, adds the legacy and ACPI devices, `DrvrsInit`, `DrvrsLateInit` |
+| `DrvLog.TC` | `DrvrLog`: the driver log to COM1 |
 | `MakeDrivers.TC` | Included by `Kernel.PRJ` and `KernelArm64.PRJ` after the block layer |
-| `Bus/` | `PCIBIOS.TC` (BIOS32 services), `PCI.TC` (config space, enumeration), `PCIRep.TC` (names, `PciRep`) |
-| `Firmware/` | `FwHooks.TC` (what the boot path reports), `ACPI.TC`, `SMBIOS.TC`, `HwDetect.TC` (CPU, `HwDetect`, `HwRep`) |
+| `Bus/` | `PCIBIOS.TC` (BIOS32 services), `PCI.TC` (config space, enumeration), `PCIRep.TC` (names, `PciRep`), `I2cDw.TC` (DesignWare I2C, `I2cRep`) |
+| `Firmware/` | `FwHooks.TC` (what the boot path reports), `ACPI.TC`, `Aml.TC` (ACPI namespace and devices, `AcpiDevRep`), `SMBIOS.TC`, `HwDetect.TC` (CPU, `HwDetect`, `HwRep`) |
 | `Machines/` | Machine profiles: `Machines.TC` and one file per machine |
-| `Storage/` | `DskATA.TC`, `DskATAId.TC` (IDE/ATA/ATAPI), `DskCDDVD.TC` (CD/DVD and ISO images), `RAMDsk.TC` |
+| `Storage/` | `DskATA.TC`, `DskATAId.TC` (IDE/ATA/ATAPI), `DskCDDVD.TC` (CD/DVD and ISO images), `RAMDsk.TC`, `DskDrvr.TC` (disks a driver serves, GPT/MBR), `Sdhci.TC` (SD and eMMC, `MmcRep`) |
+| `Usb/` | `Xhci.TC`, `UsbCore.TC` (the USB task, `UsbRep`), `UsbHid.TC` (keyboards, pointers), `UsbMsc.TC` (drives) |
 | `FileSys/` | `FileSysRedSea.TC`, `FileSysFAT.TC` |
-| `Input/` | `Keyboard.TC`, `Mouse.TC` (PS/2 through the 8042) |
+| `Input/` | `Keyboard.TC`, `Mouse.TC` (PS/2 through the 8042), `Hid.TC` (HID reports to scan codes and pointer motion), `I2cHid.TC` (I2C touchpads) |
 | `Video/` | `Display.TC` (VBE framebuffer and VGA text raw console) |
 | `Timer/` | `Timers.TC` (PIT, HPET), `RtcCmos.TC` (CMOS clock) |
 | `Power/` | `Power.TC` (`PowerOff`, `Reboot`, ACPI registers) |
@@ -57,8 +59,9 @@ ARM64 version from `Drivers/Arm64` where it used to include
 ## Boot
 
 x86 `KMain` calls `HwDetect` (CPU, ACPI, SMBIOS, PCI, machine profile)
-before `TimersInit`, and `DrvrsInit` (register drivers, add devices, bind)
-before the drives are mounted. Existing drivers are bound with
+before `TimersInit`, `DrvrsInit` (register drivers, add devices, bind)
+before the drives are mounted, and `DrvrsLateInit` once the drives,
+keyboard and tasks work (eMMC drives, the USB task, I2C touchpads). Existing drivers are bound with
 `DRVRF_BOOT`: the kernel's boot code starts them as before (`SysGrInit`,
 `TimersInit`, `BlkDevsInitAll`, `KbdInit`...), binding records which driver
 serves which device. ARM64 calls `DrvrsInit` from `KMainArm64B`.

@@ -55,6 +55,11 @@ The device type is fixed by the drive letter, in `Let2BlkDevType`
 | `Q`-`S` | `BDT_ISO_FILE_WRITE` | A new image file, formatted RedSea, for building a CD. |
 | `T`-`Z` | `BDT_ATAPI` | IDE CD/DVD drives. |
 
+A seventh type, `BDT_DRVR`, is a disk that a driver serves (USB drives, the eMMC, SD cards).
+Its `CBlkDev` has the driver's `drvr_rblks` and `drvr_wblks` functions, which `BlkRead` and
+`BlkWrite` call, and its partitions take free letters in the `C`-`L` range without going
+through `Let2BlkDevType`; see [Drivers](drivers.md#disks-served-by-drivers).
+
 `blkdev.let_to_drv[]` maps a letter to its `CDrv`. It starts as the identity map; `DrvMap`
 can point a letter at another drive.
 
