@@ -12,11 +12,12 @@ and only the x86-specific parts get ARM64 versions.
 | Compiler: ARM64 code generator (`src/Compiler/BackArm64.TC`) | Working: integer, pointer, F64 (incl. `Sin`/`Cos`/`Tan`/`ATan`/`` ` ``), switch, varargs, bit operations, in-function asm |
 | Compiler: ARM64 assembler for `asm {}` blocks (`src/Compiler/AsmArm64.TC`) | Working: integer, load/store, branches, system registers, barriers, exclusives, FP |
 | Compiler: ARM64 boot image output (`Cmp()` with `OPTf_ARM64`) | Working |
+| terryc (the Python port of the compiler) for ARM64 (`--arch arm64`) | Working: `selfcheck` reports `kernel8.img` identical to the in-OS compiler's |
 | Boot: Image header, EL3/EL2 to EL1, relocation, MMU, vectors (`Arm64/KStart.TC`) | Working on QEMU virt, raspi3b, raspi4b |
 | Memory: block pools, heaps, MAlloc/Free, RAM from the device tree or Pi mailbox | Working |
 | Tasks: Adam task, Spawn, Yield/Sleep, task exit, try/catch/throw | Working (one core) |
 | Interrupts: IRQ entry, GICv2 (virt, Pi 4/5), BCM2836 local intc (Pi 3), timer IRQ at 1000 Hz, idle WFI | Working |
-| Driver model: the board's devices and drivers (`src/Drivers/Arm64/Platform.TC`), shell command `DrvrRep` | New in Starved Rock 1.0.0; needs a boot test on virt, rpi3, rpi4 |
+| Driver model: the board's devices and drivers (`src/Drivers/Arm64/Platform.TC`), shell command `DrvrRep` | Working (new in Starved Rock 1.0.0; boot-tested on virt, rpi3, rpi4) |
 | Framebuffer: ramfb (virt), VideoCore mailbox (Pi), kernel `vbe` console | Working |
 | Anokos terminal (`src/Anokos/Term.TC`) in the kernel, with built-in commands | Working |
 | Keyboard: the serial console, through the x86 PS/2 scan code path | Working |
@@ -24,8 +25,9 @@ and only the x86-specific parts get ARM64 versions.
 | Storage, virtio/USB input, more cores, faults into the debugger | Not started |
 | Compiler running *on* ARM64 (JIT) | Not started |
 
-The ARM64 kernel boots on QEMU's `virt` machine and on the emulated Raspberry Pi 3 and 4. It finds
-RAM, sets up the heaps and the Adam task, and runs its tests:
+The ARM64 kernel boots on QEMU's `virt` machine and on the emulated Raspberry Pi 3 and 4
+(`@@ARM64 BOOT OK` on all three in Starved Rock 1.0.0; not yet tried on a real Pi). It prints
+`Anokos ARM64 kernel Starved Rock 1.0.0` on the serial port, finds RAM, sets up the heaps and the Adam task, and runs its tests:
 - a code generator self test;
 - MAlloc/Free;
 - try/catch;
@@ -48,8 +50,10 @@ written to it. So you can use the ARM64 kernel from a terminal on the host.
 
 ## Building and running
 
-Everything is compiled by the Anokos compiler inside Anokos, as on x86-64. There's no C
-compiler or GNU assembler involved.
+Everything is compiled by the Anokos compiler, as on x86-64: inside Anokos, or on the host by
+terryc, its Python port, which produces the same `kernel8.img` byte for byte
+(`python tools/anokos_build.py selfcheck` checks this). There's no C compiler or GNU assembler
+involved.
 
 ```sh
 python tools/anokos_build.py kernel            # stage 1: build the compiler (with the ARM64 back end)
@@ -68,7 +72,8 @@ and sends `Kernel8.IMG` back over the serial port as `build/arm64/kernel8.img`. 
 about 6 seconds. `run-arm64` uses `qemu-system-aarch64 -kernel build/arm64/kernel8.img`. It
 waits for `@@ARM64 BOOT OK`, saves a screenshot as `build/arm64/run_<board>.png` and logs the serial
 output to `build/arm64/run_<board>_serial.log`. The serial port is the socket
-`build/arm64-<board>-serial.sock`:
+`build/arm64-<board>-serial.sock` (a localhost TCP port on Windows, where Python has no
+Unix-domain sockets):
 
 ```sh
 python tools/anokos_build.py run-arm64 --headless --keys 'Ver\rTasks\r'   # type, then screenshot

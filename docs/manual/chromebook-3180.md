@@ -13,7 +13,7 @@ The profile is
 
 | Part | Driver | State |
 | --- | --- | --- |
-| Boot (UEFI, from USB or disk) | Stage 4 UEFI loader | Tested in QEMU (OVMF) and VirtualBox EFI |
+| Boot (UEFI, from USB or disk) | UEFI loader (`src/Boot/BootEFI.TC`) | Tested in QEMU (OVMF) and VirtualBox EFI |
 | Display | GOP framebuffer (`vbe-fb`) | Tested in QEMU and VirtualBox |
 | Built-in keyboard | PS/2 (`ps2-kbd`), the Chrome EC's 8042 | Needs the device; the key layer was tested in QEMU |
 | USB keyboards, mice, drives | `xhci`, see [Drivers](drivers.md#usb) | Tested in QEMU and VirtualBox |

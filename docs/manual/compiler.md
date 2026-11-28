@@ -63,7 +63,7 @@ AOT:  Cmp(prj) -> CmpBuf("#include \"prj\"") -> CmpJoin
 ```
 
 - **JIT.** `ExePutS` makes a `CCmpCtrl`, copies the options of the enclosing compile, and runs
-  `ExeCmdLine` ([KTask.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KTask.TC#L314)),
+  `ExeCmdLine` ([KTask.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KTask.TC#L323)),
   which compiles a statement, calls it, stores the result in `Fs->answer`, and repeats. A
   function definition compiles straight into `Fs->code_heap`. The terminal's command line
   (`UserTaskCont`) is the same loop with `CCF_CMD_LINE|CCF_PMT`. `ExeFile2` and `ExePutS2` are
@@ -270,8 +270,12 @@ that uses them (`IC_ENTER` pushes `used_reg_mask`).
 Kernel and compiler are the only AOT modules. `MakeAll` in
 [BootHDIns.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/Opt/Boot/BootHDIns.TC)
 runs `Cmp("/Compiler/Compiler","Compiler",,':')` and `Cmp("/Kernel/Kernel","Kernel",,':')`,
-writing `Compiler.BIN.Z`, `Kernel.BIN.Z` and their MAP files; the build tool's stage 1
-(`tools/stage1/AnokosBuild.HC`) does the same. [Kernel.PRJ](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Kernel.PRJ)
+writing `Compiler.BIN.Z`, `Kernel.BIN.Z` and their MAP files; the build tool's stage 1 in a VM
+(`--compiler vm`, `tools/stage1/AnokosBuild.HC`) does the same. By default the build uses
+[terryc](https://github.com/LandonDevAnokos/Anokos/blob/main/tools/terryc/README.md), this
+compiler ported to Python, which produces the same bytes on any host. A change to
+`src/Compiler` must be made in `tools/terryc` too; `tools/terryc/verify.py` and
+`anokos_build.py selfcheck` check that the two agree. [Kernel.PRJ](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Kernel.PRJ)
 starts with an `#exe {}` block that asks the kernel configuration questions (`KCfgNew`), and
 includes the compiler headers with `OPTf_EXTERNS_TO_IMPORTS`, so kernel calls into the
 compiler become imports.
@@ -283,4 +287,5 @@ includes (`/Anokos/MakeAnokos`, `~/MakeHome`) is JIT-compiled by the Adam task.
 The ARM64 kernel is built by the x86 system:
 `Cmp("/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8")` with `OPTf_ARM64` set in
 [KernelArm64.PRJ](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KernelArm64.PRJ)
-(`tools/stage3/Arm64Build.TC`). The compiler doesn't run on ARM64 yet. See [building](build.md).
+(`tools/stage3/Arm64Build.TC`), or by terryc with `--arch arm64`. The compiler doesn't run on
+ARM64 yet. See [building](build.md).

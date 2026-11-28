@@ -11,7 +11,8 @@ If you're new, read [How Anokos is put together](overview.md) first, then
 
 - [How Anokos is put together](overview.md): the design, the layers and where everything is.
 - [The TerryC language](language.md): what's different from C, including the traps.
-- [Building Anokos](build.md): how the OS compiles itself in a VM, and the fast test loop.
+- [Building Anokos](build.md): the build stages, terryc (the compiler in Python), the optional
+  VM build, and the fast test loop.
 
 ## The kernel
 
@@ -48,7 +49,7 @@ If you're new, read [How Anokos is put together](overview.md) first, then
   [BUILDING](https://github.com/LandonDevAnokos/Anokos/blob/main/BUILDING.md),
   [ROADMAP](https://github.com/LandonDevAnokos/Anokos/blob/main/ROADMAP.md) and
   [ARM64 status](https://github.com/LandonDevAnokos/Anokos/blob/main/ARM64.md) in the repository.
-- `src/Doc/`: the original TempleOS documentation, in DolDoc. Much of it still applies; where it
+- `src/Doc/`: the documentation inherited from TempleOS, in DolDoc. Much of it still applies; where it
   and the code disagree, the code is right.
 
 ## Writing these pages

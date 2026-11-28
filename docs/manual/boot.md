@@ -71,7 +71,7 @@ TempleOS's loaders are in
 [src/Anokos/Opt/Boot/](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/Opt/Boot/).
 The loaders for disks, USB drives and UEFI are in [src/Boot/](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Boot/); see
 [Booting from a disk, USB drive or UEFI](#booting-from-a-disk-usb-drive-or-uefi).
-Each of TempleOS's first copies itself high, just below `BOOT_RAM_LIMIT` (`0x97000`), so it is not overwritten
+Each of TempleOS's loaders first copies itself high, just below `BOOT_RAM_LIMIT` (`0x97000`), so it is not overwritten
 while it loads the kernel at `0x7C00`. Each ends with a hand-coded far jump to
 `BOOT_RAM_BASE:0000` and passes the boot source in `EAX` (`BOOT_SRC_HARDDRV`, `BOOT_SRC_DVD`,
 `BOOT_SRC_RAM`) and a block number in `EBX`.
@@ -103,10 +103,12 @@ gathered at the first boot. The boot information (framebuffer, RAM disk, firmwar
 
 The build writes one hybrid image, `build/Anokos.ISO` (`build/Anokos.img` is the same bytes), that
 boots four ways: BIOS from CD, BIOS from a disk or USB drive, UEFI from CD and UEFI from a disk or
-USB drive. Only the first uses Anokos's own disk driver. Anokos has no USB, AHCI, NVMe or eMMC
-driver yet, so the other three loaders read the system into memory with the firmware's disk
-services and Anokos mounts it as a RAM disk. The kernel never needs a driver for the device it
-booted from.
+USB drive. Only the first uses Anokos's own disk driver. The other three loaders read the system
+into memory with the firmware's disk services and Anokos mounts it as a RAM disk, so the kernel
+never needs a driver for the device it booted from. That matters for SATA (AHCI) and NVMe disks,
+which have no Anokos driver. USB drives (xHCI) and eMMC (SDHCI) do have drivers, and the boot
+drive is mounted as well once they find it (see [Drivers](drivers.md)), but the system still
+runs from the RAM disk.
 
 ### The image
 
@@ -323,7 +325,7 @@ exist before any heap does: the boot `CCPU`, Adam's `CTask`, the first `CBlkPool
 ## KMain step by step
 
 `KMain` in
-[KMain.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KMain.TC#L163) is
+[KMain.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KMain.TC#L200) is
 ordinary TerryC, running as Adam on CPU 0.
 
 | Step | What it does |

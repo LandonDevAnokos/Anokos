@@ -1,7 +1,7 @@
 # Starved Rock 1.0.0: release plan
 
-Anokos's first major update. This file is the working plan; it becomes the release notes when the
-update ships. Work happens on the `release/starved-rock-1.0.0` branch.
+Anokos's first major update. This file is the working plan; the user-facing release notes are in
+[starved-rock-1.0.0-notes.md](starved-rock-1.0.0-notes.md). Work happens on the `release/starved-rock-1.0.0` branch.
 
 ## Goals
 
@@ -140,7 +140,7 @@ the same time.
 | 4 | Done: one hybrid image (`build/Anokos.ISO` = `build/Anokos.img`, `anokos_build.py image`) boots BIOS and UEFI from CD, hard disk and USB; BIOS disk loader (`src/Boot/BootDisk.TC`, MBR + stage 2) and UEFI loader (`src/Boot/BootEFI.TC`, TerryC, PE32+ by `tools/mkefi.py`: GOP framebuffer, memory map to E820, ACPI/SMBIOS from the configuration table); disk and UEFI boots load the system into a RAM disk mounted as `A:`, so no driver for the boot device is needed; UEFI kernel entry `CORE0_64BIT_INIT`; tested in VirtualBox (BIOS, EFI) and QEMU (SeaBIOS, OVMF) on IDE, SATA and USB. Fixed: `BlkPoolsInit` skipped E820 holes only partly, `BootRAM` lost the VBE mode, `Reboot` wrote the warm-boot flag into the kernel |
 | 5 | Done (merged; real-hardware test pending): xHCI USB (keyboards, mice and tablets, drives with BOT/SCSI), SDHCI with eMMC and SD (GPT, read-only until `MmcWriteAllow`), an ACPI namespace reader (`AcpiDevRep`; ACPI-mode devices in the driver model), DesignWare I2C and I2C touchpads (HID over I2C, Elan), the Chromebook key layer, `BDT_DRVR` block devices; all polled. Tested in QEMU (USB, eMMC, SD, UEFI from USB) and VirtualBox (USB 3 without the Extension Pack); I2C, touchpad and the real eMMC need the device (`docs/manual/chromebook-3180.md`) |
 | 6 | Done (merged): Gfx 2D library with a backend boundary (`src/Anokos/Gfx`), window system (`src/Anokos/Wnd`), xfdesktop-style desktop with Terminal and Files apps (`src/Anokos/Desktop`), started with `Desktop;`. See `docs/manual/desktop.md`. |
-| 7 | Not started |
+| 7 | Done except the tag: version `Anokos Starved Rock 1.0.0` (`OS_RELEASE_NAME`/`OS_RELEASE` in KernelA.TH, `sys_os_version` 1.000, new x86 `Ver`), README/BUILDING/AGENTS/ROADMAP/ARM64 and the manual updated, help documents in `src/Doc` rewritten in third person, release notes in [starved-rock-1.0.0-notes.md](starved-rock-1.0.0-notes.md). Left: the release date on the website and the `v1.0.0` tag |
 
 ## Testing notes
 

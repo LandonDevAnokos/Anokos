@@ -82,8 +82,8 @@ The Term Pump task loops every 15 ms:
   Sleep(15)
 ```
 
-If the focus task has died, focus goes back to the Terminal task. There is no window manager,
-so this task is what feeds the keyboard to programs and frees dead tasks on core 0 (other cores'
+If the focus task has died, focus goes back to the Terminal task. Outside the desktop there is
+no window manager, so this task is what feeds the keyboard to programs and frees dead tasks on core 0 (other cores'
 Seth tasks free their own). While `term.paused` is set (the desktop is running) the pump only
 frees dead tasks: the desktop's window server is the input pump then.
 
@@ -107,7 +107,8 @@ Lines are at most `TERM_LINE_MAX` (1024) characters.
 ## The command line
 
 The Terminal task (`AnoTermTask`) sets itself as the focus task, changes to the home directory,
-prints a banner, and runs
+prints a banner with the release (`Anokos Starved Rock 1.0.0`, from `OS_RELEASE_NAME` and
+`OS_RELEASE` in `src/Kernel/KernelA.TH`), and runs
 
 ```c
 while (TRUE)
@@ -120,8 +121,10 @@ while (TRUE)
 which is the terminal's editor. `ExeCmdLine` compiles and runs each statement as TerryC, the same
 as the TempleOS command line. So `Dir;`, `Cd("/Kernel");` and `"%d\n",1+2;` all
 work, and any function in the system can be called by name. Ctrl+Alt+C stops a running command.
+`Ver;` (in `Term.TC`) prints the release, the kernel's compile time, how it booted, the display
+mode and the number of CPU cores.
 
-There is no text editor, graphics or sound. `Ed`, `Man`, `E` and `Fix` print the source lines at
+There is no text editor or sound, and the terminal has no graphics. `Ed`, `Man`, `E` and `Fix` print the source lines at
 their target instead of opening an editor (`Ed` in `src/Anokos/DolDoc/DocLink.TC`), `Type` prints
 a file, and `DocForm` asks for each field on its own line. TempleOS programs that draw (the
 `Examples/Graphics` folder in the repository) don't run on Anokos. `Desktop;` starts

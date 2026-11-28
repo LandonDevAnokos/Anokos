@@ -35,7 +35,7 @@ There is no `typedef`, `struct`, `enum` or `continue`. The keyword list is in
 ## Programs without main
 
 There is no `main()`. Code outside functions runs as soon as it is compiled, in order. In
-JIT mode, `ExeCmdLine` ([KTask.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KTask.TC#L314))
+JIT mode, `ExeCmdLine` ([KTask.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KTask.TC#L323))
 compiles one statement with `LexStmt2Bin` and calls it before reading the next one. A file
 is a script that defines functions and then calls them.
 
@@ -100,7 +100,7 @@ I64 AddNums(...)
 ## Casts are postfix
 
 A cast comes after the value: `ptr(U8 *)`, `x(I64)`. Writing a C-style prefix cast gives
-the error `Use TempleOS postfix typecasting`. A cast only changes the type the compiler
+the error `Use Anokos postfix typecasting`. A cast only changes the type the compiler
 assumes for the bits; it doesn't convert. That is how KernelA.TH defines `pi` as
 `0x400921FB54442D18(F64)`. To convert between integers and floats use `ToI64`, `ToF64`
 and `ToBool`, or assign to a variable of the other type, which converts as in C.
@@ -295,8 +295,9 @@ directive can take effect a token later than you expect; an extra `;` after it h
 
 ## DolDoc in source files
 
-Source files are DolDoc documents, the format of the editor and help system. `$` starts a
-DolDoc command, so in source text `$$` stands for one dollar sign, and in a string literal
+Source files are DolDoc documents, the document format inherited from TempleOS. Its on-screen
+editor was removed in Starved Rock 1.0.0, but the compiler and the help files still read it.
+`$` starts a DolDoc command, so in source text `$$` stands for one dollar sign, and in a string literal
 `"$$"` gives one `$` (`LexInStr`). The escape `\d` also gives `$`. In code, a `$$` token is the
 current address in asm, the current offset in a class definition, and otherwise the
 address of the current instruction (`IC_RIP`).

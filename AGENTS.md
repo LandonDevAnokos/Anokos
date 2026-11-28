@@ -4,8 +4,9 @@ Guidance for AI coding agents working on Anokos. Humans: see [CONTRIBUTING.md](C
 
 Anokos is an operating system descended from TempleOS. The kernel, compiler, system layer and
 apps are all written in **TerryC** (TempleOS's HolyC, renamed) and compiled by Anokos's own
-compiler, inside the OS. Targets: x86-64 (main) and ARM64 (QEMU `virt`, Raspberry Pi 3/4; in
-progress).
+compiler, inside the OS or on the host by its Python port. The current release is Starved Rock
+1.0.0 (`OS_RELEASE_NAME`/`OS_RELEASE` in `src/Kernel/KernelA.TH`). Targets: x86-64 (main) and
+ARM64 (QEMU `virt`, Raspberry Pi 3/4; boots to the terminal, in progress).
 
 ## Read first
 
@@ -14,6 +15,7 @@ progress).
 - [BUILDING.md](BUILDING.md): build stages and commands.
 - [ARM64.md](ARM64.md): ARM64 port status, design and the per-file conversion checklist.
 - [ROADMAP.md](ROADMAP.md): milestones and what's planned next.
+- [releases/](releases/): the plan and release notes for each release.
 
 ## Repository layout
 
@@ -21,13 +23,21 @@ progress).
 | --- | --- |
 | `src/Kernel/` | kernel (AOT-compiled). `Kernel.PRJ` = x86-64 file list, `KernelArm64.PRJ` = ARM64 |
 | `src/Kernel/Arm64/` | ARM64 versions of the x86-specific parts |
-| `src/Drivers/` | every driver, compiled into the kernel: storage, file systems, input, PCI, video, timers, power, ACPI/SMBIOS, the driver model, machine profiles (`src/Drivers/README.md`) |
+| `src/Drivers/` | every driver, compiled into the kernel (`src/Drivers/README.md`); the driver model is `DrvModel.TC`, headers `DrvA.TH`/`DrvC.TH` |
+| `src/Drivers/Bus/` | PCI/PCIe enumeration (ECAM or ports), I2C (DesignWare) |
+| `src/Drivers/Firmware/` | ACPI tables and the AML namespace reader, SMBIOS, hardware detection (`HwRep`) |
+| `src/Drivers/Storage/`, `FileSys/` | ATA/ATAPI, SDHCI eMMC/SD, RAM disks; RedSea and FAT32 file systems |
+| `src/Drivers/Input/`, `Usb/` | PS/2 keyboard and mouse, I2C touchpads; xHCI USB (keyboards, mice, drives) |
+| `src/Drivers/Video/`, `Timer/`, `Power/`, `Machines/` | VBE/GOP framebuffer, PIT/HPET/RTC, ACPI power off and reset, machine profiles (Chromebook 3180, QEMU, VirtualBox) |
 | `src/Drivers/Arm64/` | ARM64 board drivers (UART, interrupt controllers, framebuffer, clock) |
+| `src/Boot/` | boot loaders, built by terryc in stage 2: `BootDisk` (BIOS MBR + stage 2), `BootEFI` (UEFI, PE32+ by `tools/mkefi.py`) |
 | `src/Compiler/` | TerryC compiler and assemblers (x86-64 and ARM64 back ends) |
-| `src/Anokos/` | system layer, JIT-compiled at boot (DolDoc, utilities, `Term.TC` terminal) |
+| `src/Anokos/` | system layer, JIT-compiled at boot (DolDoc, utilities, `Term.TC` terminal, `Gfx`/`Wnd`/`Desktop` desktop) |
 | `src/StartOS.TC` | runs at boot after the kernel |
 | `src/0000Boot/0000Kernel.BIN.C`, `src/Compiler/Compiler.BIN`, `*.MAP` | generated binaries, checked in |
-| `tools/` | host build tools (Python 3) |
+| `tools/` | host build tools (Python 3); `tools/terryc/` is the TerryC compiler in Python |
+| `Examples/` | TerryC programming examples, not part of the OS |
+| `releases/` | release plans and notes |
 | `docs/` | website (GitHub Pages from `main`): `manual/`, `code-map/` |
 | `TempleOS/` | the pristine upstream ISO. **Never modify.** |
 
@@ -65,22 +75,30 @@ progress).
 ## Build and test
 
 Run from the repo root. Python 3 and QEMU are required (`sh tools/build_qemu.sh` builds QEMU
-into `build/qemu/` where packages aren't available, such as macOS 14).
+into `build/qemu/` where packages aren't available, such as macOS 14). The tools work on Windows
+too: there they talk to QEMU over localhost TCP ports instead of Unix sockets. On a host with
+VirtualBox the default VM backend is VirtualBox; pass `--vm-backend qemu` to use QEMU.
 
 ```sh
 python3 tools/terryc/verify.py                               # Python compiler vs. checked-in binaries
 python3 tools/anokos_build.py kernel                         # stage 1: compiler + kernel, Python compiler (~15 s)
 python3 tools/anokos_build.py kernel --compiler vm --vm-backend qemu   # stage 1 inside Anokos in a VM
 python3 tools/anokos_build.py all --update-src --headless    # stage 1+2, copy binaries into src/
+python3 tools/anokos_build.py image                          # stage 2 only: build/Anokos.ISO = build/Anokos.img
 python3 tools/anokos_build.py run --headless                 # boot the ISO, screenshot build/run.png
+python3 tools/anokos_build.py run --headless --firmware efi --medium img --disk-ctl usb --keys 'Ver;\r'
+python3 tools/anokos_build.py selfcheck                      # in-OS compiler vs. terryc, x86 and ARM64 (~2 min)
 python3 tools/anokos_build.py arm64                          # stage 3: ARM64 kernel (~6 s)
 python3 tools/anokos_build.py run-arm64 --board virt --headless --keys 'Ver\r'   # virt|rpi3|rpi4
 python3 tools/codemap.py                                     # refresh the website's Code City data
 ```
 
-- Stage 1 log: `build/stage1_serial.log`; success is `@@ERRORS 0`.
+- Stage 1 with terryc prints `Errs:0` for each project; with `--compiler vm` the log is
+  `build/stage1_serial.log` and success is `@@ERRORS 0`.
 - Stage 3 log: `build/arm64_serial.log`; on failure the first real error is a few lines after
   `@@ARM64 START` (filter out hex dump lines and `ParenWarning`s, which are normal).
+- `run` options: `--firmware bios|efi`, `--medium iso|img`, `--disk-ctl sata|ide|usb` (for
+  `img`), `--wait`/`--keys`/`--wait2` to type a command and take the screenshot later.
 - `run-arm64` waits for `@@ARM64 BOOT OK`, types `--keys` on the serial console (the ARM64
   keyboard), and saves `build/arm64/run_<board>.png`. Look at the screenshot.
 - Changes outside `src/Kernel`, `src/Drivers` and `src/Compiler` are JIT-compiled at boot: `iso` + `run` is

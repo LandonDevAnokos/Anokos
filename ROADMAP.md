@@ -6,14 +6,31 @@ rather than size or priority alone.
 
 Plans may change as the project grows. Discussion and proposals are welcome in GitHub issues.
 
+Releases are named and numbered. The first, **Starved Rock 1.0.0**, finished milestone 2 (except
+MSI), started milestone 4 with a desktop on the framebuffer and brought the ARM64 port to a
+booting terminal on QEMU `virt` and the emulated Raspberry Pi 3 and 4. Its plan is in
+[releases/starved-rock-1.0.0.md](releases/starved-rock-1.0.0.md) and its release notes in
+[releases/starved-rock-1.0.0-notes.md](releases/starved-rock-1.0.0-notes.md).
+
 | # | Milestone | Status |
 | --- | --- | --- |
 | 0 | [Bootable terminal](#milestone-0-bootable-terminal) | Done |
 | 1 | [TerryC language rename](#milestone-1-terryc-language-rename) | Done |
-| 2 | [PCI and PCI Express support](#milestone-2-pci-and-pci-express-support) | Planned |
+| 2 | [PCI and PCI Express support](#milestone-2-pci-and-pci-express-support) | Done in 1.0.0, except MSI |
 | 3 | [Ring 3 (user mode)](#milestone-3-ring-3-user-mode) | Planned |
-| 4 | [GPU and graphics support](#milestone-4-gpu-and-graphics-support) | Planned |
-| 5 | [Multi-architecture support](#milestone-5-multi-architecture-support) | ARM64 in progress |
+| 4 | [GPU and graphics support](#milestone-4-gpu-and-graphics-support) | Started: 2D library and desktop on the framebuffer |
+| 5 | [Multi-architecture support](#milestone-5-multi-architecture-support) | ARM64 in progress: boots to the terminal |
+
+### After 1.0.0
+
+These are next, alongside the milestones above. They come from the
+[known limitations](releases/starved-rock-1.0.0-notes.md#known-limitations) of 1.0.0.
+
+- Test the Dell Chromebook 3180 drivers (eMMC, touchpad) on the device, then audio and Wi-Fi.
+- Interrupt-driven USB, eMMC and I2C instead of polling (needs MSI/MSI-X), and USB hubs.
+- SATA (AHCI) and NVMe drivers, so a disk boot can write back to the disk it booted from instead
+  of a RAM disk.
+- A text editor and document viewer for the desktop, replacing the removed DolDoc editor.
 
 ### Why this order
 
@@ -71,17 +88,21 @@ give its files their own extensions.
 
 ## Milestone 2: PCI and PCI Express support
 
-Give Anokos a proper way to discover and configure hardware.
+**Status: Done in Starved Rock 1.0.0, except MSI**
+
+Give Anokos a proper way to discover and configure hardware. See the
+[drivers manual page](docs/manual/drivers.md).
 
 **Scope**
 
-- [ ] Enumerate all PCI buses, devices and functions, including bridges
-- [ ] PCI Express configuration access through memory-mapped configuration space (ECAM), found
-      through ACPI
-- [ ] Read and assign device memory and I/O ranges (BARs)
-- [ ] Message-signaled interrupts (MSI and MSI-X)
-- [ ] A simple driver model: drivers register for vendor/device IDs or device classes
-- [ ] A command to list devices, similar to `lspci`
+- [x] Enumerate all PCI buses, devices and functions, including bridges
+- [x] PCI Express configuration access through memory-mapped configuration space (ECAM), found
+      through ACPI (ports 0xCF8/0xCFC as the fallback)
+- [x] Read device memory and I/O ranges (BARs) and capabilities
+- [ ] Message-signaled interrupts (MSI and MSI-X). The USB, eMMC and I2C drivers poll for now.
+- [x] A simple driver model: drivers register for vendor/device IDs or device classes, and also
+      bind to legacy and ACPI devices (`DrvrRep`)
+- [x] A command to list devices, similar to `lspci` (`PciRep`), plus `HwRep` and `MachineRep`
 
 **Done when** Anokos lists every PCI/PCIe device in a VM and on real hardware, and a driver can
 claim a device and receive its interrupts.
@@ -115,17 +136,23 @@ returns to ring 0 through a general protection fault handler.
 
 ## Milestone 4: GPU and graphics support
 
+**Status: Started.** Starved Rock 1.0.0 removed the 16-color TempleOS graphics and added a 2D
+library on the boot framebuffer (`src/Anokos/Gfx`) with a backend boundary for a GPU driver, a
+window system and a desktop modeled on Xfce's xfdesktop (`Desktop;`). See the
+[desktop manual page](docs/manual/desktop.md).
+
 Move beyond the boot-time framebuffer to real graphics hardware.
 
 **Scope**
 
-- [ ] A graphics driver interface built on the PCIe driver model
+- [ ] A graphics driver interface built on the PCIe driver model (the Gfx backend boundary is
+      where it plugs in)
 - [ ] Drivers for common virtual GPUs first (for example VirtIO GPU and the QEMU/Bochs display),
       then selected real hardware
 - [ ] Mode setting at runtime, multiple resolutions and display detection
 - [ ] Hardware-accelerated drawing where available
-- [ ] A modern graphics library replacing the 16-color TempleOS graphics, so graphical programs
-      and demos can run again
+- [x] A modern graphics library replacing the 16-color TempleOS graphics (`Gfx`, on the
+      framebuffer for now)
 
 **Done when** Anokos can change display modes on a supported GPU and run graphical programs
 through the new graphics library.
@@ -145,8 +172,10 @@ Run Anokos on more than x86-64.
 > **Note:** PowerBook G4 models use 32-bit PowerPC processors, not ppc64. Supporting them would
 > need a separate 32-bit PowerPC port, to be decided once the ppc64 port is underway.
 
-**Status:** the ARM64 port has started ahead of milestones 2-4. Progress and the per-file plan
-are in [ARM64.md](ARM64.md).
+**Status:** the ARM64 port has started ahead of milestones 3 and 4. The ARM64 kernel boots to
+the Anokos terminal on QEMU `virt` and the emulated Raspberry Pi 3 and 4, and the in-OS compiler
+and terryc build the same `kernel8.img` byte for byte. Progress and the per-file plan are in
+[ARM64.md](ARM64.md).
 
 **Scope**
 
@@ -162,7 +191,7 @@ are in [ARM64.md](ARM64.md).
       GICv2 and the BCM2836 local interrupt controller; the Anokos terminal runs on the emulated
       Pi 3 and 4)
 - [x] Cross-build support in the host tools, so all architectures can be built from one machine
-      (`anokos_build.py arm64`)
+      (`anokos_build.py arm64`, or terryc with `--arch arm64` without a VM)
 
 **Done when** Anokos boots to its terminal on a Raspberry Pi and a Power Mac G5, as well as on
 x86-64.
