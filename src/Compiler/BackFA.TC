@@ -546,6 +546,58 @@ U0 ICFCmp(CCmpCtrl *cc,CIntermediateCode *tmpi,I64 op,I64 rip)
 	MDF_REG+RT_I64,REG_RAX,0,rip);
 }
 
+U0 ICFCmpEqu(CIntermediateCode *tmpi,Bool not_equ,I64 rip)
+{//F64 == and !=: FCOMI gives ZF=1,PF=0 only for equal values, so
+//-0.0==0.0 and NaN!=NaN, unlike comparing the bits.
+  if (!(tmpi->ic_flags&(ICF_PUSH_CMP|ICF_POP_CMP)) &&
+	(tmpi->arg1.type&MDF_IMM && !tmpi->arg1.disp ||
+	tmpi->arg2.type&MDF_IMM && !tmpi->arg2.disp)) {
+//Against 0.0 the bits without the sign bit tell: x==0.0 iff x<<1==0.
+    if (tmpi->arg2.type&MDF_IMM && !tmpi->arg2.disp)
+      ICMov(tmpi,MDF_REG+RT_I64,REG_RAX,0,
+	    tmpi->arg1.type,tmpi->arg1.reg,tmpi->arg1.disp,rip);
+    else
+      ICMov(tmpi,MDF_REG+RT_I64,REG_RAX,0,
+	    tmpi->arg2.type,tmpi->arg2.reg,tmpi->arg2.disp,rip);
+    ICU24(tmpi,0xC00148);	//ADD RAX,RAX
+    if (not_equ)
+      ICU24(tmpi,0xC0950F);	//SETNZ AL
+    else
+      ICU24(tmpi,0xC0940F);	//SETZ AL
+    ICU32(tmpi,0xC0B60F48);	//MOVZX RAX,AL
+    ICMov(tmpi,tmpi->res.type,tmpi->res.reg,tmpi->res.disp,
+	  MDF_REG+RT_I64,REG_RAX,0,rip);
+    return;
+  }
+  ICMov(tmpi,MDF_REG+RT_I64,REG_RAX,0,
+	tmpi->arg2.type,tmpi->arg2.reg,tmpi->arg2.disp,rip);
+  if (tmpi->ic_flags&ICF_POP_CMP)
+    ICPopRegs(tmpi,1<<REG_RDX);
+  else
+    ICMov(tmpi,MDF_REG+RT_I64,REG_RDX,0,
+	  tmpi->arg1.type,tmpi->arg1.reg,tmpi->arg1.disp,rip);
+  if (tmpi->ic_flags&ICF_PUSH_CMP)
+    ICPushRegs(tmpi,1<<REG_RAX);
+  ICU16(tmpi,0x5052);		//PUSH RDX PUSH RAX
+  ICU24(tmpi,0x2404DD);		//FLD U64 [RSP]
+  ICU32(tmpi,0x082444DD);	//FLD U64 8[RSP]
+  ICU16(tmpi,0xF1DF);		//FCOMIP ST0,ST1
+  ICU16(tmpi,0xD8DD);		//FSTP ST0
+  if (not_equ) {
+    ICU24(tmpi,0xC0950F);	//SETNZ AL
+    ICU24(tmpi,0xC29A0F);	//SETP DL
+    ICU16(tmpi,0xD008);		//OR AL,DL
+  } else {
+    ICU24(tmpi,0xC0940F);	//SETZ AL
+    ICU24(tmpi,0xC29B0F);	//SETNP DL
+    ICU16(tmpi,0xD020);		//AND AL,DL
+  }
+  ICU32(tmpi,0xC0B60F48);	//MOVZX RAX,AL
+  ICU32(tmpi,0x10C48348);	//ADD RSP,16
+  ICMov(tmpi,tmpi->res.type,tmpi->res.reg,tmpi->res.disp,
+	MDF_REG+RT_I64,REG_RAX,0,rip);
+}
+
 U0 ICFModEqu(CCmpCtrl *cc,CIntermediateCode *tmpi,I64 rip)
 {
   Bool dont_push_float,dont_pop_float;

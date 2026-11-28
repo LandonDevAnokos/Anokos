@@ -537,6 +537,15 @@ def selfcheck(vm, timeout, backend):
     sys.path.insert(0, os.path.join(HERE, "terryc"))
     import verify
     ok = True
+    # F64 compares (SelfCheck.TC SCFCmp, SCFCmp2) run by the new compiler:
+    # -0.0, 0.0, 1.0, -1.0, NaN, -NaN against 0.0, then NaN?1, 1?NaN,
+    # -0.0?0.0 and -1?1.
+    want = "6761 6761 7346 910 4226 4226 32 32 26 35"
+    m = re.search(r"@@FCMP ([-\d ]+)", data)
+    got = m.group(1).strip() if m else "missing"
+    print(f"F64 compare test: {'ok' if got == want else 'FAILED'} ({got}; want {want})")
+    if got != want:
+        ok = False
     built = os.path.join(BUILD, "kernel")
     for tag, mtag, name, map_name in (("COMPILER", "CMAP", "Compiler.BIN", "Compiler.MAP"),
                                       ("KERNEL", "MAP", "Kernel.BIN.C", "Kernel.MAP")):

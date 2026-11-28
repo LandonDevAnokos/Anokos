@@ -544,6 +544,53 @@ def ICFCmp(cc, tmpi, op, rip):
           MDF_REG + RT_I64, REG_RAX, 0, rip)
 
 
+def ICFCmpEqu(tmpi, not_equ, rip):
+    """ICFCmpEqu (BackFA.TC): F64 == and != with FCOMI, which gives ZF=1,
+    PF=0 only for equal values (-0.0==0.0, NaN!=NaN)."""
+    a1z = tmpi.arg1.type & MDF_IMM and not tmpi.arg1.disp
+    a2z = tmpi.arg2.type & MDF_IMM and not tmpi.arg2.disp
+    if not (tmpi.ic_flags & (ICF_PUSH_CMP | ICF_POP_CMP)) and (a1z or a2z):
+        # Against 0.0 the bits without the sign bit tell: x==0.0 iff x<<1==0.
+        if a2z:
+            ICMov(tmpi, MDF_REG + RT_I64, REG_RAX, 0,
+                  tmpi.arg1.type, tmpi.arg1.reg, tmpi.arg1.disp, rip)
+        else:
+            ICMov(tmpi, MDF_REG + RT_I64, REG_RAX, 0,
+                  tmpi.arg2.type, tmpi.arg2.reg, tmpi.arg2.disp, rip)
+        ICU24(tmpi, 0xC00148)      # ADD RAX,RAX
+        ICU24(tmpi, 0xC0950F if not_equ else 0xC0940F)   # SETNZ/SETZ AL
+        ICU32(tmpi, 0xC0B60F48)    # MOVZX RAX,AL
+        ICMov(tmpi, tmpi.res.type, tmpi.res.reg, tmpi.res.disp,
+              MDF_REG + RT_I64, REG_RAX, 0, rip)
+        return
+    ICMov(tmpi, MDF_REG + RT_I64, REG_RAX, 0,
+          tmpi.arg2.type, tmpi.arg2.reg, tmpi.arg2.disp, rip)
+    if tmpi.ic_flags & ICF_POP_CMP:
+        ICPopRegs(tmpi, 1 << REG_RDX)
+    else:
+        ICMov(tmpi, MDF_REG + RT_I64, REG_RDX, 0,
+              tmpi.arg1.type, tmpi.arg1.reg, tmpi.arg1.disp, rip)
+    if tmpi.ic_flags & ICF_PUSH_CMP:
+        ICPushRegs(tmpi, 1 << REG_RAX)
+    ICU16(tmpi, 0x5052)        # PUSH RDX PUSH RAX
+    ICU24(tmpi, 0x2404DD)      # FLD U64 [RSP]
+    ICU32(tmpi, 0x082444DD)    # FLD U64 8[RSP]
+    ICU16(tmpi, 0xF1DF)        # FCOMIP ST0,ST1
+    ICU16(tmpi, 0xD8DD)        # FSTP ST0
+    if not_equ:
+        ICU24(tmpi, 0xC0950F)  # SETNZ AL
+        ICU24(tmpi, 0xC29A0F)  # SETP DL
+        ICU16(tmpi, 0xD008)    # OR AL,DL
+    else:
+        ICU24(tmpi, 0xC0940F)  # SETZ AL
+        ICU24(tmpi, 0xC29B0F)  # SETNP DL
+        ICU16(tmpi, 0xD020)    # AND AL,DL
+    ICU32(tmpi, 0xC0B60F48)    # MOVZX RAX,AL
+    ICU32(tmpi, 0x10C48348)    # ADD RSP,16
+    ICMov(tmpi, tmpi.res.type, tmpi.res.reg, tmpi.res.disp,
+          MDF_REG + RT_I64, REG_RAX, 0, rip)
+
+
 def ICFModEqu(cc, tmpi, rip):
     """ICFModEqu (BackFA.TC): F64 %=."""
     p, q = Ref(), Ref()

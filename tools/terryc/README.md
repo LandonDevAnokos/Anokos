@@ -188,8 +188,8 @@ were fixed in Starved Rock 1.0.0, in `src/Compiler/` and here alike:
   never chose a short jump. The displacement is now a signed `disp` (the
   immediate tests stay unsigned); `TEST`+`JZ/JNZ rel8` where it fits.
 - `OptFixupBinaryOp1` (OptLib.TC) had `tmpi1->ic_code==IC_IMM_I64;` (a
-  comparison) where it turns a float compare with 0.0 into an integer
-  compare; now an assignment (same code, the zero is the same bits).
+  comparison) where it turned a float compare with 0.0 into an integer
+  compare; that shortcut is gone now (see F64 compares below).
   OptPass6.TC's `tmpi->res.type==MDF_STK+...;` for `ICF_PUSH_RES` codes is
   an assignment too (the type already is `MDF_STK`; no change in code).
 - `CmpMinTypePointed` (OptLib.TC) stored back the value it had just read,
@@ -224,6 +224,24 @@ were fixed in Starved Rock 1.0.0, in `src/Compiler/` and here alike:
   `CAlloc`'d. The output is deterministic, and the port writes the same
   zeros.
 
-Known and left alone, because fixing it changes the code of every such
-compare: the integer compare of an `F64` in memory with 0.0 (above) gives
-the wrong answer for -0.0 (`==`, `!=`, `<`, `>=`) and for NaN.
+- **F64 compares** were not IEEE: `==`/`!=` compared the bits (so
+  `-0.0==0.0` was false and `NaN==NaN` true), `<`/`>=` of an F64 in memory
+  against 0.0 compared the bits as integers (`-0.0<0.0` was true), the x87
+  templates for `<` and `>` returned 1 for NaN, and the compare-and-branch
+  fusion turned `!(a<b)` into `a>=b`, which differs for NaN. Now:
+  - `OptFixupBinaryOp1` keeps float compares as float compares;
+  - `OptBrZero`/`OptBrNotZero` don't fuse F64 compares into
+    `IC_BR_LESS` & co (the branch tests the 0/1 value);
+  - the `LESS`/`GREATER`/`LESS_EQU`/`GREATER_EQU` templates in Templates.TC
+    return 0 when `FCOMI` reports unordered (ZF=PF=CF=1);
+  - F64 `==`/`!=` go through `ICFCmpEqu` (BackFA.TC): `FCOMI` then
+    `SETZ`&`SETNP` (or `SETNZ`|`SETP`); against the constant 0.0 it is
+    `ADD RAX,RAX` (drops the sign bit) then `SETZ`/`SETNZ`;
+  - compile-time folding of F64 `==`/`!=` compares values, and
+    `COCFloatConstFind` compares bits (so -0.0 keeps its own constant);
+  - ARM64 uses `FCMP` with `EQ`/`NE` for F64 `==`/`!=`.
+  `anokos_build.py selfcheck` runs a regression test of these (SCFCmp in
+  `tools/stage1/SelfCheck.TC`). Code grows: the kernel by about 0.9 KB.
+
+Not changed: `if (x)` and `!x` on an `F64` test its bits, so -0.0
+counts as true there (in C it is false).

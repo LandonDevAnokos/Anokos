@@ -140,28 +140,8 @@ def OptFixupBinaryOp1(tmpi, tmpi1, tmpi2, is_unsigned):
             _imm_to_f64(tmpi2)
         elif tmpc2.raw_type != RT_F64:
             tmpi2.ic_flags |= ICF_RES_TO_F64
-        tmpii = None
-        if IC_LESS <= tmpi.ic_code <= IC_GREATER_EQU:
-            tmpii = OptLead1(tmpi)
-        if IC_LESS <= tmpi.ic_code <= IC_GREATER_EQU and tmpii and \
-                tmpii.ic_code != IC_PUSH_CMP and tmpii.ic_code != IC_AND_AND:
-            # We are looking for float comparisons to zero to convert to int.
-            here1 = False
-            if tmpi1.ic_code == IC_IMM_F64 and not tmpi1.ic_data and \
-                    tmpi2.ic_code == IC_DEREF and tmpc2 is cmp.internal_types[RT_F64]:
-                tmpi1.ic_code = IC_IMM_I64
-                here1 = True
-            elif tmpi2.ic_code == IC_IMM_F64 and not tmpi2.ic_data and \
-                    tmpi1.ic_code == IC_DEREF and tmpc1 is cmp.internal_types[RT_F64]:
-                tmpi2.ic_code = IC_IMM_I64
-                here1 = True
-            if here1:
-                # fb_here1:
-                tmpi1.ic_flags &= ~ICF_RES_TO_F64
-                tmpi.ic_class = tmpi1.ic_class = tmpi2.ic_class = cmp.internal_types[RT_I64]
-                is_unsigned.v = False
-                return FBO1_NOT_CONST
-        # fb_here2:
+        # Float compares stay float compares (comparing the bits of an F64
+        # in memory with 0.0 as integers is wrong for -0.0 and NaN).
         if tmpi1.ic_code == IC_IMM_F64 and tmpi2.ic_code == IC_IMM_F64 and \
                 not (tmpi.ic_flags & (ICF_PUSH_CMP | ICF_POP_CMP)):
             tmpi.ic_flags |= tmpi1.ic_flags | tmpi2.ic_flags
@@ -270,7 +250,14 @@ def OptBrZero(cc, tmpi):
         OptFree(tmpii)
         return OptBrNotZero(cc, tmpi)
     elif IC_EQU_EQU <= c <= IC_LESS_EQU:
-        tmpi.ic_code = ((c - IC_EQU_EQU) ^ 1) + IC_BR_EQU_EQU
+        if tmpii.ic_flags & ICF_USE_F64:
+            # With NaNs, !(a<b) isn't a>=b: branch on the 0/1 value.  In a
+            # chain (a<b<c) the compare pushed b: the branch must pop it.
+            if tmpii.ic_flags & ICF_PUSH_CMP:
+                tmpi.ic_flags |= ICF_PUSH_CMP
+                tmpi.ic_class = tmpii.ic_class   # class of the pushed value
+        else:
+            tmpi.ic_code = ((c - IC_EQU_EQU) ^ 1) + IC_BR_EQU_EQU
     elif c == IC_OR_OR:
         tmpi.ic_code = IC_BR_OR_OR_ZERO
     elif c == IC_AND_AND:
@@ -346,7 +333,12 @@ def OptBrNotZero(cc, tmpi):
         OptFree(tmpii)
         return OptBrZero(cc, tmpi)
     elif IC_EQU_EQU <= c <= IC_LESS_EQU:
-        tmpi.ic_code = c + IC_BR_EQU_EQU - IC_EQU_EQU
+        if tmpii.ic_flags & ICF_USE_F64:   # see OptBrZero
+            if tmpii.ic_flags & ICF_PUSH_CMP:
+                tmpi.ic_flags |= ICF_PUSH_CMP
+                tmpi.ic_class = tmpii.ic_class   # class of the pushed value
+        else:
+            tmpi.ic_code = c + IC_BR_EQU_EQU - IC_EQU_EQU
     elif c == IC_OR_OR:
         tmpi.ic_code = IC_BR_OR_OR_NOT_ZERO
     elif c == IC_AND_AND:
