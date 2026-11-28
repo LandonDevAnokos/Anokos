@@ -1,0 +1,997 @@
+//The Anokos desktop, following xfdesktop's design.
+//
+//The desktop task owns two windows: the desktop itself (the bottom
+//window, full screen: wallpaper and icons) and the panel (on top: the
+//main menu button, a button per window and a clock).  $LK,"Desktop",A="MN:Desktop"$() starts
+//it and returns to the full-screen terminal when you leave.
+
+#help_index "Desktop"
+
+U0 DeskLayout()
+{//Icon grid geometry from the screen size.
+  I64 sc=gfx.ui_scale,ss=gfx.sm_scale;
+  desk.ph=FONT_HEIGHT*sc+6*sc+2;
+  desk.icon_sz=16*(sc+1);
+  desk.slot_w=MaxI64(desk.icon_sz*2,12*FONT_WIDTH*ss+8);
+  desk.slot_h=desk.icon_sz+2*FONT_HEIGHT*ss+20;
+  desk.grid_x0=8*sc;
+  desk.grid_y0=desk.ph+8*sc;
+  desk.grid_cols=MaxI64(1,(gfx.w-desk.grid_x0)/desk.slot_w);
+  desk.grid_rows=MaxI64(1,(gfx.h-desk.grid_y0)/desk.slot_h);
+}
+
+U0 DeskSlotXY(I64 col,I64 row,I64 *_x,I64 *_y)
+{
+  *_x=desk.grid_x0+col*desk.slot_w;
+  *_y=desk.grid_y0+row*desk.slot_h;
+}
+
+//***** Icons *****
+
+I64 DeskIconAtSlot(I64 col,I64 row,I64 except=-1)
+{
+  I64 i;
+  for (i=0;i<desk.icon_cnt;i++)
+    if (i!=except && desk.icons[i].col==col && desk.icons[i].row==row)
+      return i;
+  return -1;
+}
+
+U0 DeskIconAdd(U8 *label,U8 *path,I64 kind)
+{
+  CDeskIcon *ic;
+  I64 n;
+  if (desk.icon_cnt>=DESK_ICONS_MAX)
+    return;
+  ic=&desk.icons[desk.icon_cnt];
+  MemSet(ic,0,sizeof(CDeskIcon));
+  n=MinI64(StrLen(label),DESK_LABEL_LEN-1);
+  MemCpy(ic->label,label,n);
+  ic->label[n]=0;
+  if (n>2 && !StrCmp(ic->label+n-2,".Z"))
+    ic->label[n-2]=0; //RedSea's compression suffix
+  if (path)
+    ic->path=StrNew(path,adam_task);
+  ic->kind=kind;
+  ic->col=desk.icon_cnt/desk.grid_rows;
+  ic->row=desk.icon_cnt%desk.grid_rows;
+  desk.icon_cnt++;
+}
+
+U0 DeskIconsFree()
+{
+  I64 i;
+  for (i=0;i<desk.icon_cnt;i++)
+    Free(desk.icons[i].path);
+  desk.icon_cnt=0;
+}
+
+U0 DeskIconsLoad()
+{//Launchers, then what is in ~/Desktop.
+  CDirEntry *lst=NULL,*de;
+  I64 pass;
+  DeskIconsFree;
+  DeskIconAdd("Terminal",NULL,DIK_TERM);
+  DeskIconAdd("Home",NULL,DIK_HOME);
+  DeskIconAdd("File System",NULL,DIK_ROOT);
+  try {
+    if (IsDir("~/Desktop"))
+      lst=FilesFind("~/Desktop/*");
+  } catch
+    Fs->catch_except=TRUE;
+  for (pass=0;pass<2;pass++) {//Folders first
+    de=lst;
+    while (de) {
+      if (de->name[0]!='.' && (pass==0)==((de->attr&RS_ATTR_DIR)!=0))
+	DeskIconAdd(de->name,de->full_name,
+	      DeskFileKind(de->name,(de->attr&RS_ATTR_DIR)!=0));
+      de=de->next;
+    }
+  }
+  if (lst)
+    DirTreeDel(lst);
+  desk.cur=0;
+}
+
+Bool DeskIconAfter(CDeskIcon *a,CDeskIcon *b)
+{//Sort order for Arrange: launchers, folders, files; then by name.
+  I64 ka=a->kind,kb=b->kind;
+  if (ka>DIK_DIR) ka=DIK_DIR+1;
+  if (kb>DIK_DIR) kb=DIK_DIR+1;
+  if (!a->path) ka=-1;
+  if (!b->path) kb=-1;
+  if (ka!=kb)
+    return ka>kb;
+  if (!a->path)
+    return a->kind>b->kind;
+  return StrICmp(a->label,b->label)>0;
+}
+
+U0 DeskArrange()
+{//"Arrange Desktop Icons": sort and lay out in columns.
+  I64 i,j;
+  CDeskIcon tmp;
+  for (i=1;i<desk.icon_cnt;i++)
+    for (j=i;j>0 && DeskIconAfter(&desk.icons[j-1],&desk.icons[j]);j--) {
+      MemCpy(&tmp,&desk.icons[j],sizeof(CDeskIcon));
+      MemCpy(&desk.icons[j],&desk.icons[j-1],sizeof(CDeskIcon));
+      MemCpy(&desk.icons[j-1],&tmp,sizeof(CDeskIcon));
+    }
+  for (i=0;i<desk.icon_cnt;i++) {
+    desk.icons[i].col=i/desk.grid_rows;
+    desk.icons[i].row=i%desk.grid_rows;
+  }
+}
+
+U0 DeskIconBox(I64 i,I64 *_x,I64 *_y,I64 *_w,I64 *_h)
+{//The part of a slot an icon really covers: image and label.
+  CDeskIcon *ic=&desk.icons[i];
+  DeskSlotXY(ic->col,ic->row,_x,_y);
+  *_x+=6;
+  *_y+=2;
+  *_w=desk.slot_w-12;
+  *_h=desk.slot_h-10;
+}
+
+I64 DeskIconAt(I64 x,I64 y)
+{
+  I64 i,ix,iy,iw,ih;
+  for (i=desk.icon_cnt-1;i>=0;i--) {
+    DeskIconBox(i,&ix,&iy,&iw,&ih);
+    if (ix<=x<ix+iw && iy<=y<iy+ih)
+      return i;
+  }
+  return -1;
+}
+
+U0 DeskLabelSplit(U8 *label,I64 cpl,U8 *l1,U8 *l2)
+{//Break a label into two lines of at most cpl chars, like xfdesktop.
+  I64 n=StrLen(label),b,i;
+  *l2=0;
+  if (n<=cpl) {
+    StrCpy(l1,label);
+    return;
+  }
+  b=cpl;
+  for (i=cpl;i>cpl/2;i--)
+    if (label[i]==CH_SPACE || label[i]=='.' || label[i]=='_') {
+      b=i;
+      break;
+    }
+  MemCpy(l1,label,b);
+  l1[b]=0;
+  if (label[b]==CH_SPACE)
+    b++;
+  n-=b;
+  if (n>cpl) {
+    MemCpy(l2,label+b,cpl-2);
+    StrCpy(l2+cpl-2,"..");
+  } else
+    StrCpy(l2,label+b);
+}
+
+U0 DeskIconDraw(CGfxSurf *s,I64 i)
+{
+  CDeskIcon *ic=&desk.icons[i];
+  I64 x,y,ix,iy,ss=gfx.sm_scale,cpl,lw,lines=1,ty,alpha=255;
+  U8 l1[DESK_LABEL_LEN],l2[DESK_LABEL_LEN];
+  U32 fg=desk.label_fg;
+  DeskSlotXY(ic->col,ic->row,&x,&y);
+  ix=x+(desk.slot_w-desk.icon_sz)/2;
+  iy=y+4;
+  if (desk.drag && i==desk.press_icon)
+    alpha=90;
+  if (ic->sel)
+    GfxBlitTint(s,ix,iy,desk.img[ic->kind],0x7A4CBF,110);
+  else
+    GfxBlitAlpha(s,ix,iy,desk.img[ic->kind],,,,,alpha);
+  cpl=(desk.slot_w-4)/(FONT_WIDTH*ss);
+  DeskLabelSplit(ic->label,cpl,l1,l2);
+  if (*l2) lines=2;
+  lw=MaxI64(GfxTextW(l1,ss),GfxTextW(l2,ss));
+  ty=iy+desk.icon_sz+4;
+  if (ic->sel) {
+    GfxRoundRect(s,x+(desk.slot_w-lw)/2-4,ty-2,lw+8,
+	  lines*FONT_HEIGHT*ss+4+(lines-1)*2,4,0x7A4CBF,220);
+    fg=0xFFFFFF;
+    GfxText(s,x+(desk.slot_w-GfxTextW(l1,ss))/2,ty,l1,fg,ss);
+    GfxText(s,x+(desk.slot_w-GfxTextW(l2,ss))/2,ty+FONT_HEIGHT*ss+2,l2,fg,ss);
+  } else {
+    GfxTextShadow(s,x+(desk.slot_w-GfxTextW(l1,ss))/2,ty,l1,fg,ss,
+	  desk.label_sh);
+    GfxTextShadow(s,x+(desk.slot_w-GfxTextW(l2,ss))/2,ty+FONT_HEIGHT*ss+2,
+	  l2,fg,ss,desk.label_sh);
+  }
+  if (i==desk.cur && wnd.focus==desk.wd && desk.ms_down==FALSE &&
+	desk.band==FALSE && desk.kbd)
+    GfxRoundFrame(s,x+2,y,desk.slot_w-4,desk.slot_h-4,6,fg);
+}
+
+U0 DeskRedraw(I64 x,I64 y,I64 w,I64 h)
+{//Redraw part of the desktop window: wallpaper, icons, rubber band.
+  CGfxSurf *s=&desk.wd->client;
+  I64 i,ix,iy,bx,by,bw,bh;
+  GfxClipSet(s,x,y,w,h);
+  GfxBlit(s,x,y,desk.wall,x,y,w,h);
+  for (i=0;i<desk.icon_cnt;i++) {
+    DeskSlotXY(desk.icons[i].col,desk.icons[i].row,&ix,&iy);
+    if (ix<x+w && ix+desk.slot_w>x && iy<y+h && iy+desk.slot_h>y)
+      DeskIconDraw(s,i);
+  }
+  if (desk.drag && 0<=desk.press_icon<desk.icon_cnt) {//The dragged icon
+    DeskSlotXY(desk.icons[desk.press_icon].col,
+	  desk.icons[desk.press_icon].row,&ix,&iy);
+    GfxBlitAlpha(s,ix+(desk.slot_w-desk.icon_sz)/2+desk.band_x1-desk.press_x,
+	  iy+4+desk.band_y1-desk.press_y,desk.img[desk.icons[desk.press_icon].kind],
+	  ,,,,170);
+  }
+  if (desk.band) {
+    bx=MinI64(desk.band_x0,desk.band_x1);
+    by=MinI64(desk.band_y0,desk.band_y1);
+    bw=AbsI64(desk.band_x1-desk.band_x0)+1;
+    bh=AbsI64(desk.band_y1-desk.band_y0)+1;
+    GfxBlend(s,bx,by,bw,bh,0x9C6ADE,70);
+    GfxFrame(s,bx,by,bw,bh,0xC9A8F0);
+  }
+  GfxClipAll(s);
+  WndDirty(desk.wd,x,y,w,h);
+}
+
+U0 DeskRedrawAll()
+{
+  DeskRedraw(0,0,gfx.w,gfx.h);
+}
+
+U0 DeskRedrawIcon(I64 i)
+{
+  I64 x,y;
+  if (!(0<=i<desk.icon_cnt)) return;
+  DeskSlotXY(desk.icons[i].col,desk.icons[i].row,&x,&y);
+  DeskRedraw(x,y,desk.slot_w,desk.slot_h);
+}
+
+U0 DeskGhostRedraw(I64 mx,I64 my)
+{//Redraw where the dragged icon's image is with the pointer at mx,my.
+  I64 x,y;
+  CDeskIcon *ic;
+  if (!(0<=desk.press_icon<desk.icon_cnt)) return;
+  ic=&desk.icons[desk.press_icon];
+  DeskSlotXY(ic->col,ic->row,&x,&y);
+  DeskRedraw(x+mx-desk.press_x,y+my-desk.press_y,desk.slot_w,desk.icon_sz+8);
+}
+
+U0 DeskSelSet(I64 i,Bool sel)
+{
+  if (desk.icons[i].sel!=sel) {
+    desk.icons[i].sel=sel;
+    DeskRedrawIcon(i);
+  }
+}
+
+U0 DeskSelNone(I64 except=-1)
+{
+  I64 i;
+  for (i=0;i<desk.icon_cnt;i++)
+    if (i!=except)
+      DeskSelSet(i,FALSE);
+}
+
+U0 DeskBandUpdate(I64 x,I64 y)
+{//Move the rubber band's corner; select the icons it touches.
+  I64 ox0=MinI64(desk.band_x0,desk.band_x1),oy0=MinI64(desk.band_y0,desk.band_y1),
+	ox1=MaxI64(desk.band_x0,desk.band_x1),oy1=MaxI64(desk.band_y0,desk.band_y1),
+	bx0,by0,bx1,by1,i,ix,iy,iw,ih;
+  desk.band_x1=x;
+  desk.band_y1=y;
+  bx0=MinI64(desk.band_x0,x);
+  by0=MinI64(desk.band_y0,y);
+  bx1=MaxI64(desk.band_x0,x);
+  by1=MaxI64(desk.band_y0,y);
+  for (i=0;i<desk.icon_cnt;i++) {
+    DeskIconBox(i,&ix,&iy,&iw,&ih);
+    DeskSelSet(i,ix<=bx1 && ix+iw>=bx0 && iy<=by1 && iy+ih>=by0);
+  }
+  ox0=MinI64(ox0,bx0);
+  oy0=MinI64(oy0,by0);
+  ox1=MaxI64(ox1,bx1);
+  oy1=MaxI64(oy1,by1);
+  DeskRedraw(ox0,oy0,ox1-ox0+1,oy1-oy0+1);
+}
+
+U0 DeskIconDrop(I64 i,I64 x,I64 y)
+{//Put icon i in the slot under x,y; an icon already there swaps.
+  I64 col,row,j,ox,oy;
+  col=ClampI64((x-desk.grid_x0)/desk.slot_w,0,desk.grid_cols-1);
+  row=ClampI64((y-desk.grid_y0)/desk.slot_h,0,desk.grid_rows-1);
+  if ((j=DeskIconAtSlot(col,row,i))>=0) {
+    desk.icons[j].col=desk.icons[i].col;
+    desk.icons[j].row=desk.icons[i].row;
+    DeskRedrawIcon(j);
+  }
+  DeskSlotXY(desk.icons[i].col,desk.icons[i].row,&ox,&oy);
+  desk.icons[i].col=col;
+  desk.icons[i].row=row;
+  DeskRedraw(ox,oy,desk.slot_w,desk.slot_h);
+  DeskRedrawIcon(i);
+}
+
+U0 DeskOpenIcon(I64 i,Bool run=FALSE)
+{
+  if (0<=i<desk.icon_cnt)
+    DeskOpen(desk.icons[i].path,desk.icons[i].kind,run);
+}
+
+U0 DeskOpenSel()
+{
+  I64 i,n=0;
+  for (i=0;i<desk.icon_cnt;i++)
+    if (desk.icons[i].sel) {
+      DeskOpenIcon(i);
+      n++;
+    }
+  if (!n)
+    DeskOpenIcon(desk.cur);
+}
+
+//***** Settings *****
+
+public U0 DeskCfgSave()
+{//Write the desktop settings to the registry.
+  try
+    RegWrite("Anokos/Desktop","desk_cfg.wall=%d;desk_cfg.autostart=%d;\n",
+	  desk_cfg.wall,desk_cfg.autostart);
+  catch
+    Fs->catch_except=TRUE;
+}
+
+public U0 DeskCfgLoad()
+{//Read the desktop settings from the registry.
+  Bool old_silent=Silent; //RegExe() would print the result
+  try {
+    RegDft("Anokos/Desktop","desk_cfg.wall=0;desk_cfg.autostart=0;\n");
+    RegExe("Anokos/Desktop");
+  } catch
+    Fs->catch_except=TRUE;
+  Silent(old_silent);
+  Fs->new_answer=FALSE; //Or the next prompt shows RegExe()'s result
+  desk_cfg.wall=ClampI64(desk_cfg.wall,0,DESK_WALL_CNT-1);
+}
+
+public U0 DeskWallpaper(I64 i)
+{//Change the wallpaper (0..7, see the Wallpaper menu) and save it.
+  desk_cfg.wall=ClampI64(i,0,DESK_WALL_CNT-1);
+  DeskCfgSave;
+  if (desk.running && desk.wd) {
+    DeskWallMake;
+    DeskRedrawAll;
+  }
+}
+
+public U0 DeskAutoStart(Bool on=TRUE)
+{//Start the desktop when Anokos boots (saved in the registry).
+  desk_cfg.autostart=on;
+  DeskCfgSave;
+}
+
+//***** Panel *****
+
+I64 DeskPanelWnds()
+{//Windows for the panel and the window list, in opening order.
+  I64 i,j,n=0;
+  CWnd *w;
+  for (i=0;i<wnd.cnt;i++) {
+    w=wnd.z[i];
+    if (w->flags&WNDF_DECOR && !(w->flags&WNDF_NOLIST)) {
+      for (j=n;j>0 && desk.task_wnds[j-1]->id>w->id;j--)
+	desk.task_wnds[j]=desk.task_wnds[j-1];
+      desk.task_wnds[j]=w;
+      n++;
+    }
+  }
+  desk.task_cnt=n;
+  return n;
+}
+
+U0 DeskPanelDraw()
+{
+  CGfxSurf *s=&desk.panel->client,*logo=desk.sm[DIK_LOGO];
+  I64 sc=gfx.ui_scale,x,i,n,bw,ty,ph=desk.ph;
+  CDateStruct ds;
+  U8 buf[64];
+  CWnd *w;
+  U32 bg,fg;
+  desk.panel_change=wnd.change_cnt;
+  GfxGradV(s,0,0,s->w,ph,0x3A2C52,0x1F172C);
+  GfxFill(s,0,ph-1,s->w,1,0x6F42A8);
+  ty=(ph-FONT_HEIGHT*sc)/2;
+//Main menu button
+  desk.menu_bttn_w=12*sc+logo->w+6*FONT_WIDTH*sc+8*sc;
+  GfxRoundRect(s,2*sc,2*sc,desk.menu_bttn_w-4*sc,ph-4*sc-1,4*sc,0x5B2C91);
+  GfxBlitAlpha(s,6*sc,(ph-logo->h)/2,logo);
+  GfxText(s,8*sc+logo->w+2*sc,ty,"Anokos",0xFFFFFF,sc);
+//Clock
+  Date2Struct(&ds,Now);
+  StrPrint(buf,"%z %z %d  %02d:%02d",ds.day_of_week,
+	"Sun\0Mon\0Tue\0Wed\0Thu\0Fri\0Sat",ds.mon-1,
+	"Jan\0Feb\0Mar\0Apr\0May\0Jun\0Jul\0Aug\0Sep\0Oct\0Nov\0Dec",
+	ds.day_of_mon,ds.hour,ds.min);
+  desk.clock_x=s->w-GfxTextW(buf,sc)-10*sc;
+  GfxText(s,desk.clock_x,ty,buf,0xEDE7F6,sc);
+//A button per window
+  n=DeskPanelWnds;
+  desk.task_x0=desk.menu_bttn_w+6*sc;
+  if (n) {
+    bw=MinI64(24*FONT_WIDTH*sc,(desk.clock_x-desk.task_x0-8*sc)/n-4*sc);
+    desk.task_w=bw;
+    for (i=0;i<n;i++) {
+      w=desk.task_wnds[i];
+      x=desk.task_x0+i*(bw+4*sc);
+      if (w==wnd.focus) {
+	bg=0x7A4CBF;
+	fg=0xFFFFFF;
+      } else if (w->flags&WNDF_HIDDEN) {
+	bg=0x2A2238;
+	fg=0xA9A0B8;
+      } else {
+	bg=0x46385E;
+	fg=0xEDE7F6;
+      }
+      GfxRoundRect(s,x,2*sc,bw,ph-4*sc-1,3*sc,bg);
+      if (w->flags&WNDF_HIDDEN)
+	StrPrint(buf,"[%s]",w->title);
+      else
+	StrCpy(buf,w->title);
+      GfxTextFit(s,x+4*sc,ty,buf,fg,sc,bw-8*sc);
+    }
+  }
+  WndUpdate(desk.panel);
+  desk.clock_t=tS;
+}
+
+//***** Menus *****
+
+U0 DeskAbout()
+{
+  U8 *st;
+  st=MStrPrint("Anokos V%5.3f\nStarved Rock 1.0.0 (in development)\n\n"
+	"A small operating system written in TerryC,\n"
+	"descended from TempleOS by Terry A. Davis.\n\n"
+	"Display: %dx%d, %d-bit\nGraphics: %s\nCPU cores: %d\n\n"
+	"The desktop follows the design of Xfce's xfdesktop.",
+	sys_os_version,gfx.w,gfx.h,vbe.bpp,gfx.be->name,mp_cnt);
+  DeskMsgBox("About Anokos",st,"Close",NULL,desk.img[DIK_LOGO]);
+  Free(st);
+}
+
+U0 DeskProps(I64 i)
+{//"Properties" of an icon.
+  CDeskIcon *ic=&desk.icons[i];
+  CDirEntry de;
+  U8 *st;
+  MemSet(&de,0,sizeof(CDirEntry));
+  if (!ic->path)
+    st=MStrPrint("%s\n\nA launcher built into the desktop.",ic->label);
+  else if (FileFind(ic->path,&de))
+    st=MStrPrint("Name:     %s\nLocation: %s\nSize:     %d bytes\n"
+	  "Modified: %D %T",ic->label,ic->path,de.size,de.datetime,de.datetime);
+  else
+    st=MStrPrint("%s\n\nNot found: %s",ic->label,ic->path);
+  DeskMsgBox("Properties",st,"Close",NULL,desk.img[ic->kind]);
+  Free(st);
+  Free(de.full_name);
+}
+
+U0 DeskWinListMenu(I64 x,I64 y,Bool by_kbd=FALSE)
+{//The window list (xfdesktop: middle click).
+  CDeskMenu m;
+  I64 i,n,id;
+  U8 *labels[WND_MAX];
+  CWnd *wnds[WND_MAX];
+  MenuInit(&m,"Window List");
+  n=DeskPanelWnds;
+  for (i=0;i<n;i++) {
+    wnds[i]=desk.task_wnds[i];
+    if (wnds[i]->flags&WNDF_HIDDEN)
+      labels[i]=MStrPrint("[%s]",wnds[i]->title);
+    else
+      labels[i]=StrNew(wnds[i]->title);
+    MenuAdd(&m,labels[i],i);
+  }
+  if (!n)
+    MenuAdd(&m,"(no windows)",-1,,,TRUE);
+  MenuAdd(&m,"-",0);
+  MenuAdd(&m,"Show Desktop",1000);
+  id=MenuRun(&m,x,y,by_kbd);
+  if (0<=id<n)
+    WndActivate(wnds[id]);
+  else if (id==1000)
+    for (i=0;i<n;i++)
+      WndShow(wnds[i],FALSE);
+  for (i=0;i<n;i++)
+    Free(labels[i]);
+}
+
+U0 DeskWallMenu(I64 x,I64 y,Bool by_kbd=FALSE)
+{//"Change wallpaper": the wallpapers, with color swatches.
+  CDeskMenu m;
+  CDeskWallDef d;
+  I64 i,id;
+  U8 *labels[DESK_WALL_CNT];
+  MenuInit(&m,"Wallpaper");
+  for (i=0;i<DESK_WALL_CNT;i++) {
+    DeskWallDef(i,&d);
+    if (i==desk_cfg.wall)
+      labels[i]=MStrPrint("%s *",d.name);
+    else
+      labels[i]=StrNew(d.name);
+    if (d.kind==DWK_SOLID)
+      MenuAdd(&m,labels[i],i,,d.c0);
+    else
+      MenuAdd(&m,labels[i],i,,GfxMix(d.c0,d.c1,160));
+  }
+  id=MenuRun(&m,x,y,by_kbd);
+  if (id>=0)
+    DeskWallpaper(id);
+  for (i=0;i<DESK_WALL_CNT;i++)
+    Free(labels[i]);
+}
+
+#define DMM_TERM	1
+#define DMM_HOME	2
+#define DMM_ROOT	3
+#define DMM_ARRANGE	4
+#define DMM_WALL	5
+#define DMM_WINLIST	6
+#define DMM_ABOUT	7
+#define DMM_LEAVE	8
+#define DMM_REBOOT	9
+#define DMM_OFF		10
+#define DMM_RELOAD	11
+#define DMM_AUTOSTART	12
+
+U0 DeskMainMenu(I64 x,I64 y,Bool by_kbd=FALSE)
+{//The desktop's right-click menu.
+  CDeskMenu m;
+  MenuInit(&m);
+  MenuAdd(&m,"Open Terminal",DMM_TERM,desk.sm[DIK_TERM]);
+  MenuAdd(&m,"Open Home Folder",DMM_HOME,desk.sm[DIK_HOME]);
+  MenuAdd(&m,"File System",DMM_ROOT,desk.sm[DIK_ROOT]);
+  MenuAdd(&m,"-",0);
+  MenuAdd(&m,"Arrange Desktop Icons",DMM_ARRANGE);
+  MenuAdd(&m,"Reload Desktop Folder",DMM_RELOAD);
+  MenuAdd(&m,"Change Wallpaper...",DMM_WALL);
+  MenuAdd(&m,"Window List...",DMM_WINLIST);
+  if (desk_cfg.autostart)
+    MenuAdd(&m,"Start at Boot: On",DMM_AUTOSTART);
+  else
+    MenuAdd(&m,"Start at Boot: Off",DMM_AUTOSTART);
+  MenuAdd(&m,"-",0);
+  MenuAdd(&m,"About Anokos",DMM_ABOUT,desk.sm[DIK_LOGO]);
+  MenuAdd(&m,"-",0);
+  MenuAdd(&m,"Leave Desktop",DMM_LEAVE);
+  MenuAdd(&m,"Reboot",DMM_REBOOT);
+  MenuAdd(&m,"Power Off",DMM_OFF);
+  switch (MenuRun(&m,x,y,by_kbd)) {
+    case DMM_TERM:	DeskTermNew;			break;
+    case DMM_HOME:	DeskFilesNew("~");		break;
+    case DMM_ROOT:	DeskFilesNew("/");		break;
+    case DMM_ARRANGE:
+      DeskArrange;
+      DeskRedrawAll;
+      break;
+    case DMM_RELOAD:
+      DeskIconsLoad;
+      DeskRedrawAll;
+      break;
+    case DMM_WALL:	DeskWallMenu(x,y,by_kbd);	break;
+    case DMM_WINLIST:	DeskWinListMenu(x,y,by_kbd);	break;
+    case DMM_AUTOSTART:	DeskAutoStart(!desk_cfg.autostart); break;
+    case DMM_ABOUT:	DeskAbout;			break;
+    case DMM_LEAVE:	desk.quit=DESK_QUIT_TERM;	break;
+    case DMM_REBOOT:
+      if (DeskMsgBox("Reboot","Restart the computer now?","Reboot","Cancel",
+	    desk.img[DIK_LOGO],TRUE)==1)
+	desk.quit=DESK_QUIT_REBOOT;
+      break;
+    case DMM_OFF:
+      if (DeskMsgBox("Power Off","Turn the computer off now?","Power Off",
+	    "Cancel",desk.img[DIK_LOGO],TRUE)==1)
+	desk.quit=DESK_QUIT_OFF;
+      break;
+  }
+}
+
+U0 DeskIconMenu(I64 i,I64 x,I64 y,Bool by_kbd=FALSE)
+{//Right click on an icon.
+  CDeskMenu m;
+  CDeskIcon *ic=&desk.icons[i];
+  U8 *cmd;
+  MenuInit(&m);
+  MenuAdd(&m,"Open",1,desk.sm[ic->kind]);
+  if (ic->kind==DIK_CODE)
+    MenuAdd(&m,"Run in Terminal",2,desk.sm[DIK_TERM]);
+  if (ic->kind==DIK_DIR)
+    MenuAdd(&m,"Open Terminal Here",3,desk.sm[DIK_TERM]);
+  MenuAdd(&m,"-",0);
+  MenuAdd(&m,"Properties...",4);
+  switch (MenuRun(&m,x,y,by_kbd)) {
+    case 1: DeskOpenIcon(i);		break;
+    case 2: DeskOpenIcon(i,TRUE);	break;
+    case 3:
+      cmd=MStrPrint("Cd(\"%Q\");",ic->path);
+      DeskTermNew(cmd);
+      Free(cmd);
+      break;
+    case 4: DeskProps(i);		break;
+  }
+}
+
+//***** Events *****
+
+I64 DeskIconDist(CDeskIcon *from,CDeskIcon *to,I64 dcol,I64 drow)
+{//How far "to" is from "from" going (dcol,drow); I64_MAX if not that way.
+  I64 dc=to->col-from->col,dr=to->row-from->row;
+  if (to==from) return I64_MAX;
+  if (dcol && (dc*dcol<=0)) return I64_MAX;
+  if (drow && (dr*drow<=0)) return I64_MAX;
+  if (dcol)
+    return dc*dc*4+dr*dr*16;
+  return dr*dr*4+dc*dc*16;
+}
+
+U0 DeskKey(CWndEvt *e)
+{//Keyboard on the desktop: arrows, Enter, Space, Ctrl+A, Esc, F5.
+  I64 k=e->sc&0xFF,i,dcol=0,drow=0,best=-1,bd=I64_MAX,d;
+  if (!desk.icon_cnt) return;
+  desk.cur=ClampI64(desk.cur,0,desk.icon_cnt-1);
+  switch (k) {
+    case SC_CURSOR_UP:	  drow=-1; break;
+    case SC_CURSOR_DOWN:  drow=1;  break;
+    case SC_CURSOR_LEFT:  dcol=-1; break;
+    case SC_CURSOR_RIGHT: dcol=1;  break;
+  }
+  if (dcol || drow) {//Nearest icon in that direction
+    for (i=0;i<desk.icon_cnt;i++) {
+      d=DeskIconDist(&desk.icons[desk.cur],&desk.icons[i],dcol,drow);
+      if (d<bd) {
+	bd=d;
+	best=i;
+      }
+    }
+    desk.kbd=TRUE;
+    if (best>=0) {
+      i=desk.cur;
+      desk.cur=best;
+      if (!(e->sc&SCF_CTRL))
+	DeskSelNone(best);
+      DeskRedrawIcon(i);
+      DeskSelSet(best,TRUE);
+      DeskRedrawIcon(best);
+    } else
+      DeskRedrawIcon(desk.cur);
+    return;
+  }
+  switch (k) {
+    case SC_ENTER:
+      DeskOpenSel;
+      break;
+    case SC_ESC:
+      DeskSelNone;
+      break;
+    case SC_F5:
+      DeskIconsLoad;
+      DeskRedrawAll;
+      break;
+    default:
+      if (e->ch==CH_CTRLA)
+	for (i=0;i<desk.icon_cnt;i++)
+	  DeskSelSet(i,TRUE);
+      else if (e->ch==CH_SPACE) {
+	desk.kbd=TRUE;
+	DeskSelSet(desk.cur,!desk.icons[desk.cur].sel);
+      }
+  }
+}
+
+U0 DeskContextKbd()
+{//Menu key on the desktop: menu for the current icon, else the desktop.
+  I64 x,y;
+  if (0<=desk.cur<desk.icon_cnt && desk.icons[desk.cur].sel) {
+    DeskSlotXY(desk.icons[desk.cur].col,desk.icons[desk.cur].row,&x,&y);
+    DeskIconMenu(desk.cur,x+desk.slot_w/2,y+desk.slot_h/2,TRUE);
+  } else
+    DeskMainMenu(wnd.ms_x,wnd.ms_y,TRUE);
+}
+
+U0 DeskPanelEvt(CWndEvt *e)
+{
+  I64 i;
+  CWnd *w;
+  CDeskMenu m;
+  if (e->code==WND_MSG_M_DOWN) {
+    DeskWinListMenu(e->x,desk.ph);
+    return;
+  }
+  if (e->code!=MSG_MS_L_DOWN && e->code!=MSG_MS_L_D_DOWN &&
+	e->code!=MSG_MS_R_DOWN)
+    return;
+  if (e->x<desk.menu_bttn_w) {
+    DeskMainMenu(0,desk.ph);
+    return;
+  }
+  if (!desk.task_w || e->x<desk.task_x0) return;
+  i=(e->x-desk.task_x0)/(desk.task_w+4*gfx.ui_scale);
+  if (!(0<=i<desk.task_cnt)) return;
+  w=desk.task_wnds[i];
+  if (!WndValid(w)) return;
+  if (e->code==MSG_MS_R_DOWN) {
+    MenuInit(&m);
+    if (w->flags&WNDF_HIDDEN)
+      MenuAdd(&m,"Restore",1);
+    else
+      MenuAdd(&m,"Minimize",2);
+    MenuAdd(&m,"Close",3);
+    switch (MenuRun(&m,e->x,desk.ph)) {
+      case 1: WndActivate(w);	break;
+      case 2: WndShow(w,FALSE);	break;
+      case 3: WndCloseReq(w);	break;
+    }
+  } else if (w==wnd.focus && !(w->flags&WNDF_HIDDEN))
+    WndShow(w,FALSE);
+  else
+    WndActivate(w);
+}
+
+U0 DeskMsEvt(CWndEvt *e)
+{//Mouse on the desktop window (client = screen coordinates).
+  I64 i,j,x=e->x,y=e->y;
+  Bool ctrl=Bt(kbd.down_bitmap,SC_CTRL);
+  switch (e->code) {
+    case MSG_MS_L_DOWN:
+      desk.kbd=FALSE;
+      i=DeskIconAt(x,y);
+      desk.ms_down=TRUE;
+      if (i>=0) {
+	if (ctrl)
+	  DeskSelSet(i,!desk.icons[i].sel);
+	else if (!desk.icons[i].sel) {
+	  DeskSelNone(i);
+	  DeskSelSet(i,TRUE);
+	}
+	DeskRedrawIcon(desk.cur);
+	desk.cur=i;
+	desk.press_icon=i;
+	desk.press_x=desk.band_x1=x;
+	desk.press_y=desk.band_y1=y;
+      } else {
+	if (!ctrl)
+	  DeskSelNone;
+	desk.press_icon=-1;
+	desk.band=TRUE;
+	desk.band_x0=desk.band_x1=x;
+	desk.band_y0=desk.band_y1=y;
+	DeskRedraw(x,y,1,1);
+      }
+      break;
+    case MSG_MS_L_D_DOWN:
+      if ((i=DeskIconAt(x,y))>=0)
+	DeskOpenIcon(i);
+      break;
+    case MSG_MS_MOVE:
+      if (desk.band)
+	DeskBandUpdate(x,y);
+      else if (desk.ms_down && desk.press_icon>=0) {
+	if (!desk.drag && AbsI64(x-desk.press_x)+AbsI64(y-desk.press_y)>6) {
+	  desk.drag=TRUE;
+	  DeskRedrawIcon(desk.press_icon); //Dim it
+	}
+	if (desk.drag) {
+	  i=desk.band_x1;
+	  j=desk.band_y1;
+	  desk.band_x1=x;
+	  desk.band_y1=y;
+	  DeskGhostRedraw(i,j); //Old place, now without the image
+	  DeskGhostRedraw(x,y); //New place
+	}
+      }
+      break;
+    case MSG_MS_L_UP:
+      desk.ms_down=FALSE;
+      if (desk.band) {
+	desk.band=FALSE;
+	DeskBandUpdate(x,y);
+      } else if (desk.drag) {
+	desk.drag=FALSE;
+	DeskRedrawAll;
+	if (0<=desk.press_icon<desk.icon_cnt)
+	  DeskIconDrop(desk.press_icon,x,y);
+      }
+      desk.press_icon=-1;
+      break;
+    case MSG_MS_R_DOWN:
+      if ((i=DeskIconAt(x,y))>=0) {
+	if (!desk.icons[i].sel) {
+	  DeskSelNone;
+	  DeskSelSet(i,TRUE);
+	}
+	desk.cur=i;
+	DeskIconMenu(i,x,y);
+      } else
+	DeskMainMenu(x,y);
+      break;
+    case WND_MSG_M_DOWN:
+      DeskWinListMenu(x,y);
+      break;
+  }
+}
+
+U0 DeskEvt(CWndEvt *e)
+{
+  if (e->w==desk.panel) {
+    DeskPanelEvt(e);
+    return;
+  }
+  switch (e->code) {
+    case MSG_KEY_DOWN:
+      DeskKey(e);
+      break;
+    case WND_MSG_CMD:
+      switch (e->cmd) {
+	case WND_CMD_MENU:
+	  DeskMainMenu(0,desk.ph,TRUE);
+	  break;
+	case WND_CMD_CONTEXT:
+	  DeskContextKbd;
+	  break;
+	case WND_CMD_TERM:
+	  DeskTermNew;
+	  break;
+      }
+      break;
+    default:
+      if (e->w==desk.wd)
+	DeskMsEvt(e);
+  }
+}
+
+//***** The desktop task and session *****
+
+U0 DeskSrvTick()
+{//Runs in the window server every frame: flush terminal windows.
+  I64 i;
+  CWnd *w;
+  for (i=0;i<wnd.cnt;i++) {
+    w=wnd.z[i];
+    if (w->on_destroy==&DeskTermWndDel)
+      DeskTermTick(w);
+  }
+}
+
+U0 DeskCtrlAltT(I64)
+{//Ctrl+Alt+T: a new terminal window.
+  if (desk.running && TaskValidate(desk.task) && desk.wd)
+    TaskMsg(desk.task,0,WND_MSG_CMD,WND_CMD_TERM,desk.wd,0);
+}
+
+U0 DeskTask(I64)
+{
+  CWndEvt e;
+  BreakLock;
+  LBts(&Fs->display_flags,DISPLAYf_NOT_RAW);
+  desk.task=Fs;
+  desk.band=desk.drag=desk.ms_down=desk.kbd=FALSE;
+  desk.press_icon=-1;
+  DeskLayout;
+  DeskArtInit;
+  DeskWallMake;
+  desk.wd=WndNew("Desktop",0,0,gfx.w,gfx.h,
+	WNDF_BOTTOM|WNDF_MOUSE|WNDF_NOLIST|WNDF_CLOSE_MSG);
+  desk.panel=WndNew("Panel",0,0,gfx.w,desk.ph,
+	WNDF_TOP|WNDF_MOUSE|WNDF_NOFOCUS|WNDF_NOLIST|WNDF_CLOSE_MSG);
+  if (!desk.wd || !desk.panel) {
+    desk.quit=DESK_QUIT_TERM;
+    return;
+  }
+  wnd.root=desk.wd;
+  desk.press_icon=-1;
+  DeskIconsLoad;
+  DeskRedrawAll;
+  DeskPanelDraw;
+  WndFocus(desk.wd);
+  wnd.tick=&DeskSrvTick;
+  CtrlAltCBSet('T',&DeskCtrlAltT,"Cmd/Terminal window");
+  while (!desk.quit) {
+    try {
+      if (WndEvtGet(&e,0.5) && e.code!=WND_MSG_CLOSE)
+	DeskEvt(&e);
+      if (desk.panel_change!=wnd.change_cnt || tS-desk.clock_t>=2.0)
+	DeskPanelDraw;
+    } catch {
+      PutExcept;
+      Fs->catch_except=TRUE;
+    }
+  }
+}
+
+U0 DeskEnd(CTask *desk_task)
+{//Close every window, stop the window server, give the screen back.
+  I64 i;
+  F64 t0;
+  CTask *task;
+  wnd.tick=NULL;
+  for (i=0;i<wnd.cnt;i++) {
+    task=wnd.z[i]->task;
+    if (task!=desk_task && task!=Fs && TaskValidate(task))
+      Kill(task,FALSE);
+  }
+  if (TaskValidate(desk_task) && desk_task!=Fs)
+    Kill(desk_task,FALSE);
+  t0=tS;
+  while (tS-t0<2.0) {//Let them die
+    for (i=0;i<wnd.cnt;i++)
+      if (TaskValidate(wnd.z[i]->task) && wnd.z[i]->task!=Fs)
+	goto de_wait;
+    break;
+de_wait:
+    Sleep(20);
+  }
+  WndStop;
+  DeskIconsFree;
+  DeskArtFree;
+  desk.wd=desk.panel=NULL;
+  CtrlAltCBSet('T',NULL); //Ctrl+Alt+T does nothing outside the desktop
+  TermLock(&term);
+  term.paused=FALSE;
+  term.all_dirty=TRUE;
+  TermRender(&term);
+  TermUnlock(&term);
+  sys_focus_task=Fs;
+  desk.running=FALSE;
+}
+
+public U0 Desktop()
+{//Start the Anokos desktop. Returns to the terminal when you leave it.
+  CTask *task;
+  I64 quit;
+  if (desk.running) {
+    "The desktop is already running.\n";
+    return;
+  }
+  if (!Bt(&sys_run_level,RLf_VBE) || vbe.bpp!=32) {
+    "The desktop needs a 32-bit VBE framebuffer.\n";
+    return;
+  }
+  DeskCfgLoad;
+  if (!WndStart) {
+    "The window system didn't start.\n";
+    return;
+  }
+  desk.running=TRUE;
+  desk.quit=0;
+  term.paused=TRUE; //The window server is the input pump now
+  task=Spawn(&DeskTask,NULL,"Desktop");
+  while (TaskValidate(task) && !desk.quit)
+    Sleep(50);
+  quit=desk.quit;
+  DeskEnd(task);
+  switch (quit) {
+    case DESK_QUIT_REBOOT:
+      Reboot; //src/Drivers/Power/Power.TC: ACPI reset register, then fallbacks
+      break;
+    case DESK_QUIT_OFF:
+      PowerOff; //ACPI S5, then the emulators' power-off ports
+      break;
+    case 0:
+      "The desktop stopped.\n";
+      break;
+  }
+}
+
+U0 DeskAutoRun()
+{//Run by the full-screen terminal before its first prompt.
+  DeskCfgLoad;
+  if (desk_cfg.autostart)
+    Desktop;
+}
+
+fp_term_autorun=&DeskAutoRun;
