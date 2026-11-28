@@ -222,10 +222,10 @@
         <a class="card" href="manual/#boot"><h3>One image for CD, disk and USB</h3>
           <p><code>Anokos.ISO</code> and <code>Anokos.img</code> are the same hybrid image. It boots on legacy BIOS
             and UEFI, from a CD, a hard disk or a USB drive.</p></a>
-        <!-- TODO stage5: check this card against what stage 5 (Chromebook 3180) delivers. -->
-        <a class="card" href="manual/#drivers"><h3>Dell Chromebook 3180</h3>
-          <p>The first fully supported device: display, keyboard, touchpad, eMMC and USB, booting through
-            MrChromebox's UEFI firmware.</p></a>
+        <a class="card" href="manual/#chromebook-3180"><h3>Dell Chromebook 3180</h3>
+          <p>The first target device. New drivers for USB 3 (xHCI keyboards, mice and drives), eMMC and SD cards,
+            the I2C touchpad and ACPI devices. It boots through MrChromebox firmware. USB, eMMC and ACPI are tested in
+            QEMU and VirtualBox; testing on the Chromebook itself is next.</p></a>
         <div class="card"><h3>TempleOS graphics and sound removed</h3>
           <p>The CPU-drawn 2D/3D graphics, the old window manager and the sound engine are gone, to be replaced by
             GPU and onboard-audio drivers. Without a framebuffer the terminal uses 80x25 VGA text mode.</p></div>

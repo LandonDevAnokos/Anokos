@@ -190,9 +190,18 @@
         <li><span class="num">04</span><div>
           <h3>Dell Chromebook 3180</h3>
           <ul>
-            <!-- TODO stage5: check against what stage 5 delivers. -->
-            <li>The first fully supported device: display, keyboard, touchpad, eMMC, USB keyboards and drives,
-              power off and reboot. It boots through MrChromebox's UEFI firmware.</li>
+            <li>USB 3 (xHCI): keyboards, mice, tablets and USB drives, with a HID report parser
+              (<code>UsbRep</code>).</li>
+            <li>eMMC and SD cards on SDHCI controllers, with GPT and MBR partitions; writes to the eMMC stay off
+              until <code>MmcWriteAllow(TRUE)</code> (<code>MmcRep</code>, <code>DskPrtRep</code>).</li>
+            <li>An ACPI AML reader that finds devices and their resources in the DSDT and SSDTs
+              (<code>AcpiDevRep</code>).</li>
+            <li>The DesignWare I2C controller and the touchpad, over HID-over-I2C or Elan's protocol
+              (<code>I2cRep</code>).</li>
+            <li>A Chromebook machine profile and keyboard layout: the top row is F1-F10, Search is Caps Lock.</li>
+            <li>The machine boots through MrChromebox firmware. USB, eMMC and ACPI are tested in QEMU and
+              VirtualBox. The touchpad and the real eMMC need testing on the Chromebook; the checklist is in the
+              <a href="manual/#chromebook-3180">manual</a>.</li>
           </ul>
         </div></li>
         <li><span class="num">05</span><div>
