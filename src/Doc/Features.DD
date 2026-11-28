@@ -1,18 +1,28 @@
          $WW,1$$FG,5$$TX+CX,"Anokos' Features"$$FG$
 
-* $FG,4$$TX,"x86_64",HTML="http://en.wikipedia.org/wiki/Amd64#AMD64"$$FG$, ring-0-only, single-address-map (identity), multitasking kernel with multicore support.
+* $FG,4$$TX,"x86_64",HTML="http://en.wikipedia.org/wiki/Amd64#AMD64"$$FG$, ring-0-only, single-address-map (identity), multitasking kernel with multicore support.  An ARM64 port is in progress.
 
-* Master/Slave MultiCore 
+* Master/Slave MultiCore
 
-* Free, $FG,2$public domain$FG$, $FG,2$100% open source$FG$.
+* Free software, licensed under the GPL, version 2 only.  $FG,2$100% open source$FG$.  (TempleOS, which Anokos descends from, was public domain.)
 
 * 64-bit $FG,2$compiler/assembler$FG$ for $LK,"TerryC",A="FI:::/Doc/TerryC.DD"$.  Truly compiles, doesn't interpret.  $FG,2$Just-in-Time$FG$ and $FG,2$Ahead-of-Time$FG$ compilation.  With $FG,2$JIT$FG$, no need for object or exe files.
 
+* A Python port of the compiler, in the repository's $FG,2$tools/terryc$FG$ folder, builds Anokos on Windows, Linux and macOS and produces the same binaries as the compiler inside Anokos.
+
 * No 32-bit krufty code.
 
-* Full-screen text terminal at the display's native resolution (VBE framebuffer), or 80x25 VGA text mode.
+* Boots with legacy BIOS or UEFI, from CD, hard disk or USB drive, all from one hybrid image.  Disk and UEFI boots load the system into a RAM disk mounted as $FG,2$A:$FG$.
 
-* Keyboard & Mouse drivers.
+* Full-screen text terminal at the display's native resolution (VBE or UEFI GOP framebuffer), or 80x25 VGA text mode.
+
+* A desktop with windows, desktop icons, menus and a file browser, on a 2D graphics library.  Start it with $FG,2$Desktop;$FG$.
+
+* PCI and PCIe enumeration, ACPI and SMBIOS hardware detection, and a driver model that binds drivers to devices.  See $LK,"Hardware Support",A="FI:::/Doc/WhyNotMore.DD"$.
+
+* PS/2 keyboard and mouse drivers.  USB keyboards, mice and drives through xHCI.  eMMC and SD cards through SDHCI.  I2C touchpads.
+
+* Support for the Dell Chromebook 3180.
 
 * ATA PIO Hard drives, support for $FG,2$FAT32$FG$ and $LK,"RedSea",A="FI:::/Doc/RedSea.DD"$ file systems with file compression.
 
@@ -20,7 +30,7 @@
 
 * $LK,"Partitioning",A="MN:DskPrt"$ tool, installer, $FG,2$boot loaders$FG$ for CD/DVD and hard disk.
 
-* 8-bit $FG,2$ASCII$FG$, not just 7-bit.  Supported in entire tool chain.  $FG,2$<CTRL-ALT-a>$FG$
+* 8-bit $FG,2$ASCII$FG$, not just 7-bit.  Supported in entire tool chain.
 
 * $FG,2$64-bit pointers$FG$.  All memory, even more than 4Gig, can be directly accessed by all tasks on all cores at all times.
 
@@ -34,6 +44,6 @@
 
 * Code $LK,"profiler",A="MN:Prof"$, $LK,"merge",A="MN:Merge"$, $LK,"diff",A="MN:Diff"$ utils.
 
-* Many games and $LK,"documentation",A="FI:::/Doc/HelpIndex.DD"$.
+* $LK,"Documentation",A="FI:::/Doc/HelpIndex.DD"$.
 
-* $FG,2$All source code$FG$ included.  Only compiles with the included Anokos compiler and assembler.
+* $FG,2$All source code$FG$ included.  It compiles with the included TerryC compiler and assembler, inside Anokos or with the Python port.

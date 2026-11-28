@@ -1,4 +1,4 @@
-$WW,1$Output and some key events go down a chain of putkey hndlrs in a $LK,"Circular Queue",A="HI:Circular Queue"$ with priorities.  $LK,"PutKey",A="MN:PutKey"$() and $LK,"PutS",A="MN:PutS"$() walk it from the lowest priority number and stop at the first hndlr that returns $FG,2$TRUE$FG$.
+$WW,1$Output and some key events go down a chain of putkey hndlrs in a $LK,"Circular Queue",A="HI:Data Types/Circular Queue"$ with priorities.  $LK,"PutKey",A="MN:PutKey"$() and $LK,"PutS",A="MN:PutS"$() walk it from the lowest priority number and stop at the first hndlr that returns $FG,2$TRUE$FG$.
 
 $LK,"KeyDevAdd",A="MN:KeyDevAdd"$() defines a putkey device with a priority.  "Device" might be a misnomer.  Currently, the following are defined:
 

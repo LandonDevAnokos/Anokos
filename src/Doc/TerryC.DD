@@ -1,5 +1,7 @@
 $WW,1$$FG,5$$TX+CX,"TerryC"$$FG$
 
+* TerryC began as TempleOS's HolyC, by Terry A. Davis.  Anokos renamed it.  Source files end in $FG,2$.TC$FG$ and headers in $FG,2$.TH$FG$.
+
 * See $LK,"::/Doc/CompilerOverview.DD"$.
 
 * See $LK,"Scoping and Linkage",A="FI:::/Doc/ScopingLinkage.DD"$ for details on $FG,2$extern$FG$, $FG,2$import$FG$, $FG,2$_extern$FG$, $FG,2$_import$FG$, etc.
@@ -210,7 +212,7 @@ $FG$$ID,-2$
 
 * With the $FG,2$#exe{}$FG$ feature in your src code, you can place programs that insert text into the stream of code being compiled.  See $LK,"#exe {}",A="FF:::/Kernel/KMain.TC,#exe {"$ for an example where the date/time and compile-time prompting for cfguration data is placed into a program.  $LK,"StreamPrint",A="MN:StreamPrint"$() places text into a src program stream following the conclusion of the $FG,2$#exe{}$FG$ blk.
 
-* No $FG,2$#define$FG$ functions exist (I'm not a fan)
+* No $FG,2$#define$FG$ functions exist.
 
 * No $FG,2$typedef$FG$, use $FG,2$class$FG$.
 
@@ -238,7 +240,7 @@ $FG$$ID,-2$
 
 * You CAN $LK,"Free",A="MN:Free"$() a $FG,2$NULL$FG$ ptr.  Useful variants of $LK,"MAlloc",A="MN:MAlloc"$() can be found $LK,"Here",A="MN:CAlloc"$.  Each task has a heap and you can $FG,2$MAlloc$FG$ and $FG,2$Free$FG$ off-of other task's heaps, or make an independent heap with $LK,"HeapCtrlInit",A="MN:HeapCtrlInit"$().  See $LK,"HeapLog",A="MN:HeapLog"$() for an example.
 
-* The stk does not grow because virtual mem is not used.  I recommend allocating large local vars from the heap.  You can change $LK,"MEM_DFT_STK",A="MN:MEM_DFT_STK"$ and recompile $FG,2$Kernel$FG$ or request more when doing a $LK,"Spawn",A="MN:Spawn"$().  You can use $LK,"CallStkGrow",A="MN:CallStkGrow"$(), but it's odd.  See Examples/StkGrow.TC. 
+* The stk does not grow because virtual mem is not used.  Allocate large local vars from the heap.  You can change $LK,"MEM_DFT_STK",A="MN:MEM_DFT_STK"$ and recompile $FG,2$Kernel$FG$ or request more when doing a $LK,"Spawn",A="MN:Spawn"$().  You can use $LK,"CallStkGrow",A="MN:CallStkGrow"$(), but it's odd.  See Examples/StkGrow.TC. 
 
 * Only one base class is allowed.
 
