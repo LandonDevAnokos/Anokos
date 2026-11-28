@@ -224,6 +224,14 @@ were fixed in Starved Rock 1.0.0, in `src/Compiler/` and here alike:
   `CAlloc`'d. The output is deterministic, and the port writes the same
   zeros.
 
+- In AOT code, `OptPass4` turned a dereferenced constant address
+  (`*0x472(U16 *)`) into `[RIP+disp32]`, which in a module means "module
+  offset 0x472": the kernel read and wrote its own image. RIP-relative is
+  only right for module addresses (`IC_ABS_ADDR`) and, in JIT code, for
+  absolute ones; AOT constants now go through a register. This fixed
+  `AcpiInit`'s EBDA lookup and `MsHardRst`'s `0x9FC0` check, both reading
+  BIOS data area word 0x40E. `selfcheck` tests it (SCRipTest compiles and
+  loads a module that reads word 0x400).
 - **F64 compares** were not IEEE: `==`/`!=` compared the bits (so
   `-0.0==0.0` was false and `NaN==NaN` true), `<`/`>=` of an F64 in memory
   against 0.0 compared the bits as integers (`-0.0<0.0` was true), the x87
