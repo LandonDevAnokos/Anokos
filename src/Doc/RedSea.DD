@@ -11,7 +11,7 @@ U32 char_bmp_filename[8]=
 
 public class CDirEntry //64-byte fixed-size
 {
-  U16 attr;	//See $LK,"RS_ATTR_DIR",A="MN:RS_ATTR_DIR"$.  I would like to change these.
+  U16 attr;	//See $LK,"RS_ATTR_DIR",A="MN:RS_ATTR_DIR"$.
   U8 name[CDIR_FILENAME_LEN]; //See $LK,"char_bmp_filename",A="MN:char_bmp_filename"$, $LK,"FileNameChk",A="MN:FileNameChk"$
   I64 clus; (blk) //One sector per clus.
   I64 size;	//In bytes

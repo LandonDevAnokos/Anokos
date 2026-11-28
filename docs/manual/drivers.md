@@ -118,8 +118,8 @@ list (`PciVendorName`) and `::/Misc/PCIDevices.DD`, read the first time `PciRep`
         IRQ 10 (INTA)
 ```
 
-There is no MSI delivery yet: the capability offsets are recorded for the drivers that will
-need them (xHCI, NVMe).
+There is no MSI delivery yet: the capability offsets are recorded for drivers that will need
+them. The xHCI driver doesn't; it polls.
 
 ## Hardware detection
 

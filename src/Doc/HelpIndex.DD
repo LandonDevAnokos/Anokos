@@ -1,6 +1,6 @@
 $WW,1$$FG,5$$TX+CX,"Help"$$FG$
 
-Anokos boots to a full-screen text terminal.  Every line you type is $LK,"TerryC",A="FI:::/Doc/TerryC.DD"$, compiled and run, so $FG,2$Dir;$FG$ lists a directory and $FG,2$Man("Print");$FG$ shows the source of $FG,2$Print$FG$.  There are no windows, no mouse pointer and no sound: the TempleOS graphics library, window manager, editor and sound engine were removed in Starved Rock 1.0.0, to be replaced by GPU and audio drivers and a new desktop.
+Anokos boots to a full-screen text terminal.  Every line you type is $LK,"TerryC",A="FI:::/Doc/TerryC.DD"$, compiled and run, so $FG,2$Dir;$FG$ lists a directory and $FG,2$Man("Print");$FG$ shows the source of $FG,2$Print$FG$.  The terminal has no mouse pointer, there is no text editor yet and there is no sound.  Type $FG,2$Desktop;$FG$ to start the desktop, with windows, icons and a mouse pointer.
 
 $FG,2$Terminal keys$FG$
 $ID,2$$FG,2$<LEFT>$FG$ $FG,2$<RIGHT>$FG$ $FG,2$<HOME>$FG$ $FG,2$<END>$FG$	Move in the line
@@ -18,7 +18,7 @@ $LK,"Features",A="FI:::/Doc/Features.DD"$	$LK,"Requirements",A="FI:::/Doc/Requir
 $LK,"Strategic Decisions",A="FI:::/Doc/Strategy.DD"$
 $LK,"F.A.Q.",A="FI:::/Doc/FAQ.DD"$		$LK,"Glossary",A="FI:::/Doc/Glossary.DD"$
 $LK,"TerryC",A="FI:::/Doc/TerryC.DD"$  		$LK,"Compiler Index",A="FI:::/Doc/CompilerOverview.DD"$
-$LK,"Why Not More?",A="FI:::/Doc/WhyNotMore.DD"$
+$LK,"Hardware Support",A="FI:::/Doc/WhyNotMore.DD"$
 
 $FG,2$User Help$FG$
 $ID,2$$LK,"/Home Files",A="FF:::/Doc/GuideLines.DD,/Home Files"$

@@ -207,7 +207,8 @@ half-sequence). `0xE0` prefixes are held in `kbd.fifo` until the byte after them
 own private state, only so Ctrl+Alt hot keys can fire inside the interrupt (see below).
 
 **Outside the IRQ.** Someone has to call `KbdMsHndlr` regularly. In Anokos that's the
-terminal's pump task `AnoTermPumpTask` (every 15 ms); in TempleOS it was the window manager.
+terminal's pump task `AnoTermPumpTask` (every 15 ms), or the desktop's window server while the
+desktop runs; in TempleOS it was the window manager.
 `KbdMsHndlr` drains `kbd.fifo2` through `KbdHndlr`, which calls `KbdBuildSC` to update
 `kbd.scan_code`. For each new key event it pushes the scan code into
 `kbd.scan_code_fifo`, counts it in `kbd.cnt` and updates the down-key bitmaps

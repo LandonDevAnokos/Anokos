@@ -46,11 +46,11 @@ Options:
                  otherwise QEMU)
   --vm NAME      VirtualBox VM to use (created if missing, default AnokosBuild)
   --headless     `run`/`run-arm64` without a display window (QEMU)
-  --firmware     `run`: bios (default) or efi (VirtualBox EFI; QEMU needs --ovmf)
+  --firmware     `run`: bios (default) or efi (VirtualBox EFI; QEMU: its OVMF or --ovmf)
   --medium       `run`: iso (CD drive, default) or img (hard disk)
-  --disk-ctl     `run --medium img` (VirtualBox): sata (default), ide or usb
+  --disk-ctl     `run --medium img` (QEMU or VirtualBox): sata (default), ide or usb
   --keys         `run`: after --wait seconds type this (a CR is Enter), wait
-                 --wait2 seconds and take the screenshot (VirtualBox)
+                 --wait2 seconds and take the screenshot
   --board NAME   `run-arm64` machine: virt (default), rpi3 or rpi4
   --timeout SEC  stage-1 time limit (default 900)
 """
@@ -431,7 +431,7 @@ def arm64(timeout):
                            log=os.path.join(BUILD, "arm64build_qemu.log"))
     try:
         data = wait_serial(serial_log, "@@ARM64 DONE", timeout, vm_.running,
-                           fail_marker="TempleOS Debugger")
+                           fail_marker="Anokos Debugger")
         if data is not None and "@@ARM64 DONE" not in data:
             time.sleep(2)
             vm_.quit()
@@ -786,7 +786,7 @@ def main():
                     help="run: boot build/Anokos.ISO from a CD drive or build/Anokos.img "
                     "from a hard disk")
     ap.add_argument("--disk-ctl", choices=sorted(DISK_CTLS), default="sata",
-                    help="run --medium img (VirtualBox): the disk's controller")
+                    help="run --medium img (QEMU or VirtualBox): the disk's controller")
     ap.add_argument("--img", default=os.path.join(BUILD, "Anokos.img"), help="run: the disk image")
     ap.add_argument("--ovmf", help="run --firmware efi with QEMU: the OVMF firmware file")
     ap.add_argument("--wait2", type=int, default=10,

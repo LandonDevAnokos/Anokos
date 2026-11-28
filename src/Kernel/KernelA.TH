@@ -740,6 +740,10 @@ public class CHashTable
 
 #define KERNEL_MODULE_NAME	"/Kernel/Kernel"
 
+//The Anokos release. $LK,"sys_os_version",A="MN:sys_os_version"$ is the same number as an F64.
+#define OS_RELEASE_NAME	"Starved Rock"
+#define OS_RELEASE	"1.0.0"
+
 class CDbgInfo
 {
   U32	min_line,max_line;
@@ -1412,7 +1416,6 @@ public class CDoc //Linked Text File header
   I64	(*left_click_link)(CDoc *doc,CDocEntry *doc_e);
   I64	(*right_click_link)(CDoc *doc,CDocEntry *doc_e);
 
-  //See $LK,"::/Apps/Psalmody/JukeBox.TC"$
   U8	*user_put_data; //Passed to user_put_key() and user_put_s()
   Bool	(*user_put_key)(CDoc *doc,U8 *data,I64 ch,I64 sc);
   Bool	(*user_put_s)(CDoc *doc,U8 *data,U8 *st);
@@ -2527,7 +2530,7 @@ class CISOPriDesc
 #define MT_DVD		2
 
 #help_index "File/Low Level;File/Program Routines"
-//CDirEntry flags (Used by $LK,"FileMgr",A="MN:FileMgr"$())
+//CDirEntry flags
 #define CDIR_FILENAME_LEN	38 //Must include terminator zero
 public class CDirEntry
 {

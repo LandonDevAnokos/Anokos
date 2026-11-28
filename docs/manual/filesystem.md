@@ -3,11 +3,12 @@
 Storage has three layers: a block device (`CBlkDev`, one disk or RAM disk or image file),
 drives on it (`CDrv`, one partition each, named by a letter `A`-`Z`), and a file system on
 each drive (RedSea, Anokos's own, or FAT32). Everything is in 512-byte blocks, read with
-polled ATA PIO, through one shared write-through block cache. The generic layers are in
+polled ATA PIO or by a driver (USB drives, SD and eMMC), through one shared write-through block
+cache. The generic layers are in
 [src/Kernel/BlkDev/](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/BlkDev/),
 included in order by `MakeBlkDev.TC`, which also includes the drivers from
 [src/Drivers/](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/): `Storage/`
-(ATA/ATAPI, CD/DVD, the RAM disk) and `FileSys/` (RedSea, FAT32). See [Drivers](drivers.md).
+(ATA/ATAPI, CD/DVD, the RAM disk, disks served by drivers) and `FileSys/` (RedSea, FAT32). See [Drivers](drivers.md).
 
 ## The layers
 
@@ -19,6 +20,7 @@ RedSeaFileRead ...      FAT32FileRead ...       FileSysRedSea, FileSysFAT
 BlkRead(dv,buf,blk,cnt) / BlkWrite               DskBlk
         |  disk cache (DskCache), drive locks (DskDrv, DskBlkDev)
 RAMDskRBlks (RAMDsk) | ISO file (FBlkRead) | ATARBlks / ATAWBlks (DskATA)
+  | drvr_rblks / drvr_wblks (DskDrvr: USB drives, SD, eMMC)
 ```
 
 Block numbers at the `BlkRead` level are absolute on the device. A drive covers
@@ -304,8 +306,8 @@ ISO 9660 itself isn't supported (`FSt_ISO9660` is listed as "Not Supported"). An
 RedSea inside an ISO wrapper. `ISOInit` in
 [DskCDDVD.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Storage/DskCDDVD.TC)
 reads the volume descriptors; if the supplementary descriptor's publisher is
-`"TempleOS RedSea"`, it mounts the RedSea image that starts after the descriptors (block 76,
-or 12 blocks later when there's an El Torito boot record descriptor). The writer side is
+`"Anokos RedSea"` (stock TempleOS looks for `"TempleOS RedSea"`), it mounts the RedSea image
+that starts after the descriptors (block 76, or 12 blocks later when there's an El Torito boot record descriptor). The writer side is
 `src/Anokos/Opt/Boot/DskISORedSea.TC`, called through `BDT_ISO_FILE_WRITE` drives.
 `DVDImageRead` copies a disc to an `.ISO` file and `DVDImageWrite` burns one.
 

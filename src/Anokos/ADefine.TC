@@ -4,7 +4,7 @@ U0 LoadDocDefines()
 {
   CBinFile *bfh=mem_boot_base-sizeof(CBinFile);
 
-  DefinePrint("DD_OS_NAME_VERSION","Anokos V%0.2f",sys_os_version);
+  DefinePrint("DD_OS_NAME_VERSION","Anokos %s %s",OS_RELEASE_NAME,OS_RELEASE);
 
   DefinePrint("DD_KERNEL","%08X",bfh);
   bfh(I64)+=bfh->file_size-1;

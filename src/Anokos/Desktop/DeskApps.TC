@@ -59,8 +59,8 @@ U0 DeskTermTask(U8 *arg)
   w->on_destroy=&DeskTermWndDel;
   TermAttach(t);
   Cd("~");
-  "Anokos V%5.3f terminal. Commands are TerryC. Exit; closes the window.\n\n",
-	sys_os_version;
+  "Anokos %s %s terminal. Commands are TerryC. Exit; closes the window.\n\n",
+	OS_RELEASE_NAME,OS_RELEASE;
   if (*cmd)
     try
       ExePutS(cmd);

@@ -736,7 +736,7 @@ def PrsUnaryTerm(cc, ps, _local_var, _tmpad, max_prec, unary_pre_prec, paren_pre
     if t == _O("("):
         if Lex(cc) == TK_IDENT and cc.hash_entry and \
                 cc.hash_entry.type & (HTT_CLASS | HTT_INTERNAL_TYPE):
-            LexExcept(cc, "Use TempleOS postfix typecasting at ")
+            LexExcept(cc, "Use Anokos postfix typecasting at ")
         else:
             _max_term(max_prec)
             if cc.lex_include_stk.flags & LFSF_DEFINE:
