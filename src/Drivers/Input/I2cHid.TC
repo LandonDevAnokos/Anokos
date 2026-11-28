@@ -1,0 +1,315 @@
+//Touchpads on I2C: HID over I2C (ACPI PNP0C50/ACPI0C50, the Microsoft
+//protocol) and Elan's own protocol (ELAN0000 and friends, as Linux's
+//elan_i2c driver speaks it), which is what Chromebooks like the Dell 3180
+//use. The touchpad's I2C address and bus come from its ACPI _CRS.
+//
+//Polled: the "I2C input" task reads each touchpad about 100 times a second
+//(the interrupt line needs a GPIO driver Anokos doesn't have yet). Finger
+//motion becomes relative pointer motion in ms_hard, like the PS/2 mouse;
+//a click of the pad is the left button. $LK,"I2cRep",A="MN:I2cRep"$ shows the devices.
+
+#help_index "Drivers/I2C"
+
+#define I2CK_HID	1
+#define I2CK_ELAN	2
+
+class CI2cInput
+{
+  CI2cInput *next;
+  CHwDev *hd;
+  CI2cBus *bus;
+  I64	kind,addr,hz,
+	desc_reg,in_reg,cmd_reg,rd_reg,rd_len,max_in,vid,pid,
+	max_x,max_y,reports,errs,empty;
+  U8	*buf,*err;
+  CHidPtr ptr;
+  Bool	ok,pad[7];
+};
+
+class CI2cInGlbls
+{
+  CI2cInput *head;
+  I64	cnt;
+  CTask	*task;
+};
+CI2cInGlbls i2c_in;
+
+//I2C HID _DSM: function 1 returns the HID descriptor register.
+U8 i2c_hid_dsm_uuid[16]={0xF7,0xF6,0xDF,0x3C,0x67,0x42,0x55,0x45,
+	0xAD,0x05,0xB3,0x0A,0x3D,0x89,0x38,0xDE};
+
+I64 I2cRegRead(CI2cInput *t,I64 rg,U8 *buf,I64 len)
+{//Write a 16-bit register number, read len bytes.
+  U8 w[2];
+  w[0]=rg;
+  w[1]=rg>>8;
+  return I2cXfer(t->bus,t->addr,w,2,buf,len,t->hz);
+}
+
+I64 I2cRegWrite16(CI2cInput *t,I64 rg,I64 val)
+{
+  U8 w[4];
+  w[0]=rg;
+  w[1]=rg>>8;
+  w[2]=val;
+  w[3]=val>>8;
+  return I2cXfer(t->bus,t->addr,w,4,NULL,0,t->hz);
+}
+
+I64 I2cHidDescReg(CHwDev *hd)
+{//From _DSM, else the usual 1.
+  CAcpiDev *ad=hd->acpi;
+  CAmlVal args[4],res;
+  I64 rg=1;
+  MemSet(args,0,sizeof(CAmlVal)*4);
+  MemSet(&res,0,sizeof(CAmlVal));
+  args[0].type=AV_BUF;
+  args[0].len=16;
+  args[0].buf=MAlloc(17);
+  MemCpy(args[0].buf,i2c_hid_dsm_uuid,16);
+  args[1].type=AV_INT;
+  args[1].i=1;
+  args[2].type=AV_INT;
+  args[2].i=1;
+  args[3].type=AV_PKG;
+  if (ad && AmlEvalChild(ad->path,"_DSM",&res,args,4) && res.type==AV_INT &&
+	0<res.i<0x10000)
+    rg=res.i;
+  AmlValFree(&res);
+  AmlValFree(&args[0]);
+  return rg;
+}
+
+Bool I2cHidStart(CI2cInput *t)
+{//HID over I2C: descriptor, power on, reset, report descriptor.
+  U8 d[30],w[4],*rd;
+  I64 n;
+  t->desc_reg=I2cHidDescReg(t->hd);
+  if (I2cRegRead(t,t->desc_reg,d,30)) {
+    t->err="no answer to the HID descriptor read";
+    return FALSE;
+  }
+  if (*d(U16 *)!=30 || *(d+2)(U16 *)!=0x0100) {
+    t->err="bad HID descriptor";
+    DrvrLog("I2C HID: descriptor length %d version 0x%X at register %d\n",
+	  *d(U16 *),*(d+2)(U16 *),t->desc_reg);
+    return FALSE;
+  }
+  t->rd_len=*(d+4)(U16 *);
+  t->rd_reg=*(d+6)(U16 *);
+  t->in_reg=*(d+8)(U16 *);
+  t->max_in=MinI64(*(d+10)(U16 *),256);
+  t->cmd_reg=*(d+16)(U16 *);
+  t->vid=*(d+20)(U16 *);
+  t->pid=*(d+22)(U16 *);
+  w[0]=t->cmd_reg;
+  w[1]=t->cmd_reg>>8;
+  w[2]=0x00;
+  w[3]=0x08; //SET_POWER on
+  I2cXfer(t->bus,t->addr,w,4,NULL,0,t->hz);
+  Sleep(1);
+  w[3]=0x01; //RESET
+  I2cXfer(t->bus,t->addr,w,4,NULL,0,t->hz);
+  Sleep(100);
+  t->buf=ACAlloc(MaxI64(t->max_in,2)+2);
+  I2cXfer(t->bus,t->addr,NULL,0,t->buf,MaxI64(t->max_in,2),t->hz); //Reset answer
+  n=MinI64(t->rd_len,4096);
+  rd=MAlloc(MaxI64(n,1));
+  if (!n || I2cRegRead(t,t->rd_reg,rd,n)) {
+    t->err="can't read the report descriptor";
+    Free(rd);
+    return FALSE;
+  }
+  if (!HidPtrParse(&t->ptr,rd,n)) {
+    t->err="no pointer in the report descriptor";
+    Free(rd);
+    return FALSE;
+  }
+  Free(rd);
+  return TRUE;
+}
+
+Bool I2cElanStart(CI2cInput *t)
+{//Elan: reset, descriptors, power on, wake, absolute mode, the pad's size.
+  U8 v[158];
+  I2cRegWrite16(t,0x0005,0x0100); //ETP_I2C_STAND_CMD: reset
+  Sleep(100);
+  I2cXfer(t->bus,t->addr,NULL,0,v,2,t->hz); //Reset acknowledgement
+  if (I2cRegRead(t,0x0001,v,30)) {//Device descriptor
+    t->err="no answer to the Elan descriptor read";
+    return FALSE;
+  }
+  I2cRegRead(t,0x0002,v,158); //Report descriptor (not needed)
+  if (!I2cRegRead(t,0x0307,v,2)) //Power: clear the disable bit
+    I2cRegWrite16(t,0x0307,*v(U16 *)&~1);
+  I2cRegWrite16(t,0x0005,0x0800); //Wake up
+  I2cRegWrite16(t,0x0300,0x0001); //Absolute mode
+  if (I2cRegRead(t,0x0106,v,2)) {
+    t->err="can't read the pad's size";
+    return FALSE;
+  }
+  t->max_x=*v(U16 *)&0x0FFF;
+  I2cRegRead(t,0x0107,v,2);
+  t->max_y=*v(U16 *)&0x0FFF;
+  if (!t->max_x || !t->max_y) {
+    t->err="the pad reports size 0";
+    return FALSE;
+  }
+  t->ptr.kind=HID_PTR_PAD;
+  t->ptr.x.lmax=t->max_x;
+  t->ptr.y.lmax=t->max_y;
+  t->buf=ACAlloc(40);
+  t->max_in=34;
+  return TRUE;
+}
+
+U0 I2cElanReport(CI2cInput *t,U8 *p)
+{//ETP report 0x5D: touch info, then 5 bytes for each finger touching.
+  I64 info=p[3],x=0,y=0,i;
+  U8 *f=p+4;
+  Bool touch=FALSE;
+  for (i=0;i<5;i++)
+    if (info&1<<(3+i)) {
+      if (!touch) {
+	x=(f[0]&0xF0)<<4|f[1];
+	y=t->max_y-(f[0]&0x0F)<<8|f[2];
+	touch=TRUE;
+      }
+      f+=5;
+    }
+  HidPadFeed(&t->ptr,x,y,touch,info&1);
+}
+
+U0 I2cInPoll(CI2cInput *t)
+{
+  I64 len;
+  if (!t->ok)
+    return;
+  if (I2cXfer(t->bus,t->addr,NULL,0,t->buf,t->max_in,t->hz)) {
+    if (++t->errs>200) {
+      t->ok=FALSE;
+      t->err="too many I2C errors, stopped";
+      "I2C %X: touchpad stopped after too many errors\n",t->addr;
+    }
+    return;
+  }
+  len=*t->buf(U16 *);
+  if (len<3 || len>t->max_in+2) {//No report waiting
+    t->empty++;
+    return;
+  }
+  t->reports++;
+  if (t->kind==I2CK_ELAN) {
+    if (t->buf[2]==0x5D)
+      I2cElanReport(t,t->buf);
+  } else
+    HidPtrReport(&t->ptr,t->buf+2,len-2);
+}
+
+U0 I2cInTask(I64)
+{
+  CI2cInput *t;
+  while (TRUE) {
+    for (t=i2c_in.head;t;t=t->next)
+      I2cInPoll(t);
+    Sleep(10);
+  }
+}
+
+Bool I2cInDrvrInit(CHwDev *hd)
+{//A touchpad found in ACPI. FALSE until its I2C bus is running.
+  CAcpiDev *ad=hd->acpi;
+  CI2cBus *b;
+  CI2cInput *t;
+  if (!ad || !ad->has_i2c) {
+    DrvrLog("I2C input %s: no I2cSerialBus in _CRS\n",hd->id);
+    return FALSE;
+  }
+  if (!(b=I2cBusFind(ad->i2c_bus))) {
+    DrvrLog("I2C input %s: bus %s isn't running (yet)\n",hd->id,ad->i2c_bus);
+    return FALSE;
+  }
+  if (!(t=hd->drvr_data)) {//Not after a failed try
+    t=ACAlloc(sizeof(CI2cInput));
+    t->next=i2c_in.head;
+    i2c_in.head=t;
+    i2c_in.cnt++;
+    hd->drvr_data=t;
+  }
+  t->hd=hd;
+  t->bus=b;
+  t->addr=ad->i2c_addr;
+  t->hz=ad->i2c_speed;
+  t->err=NULL;
+  if (!t->hz)
+    t->hz=100000;
+  if (!StrNCmp(hd->id,"ELAN",4) && (!hd->cid ||
+	StrCmp(hd->cid,"PNP0C50") && StrCmp(hd->cid,"ACPI0C50")))
+    t->kind=I2CK_ELAN;
+  else
+    t->kind=I2CK_HID;
+  if (t->kind==I2CK_ELAN)
+    t->ok=I2cElanStart(t);
+  else
+    t->ok=I2cHidStart(t);
+  if (!t->ok)
+    "I2C touchpad %s at 0x%02X on I2C %d: %s\n",hd->id,t->addr,b->num,t->err;
+  t->next=i2c_in.head;
+  i2c_in.head=t;
+  i2c_in.cnt++;
+  hd->drvr_data=t;
+  return t->ok;
+}
+
+public U0 I2cInStart()
+{//From $LK,"DrvrsLateInit",A="MN:DrvrsLateInit"$: start polling the touchpads.
+  if (i2c_in.head && !i2c_in.task)
+    i2c_in.task=Spawn(&I2cInTask,NULL,"I2C input");
+}
+
+public U0 I2cRep()
+{//I2C controllers and the devices Anokos drives on them.
+  CI2cBus *b;
+  CI2cInput *t;
+  U8 buf[STR_LEN];
+  if (!i2c.head)
+    "No I2C controller is running.\n";
+  for (b=i2c.head;b;b=b->next) {
+    "$$PURPLE$$I2C %d$$FG$$ %s",b->num,HwDevWhere(b->hd,buf);
+    if (b->path)
+      " %s",b->path;
+    " version %X, FIFOs %d/%d\n",b->ver,b->tx_depth,b->rx_depth;
+    "  SCL counts 100k %d/%d, 400k %d/%d, SDA hold %d (%z), %d transfers, "
+	  "%d errors\n",b->ss_hcnt,b->ss_lcnt,b->fs_hcnt,b->fs_lcnt,b->sda_hold,
+	  b->acpi_timing,"defaults\0from ACPI\0",b->xfers,b->errs;
+  }
+  for (t=i2c_in.head;t;t=t->next) {
+    "$$LTBLUE$$%s$$FG$$ %z at 0x%02X on I2C %d, %d Hz: ",t->hd->id,t->kind,
+	  "?\0HID over I2C\0Elan\0",t->addr,t->bus->num,t->hz;
+    if (t->ok)
+      "$$GREEN$$working$$FG$$, %d reports, %d errors\n",t->reports,t->errs;
+    else
+      "$$RED$$%s$$FG$$\n",t->err;
+    if (t->kind==I2CK_HID && t->desc_reg)
+      "  HID descriptor at %d, %04X:%04X, input %d bytes\n",t->desc_reg,
+	    t->vid,t->pid,t->max_in;
+    if (t->kind==I2CK_ELAN)
+      "  pad %d x %d\n",t->max_x,t->max_y;
+    if (t->ptr.kind)
+      HidPtrRep(&t->ptr);
+  }
+}
+
+U0 I2cInDrvrReg()
+{
+  CDrvr *d=DrvrNew("i2c-hid","Touchpads on I2C: HID over I2C and Elan",
+	DRVT_INPUT,&I2cInDrvrInit);
+  DrvrMatchAdd(d,DMK_HWID,,,"PNP0C50");
+  DrvrMatchAdd(d,DMK_HWID,,,"ACPI0C50");
+  DrvrMatchAdd(d,DMK_HWID,,,"ELAN0000");
+  DrvrMatchAdd(d,DMK_HWID,,,"ELAN0100");
+  DrvrMatchAdd(d,DMK_HWID,,,"ELAN0600");
+  DrvrMatchAdd(d,DMK_HWID,,,"ELAN0601");
+  DrvrMatchAdd(d,DMK_HWID,,,"ELAN0602");
+  DrvrMatchAdd(d,DMK_HWID,,,"ELAN1000");
+}

@@ -349,9 +349,29 @@ I64 HidFldGet(CHidFld *f,U8 *data,I64 len)
   return res;
 }
 
+public U0 HidPadFeed(CHidPtr *hp,I64 x,I64 y,Bool tip,I64 bttns,I64 dz=0)
+{//Touchpad: finger motion becomes relative motion. The pad's width
+//(hp->x.lmin..lmax) is about 1.5 screen widths.
+  I64 dx=0,dy=0,rx=hp->x.lmax-hp->x.lmin;
+  if (rx<=0) rx=1;
+  if (tip && hp->touching) {
+    hp->acc_x+=(x-hp->last_x)*MsScrnWidth*3;
+    hp->acc_y+=(y-hp->last_y)*MsScrnWidth*3;
+    dx=hp->acc_x/(2*rx);
+    dy=hp->acc_y/(2*rx);
+    hp->acc_x-=dx*2*rx;
+    hp->acc_y-=dy*2*rx;
+  } else
+    hp->acc_x=hp->acc_y=0;
+  hp->touching=tip;
+  hp->last_x=x;
+  hp->last_y=y;
+  HidMsFeed(dx,dy,dz,bttns);
+}
+
 public U0 HidPtrReport(CHidPtr *hp,U8 *rep,I64 len,Bool touchpad=FALSE)
 {//An input report (with its id byte if the device uses ids) to pointer motion.
-  I64 x,y,i,bttns=0,dz,dx,dy,rx,ry;
+  I64 x,y,i,bttns=0,dz,rx,ry;
   Bool tip;
   if (hp->has_ids) {
     if (len<1 || rep[0]!=hp->report_id)
@@ -374,28 +394,12 @@ public U0 HidPtrReport(CHidPtr *hp,U8 *rep,I64 len,Bool touchpad=FALSE)
     if (ry<=0) ry=1;
     HidMsFeed(0,0,dz,bttns,TRUE,(x-hp->x.lmin)*0xFFFF/rx,
 	  (y-hp->y.lmin)*0xFFFF/ry);
-  } else {//Touchpad: finger motion becomes relative motion
+  } else {
     if (hp->tip.found)
       tip=HidFldGet(&hp->tip,rep,len);
     else
       tip=TRUE;
-    dx=dy=0;
-    if (tip && hp->touching) {
-      rx=hp->x.lmax-hp->x.lmin;
-      if (rx<=0) rx=1;
-//The pad's width is about 1.5 screens.
-      hp->acc_x+=(x-hp->last_x)*MsScrnWidth*3;
-      hp->acc_y+=(y-hp->last_y)*MsScrnWidth*3;
-      dx=hp->acc_x/rx;
-      dy=hp->acc_y/rx;
-      hp->acc_x-=dx*rx;
-      hp->acc_y-=dy*rx;
-    } else
-      hp->acc_x=hp->acc_y=0;
-    hp->touching=tip;
-    hp->last_x=x;
-    hp->last_y=y;
-    HidMsFeed(dx,dy,dz,bttns);
+    HidPadFeed(hp,x,y,tip,bttns,dz);
   }
 }
 

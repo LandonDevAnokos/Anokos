@@ -25,5 +25,7 @@
 #include "/Drivers/Usb/UsbCore"
 #include "/Drivers/Firmware/Aml"
 #include "/Drivers/Storage/Sdhci"
+#include "/Drivers/Bus/I2cDw"
+#include "/Drivers/Input/I2cHid"
 #include "/Drivers/DrvList"
 #endif

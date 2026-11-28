@@ -24,6 +24,8 @@ U0 DrvrsRegister()
   AcpiPmDrvrReg;	//Power/Power
   XhciDrvrReg;		//Usb/Xhci
   SdhciDrvrReg;		//Storage/Sdhci
+  I2cDwDrvrReg;		//Bus/I2cDw
+  I2cInDrvrReg;		//Input/I2cHid
 //Interrupt controllers the kernel drives itself (KInts.TC, MultiProc.TC).
   d=DrvrNew("pic-8259","8259 PICs: IRQs 0-15",DRVT_INTCTRL,&DrvrBootInit,
 	DRVRF_BOOT);
@@ -155,4 +157,6 @@ public U0 DrvrsLateInit()
 //that need those start here (USB devices, the eMMC's drives, I2C input).
   UsbStart;		//Usb/UsbCore
   MmcStart;		//Storage/Sdhci: drive letters for eMMC/SD partitions
+  DrvrsBind;		//Again: I2C devices whose bus came later
+  I2cInStart;		//Input/I2cHid: poll the touchpads
 }
