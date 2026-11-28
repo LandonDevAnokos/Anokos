@@ -66,6 +66,11 @@ public extern U0 UsbRep(Bool ports=FALSE);
 public extern U0 UsbStart();
 public extern U8 *HwMmioPtr(I64 phys,I64 size=0x1000);
 
+#help_index "Drivers/SD and eMMC"
+public extern U0 MmcRep();
+public extern U0 MmcWriteAllow(Bool allow=TRUE);
+public extern U0 MmcStart();
+
 #help_index "File/Low Level/Disk Drivers"
 public extern CBlkDev *DskDrvrAdd(I64 blk_cnt,
 	Bool (*fp_rblks)(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt),

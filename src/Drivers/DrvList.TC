@@ -23,6 +23,7 @@ U0 DrvrsRegister()
   CmosRtcDrvrReg;	//Timer/RtcCmos
   AcpiPmDrvrReg;	//Power/Power
   XhciDrvrReg;		//Usb/Xhci
+  SdhciDrvrReg;		//Storage/Sdhci
 //Interrupt controllers the kernel drives itself (KInts.TC, MultiProc.TC).
   d=DrvrNew("pic-8259","8259 PICs: IRQs 0-15",DRVT_INTCTRL,&DrvrBootInit,
 	DRVRF_BOOT);
@@ -153,4 +154,5 @@ public U0 DrvrsLateInit()
 {//KMain calls it once the drives, the keyboard and tasks work: drivers
 //that need those start here (USB devices, the eMMC's drives, I2C input).
   UsbStart;		//Usb/UsbCore
+  MmcStart;		//Storage/Sdhci: drive letters for eMMC/SD partitions
 }

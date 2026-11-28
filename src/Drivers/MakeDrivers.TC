@@ -24,5 +24,6 @@
 #include "/Drivers/Usb/UsbMsc"
 #include "/Drivers/Usb/UsbCore"
 #include "/Drivers/Firmware/Aml"
+#include "/Drivers/Storage/Sdhci"
 #include "/Drivers/DrvList"
 #endif
