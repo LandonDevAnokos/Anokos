@@ -248,11 +248,9 @@ desktop still returns to the terminal. On a read-only boot disc the registry can
 
 ### Power off
 
-**Power Off** uses ACPI sleep state S5 (`DeskAcpiPowerOff`): it finds the FADT through the RSDT,
-reads `\_S5`'s sleep type from the DSDT, switches the chipset to ACPI mode if needed and writes
-`PM1a_CNT`. With 2 GiB of RAM or less the kernel's code heap covers the ACPI tables at the top of
-memory (see the bugs below), so when the DSDT can't be read it uses the known values of VirtualBox
-(5) and QEMU (0), and otherwise reports that power off isn't available.
+**Reboot** and **Power Off** ask first, leave the desktop and call the power driver's `Reboot`
+and `PowerOff` ([src/Drivers/Power/Power.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Power/Power.TC)):
+ACPI S5 from the DSDT's sleep type, then the power-off ports of QEMU, Bochs and VirtualBox.
 
 ## Known limits and bugs
 
@@ -262,8 +260,3 @@ memory (see the bugs below), so when the DSDT can't be read it uses the known va
   per-monitor layouts, icon positions aren't saved, and wallpapers can't be cycled.
 - Output from tasks that aren't started from a terminal window goes to the full-screen terminal,
   which shows it when you leave the desktop.
-- The kernel puts all RAM below `BIOSTotalMem` in the code heap when there is 2 GiB or less
-  (`BlkPoolsInit` in `src/Kernel/Mem/BlkPool.TC`), including the E820 ACPI ranges, so the ACPI
-  tables can be overwritten. This came from TempleOS.
-- `Kill(task,,TRUE)` (just break) calls `Break`, which breaks the calling task, not `task`. Also
-  from TempleOS.

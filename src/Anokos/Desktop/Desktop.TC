@@ -373,88 +373,6 @@ public U0 DeskAutoStart(Bool on=TRUE)
   DeskCfgSave;
 }
 
-//***** Power *****
-
-U8 *DeskPhys(I64 addr)
-{//Low physical memory through the uncached alias, always mapped.
-  return dev.uncached_alias+addr;
-}
-
-U8 *DeskAcpiRsdp()
-{
-  I64 a,ebda=*DeskPhys(0x40E)(U16 *)<<4;
-  if (0x80000<=ebda<0xA0000)
-    for (a=ebda;a<ebda+1024;a+=16)
-      if (!MemCmp(DeskPhys(a),"RSD PTR ",8))
-	return DeskPhys(a);
-  for (a=0xE0000;a<0x100000;a+=16)
-    if (!MemCmp(DeskPhys(a),"RSD PTR ",8))
-      return DeskPhys(a);
-  return NULL;
-}
-
-U8 *DeskAcpiTable(U8 *sig)
-{//An ACPI table by signature, through the RSDT.
-  U8 *rsdp=DeskAcpiRsdp,*rsdt,*t;
-  I64 i,n;
-  if (!rsdp) return NULL;
-  rsdt=DeskPhys(*(rsdp+16)(U32 *));
-  if (MemCmp(rsdt,"RSDT",4)) return NULL;
-  n=(*(rsdt+4)(U32 *)-36)/4;
-  for (i=0;i<n;i++) {
-    t=DeskPhys(*(rsdt+36+i*4)(U32 *));
-    if (!MemCmp(t,sig,4))
-      return t;
-  }
-  return NULL;
-}
-
-public Bool DeskAcpiPowerOff()
-{//Turn the machine off with ACPI sleep state S5. FALSE if that failed.
-  U8 *facp=DeskAcpiTable("FACP"),*dsdt,*p,*end;
-  I64 pm1a,pm1b,smi,en,slp_a=-1,slp_b=0,i;
-  if (!facp) return FALSE;
-  dsdt=DeskPhys(*(facp+40)(U32 *));
-  smi=*(facp+48)(U32 *);
-  en=*(facp+52);
-  pm1a=*(facp+64)(U32 *);
-  pm1b=*(facp+68)(U32 *);
-  if (!pm1a) return FALSE;
-  if (MemCmp(dsdt,"DSDT",4))
-    end=dsdt; //Unreadable: below 2 GiB the kernel heap can cover it
-  else
-    end=dsdt+*(dsdt+4)(U32 *)-8;
-  for (p=dsdt+36;p<end;p++)
-    if (!MemCmp(p,"_S5_",4) && p[4]==0x12 &&
-	  (p[-1]==0x08 || p[-2]==0x08 && p[-1]=='\\')) {
-      p+=5;
-      p+=(*p&0xC0)>>6+2; //Package length, element count
-      if (*p==0x0A) p++;
-      slp_a=*p++;
-      if (*p==0x0A) p++;
-      slp_b=*p;
-      break;
-    }
-  if (slp_a<0) {//No \_S5 found: values of known virtual machines
-    if (!MemCmp(facp+10,"VBOX",4))
-      slp_a=slp_b=5;
-    else if (!MemCmp(facp+10,"BOCHS",5))
-      slp_a=slp_b=0;
-    else
-      return FALSE;
-  }
-  if (smi && en && !(InU16(pm1a)&1)) {//Switch the chipset to ACPI mode
-    OutU8(smi,en);
-    for (i=0;i<100 && !(InU16(pm1a)&1);i++)
-      Sleep(10);
-  }
-  OutU16(pm1a,slp_a<<10|0x2000);
-  if (pm1b)
-    OutU16(pm1b,slp_b<<10|0x2000);
-  Sleep(500);
-  return FALSE;
-}
-
 //***** Panel *****
 
 I64 DeskPanelWnds()
@@ -1058,12 +976,10 @@ public U0 Desktop()
   DeskEnd(task);
   switch (quit) {
     case DESK_QUIT_REBOOT:
-      Reboot;
+      Reboot; //src/Drivers/Power/Power.TC: ACPI reset register, then fallbacks
       break;
     case DESK_QUIT_OFF:
-      "Powering off...\n";
-      if (!DeskAcpiPowerOff)
-	"Power off isn't available on this machine.\n";
+      PowerOff; //ACPI S5, then the emulators' power-off ports
       break;
     case 0:
       "The desktop stopped.\n";
