@@ -97,6 +97,22 @@ I64 SCFCmp2(F64 a,F64 b)
   return r;
 }
 
+U0 SCRipTest()
+{//Regression test: an AOT module derefs a constant address (BIOS data
+//area word 0x400, COM1's port). It once came out RIP-relative, reading
+//the module instead. The JIT read of the same word is the reference.
+  U8 *src="#include \"/Kernel/KernelA.TH\"\n"
+	"#include \"/Compiler/CompilerA.TH\"\n"
+	"#exe {Option(OPTf_EXTERNS_TO_IMPORTS,ON);};\n"
+	"#include \"/Kernel/KernelB.TH\"\n#include \"/Kernel/KernelC.TH\"\n"
+	"#exe {Option(OPTf_EXTERNS_TO_IMPORTS,OFF);};\n"
+	"\"\\n@@RIPAOT %X\\n\",*0x400(U16 *);\n";
+  FileWrite("B:/RipTest.PRJ",src,StrLen(src));
+  if (!Cmp("B:/RipTest","B:/RipTest"))
+    Load("B:/RipTest");
+  SCSerPrint("\n@@RIPJIT %X\n",*0x400(U16 *));
+}
+
 I64 sc_errs=-1,sc_arm_errs=-1,sc_nan_bits=0x7FF8000000000000,
 	sc_nnan_bits=0xFFF8000000000000;
 F64 sc_f[6];
@@ -148,6 +164,10 @@ if (!sc_errs) {
   if (!SCSendFile("B:/Kernel/Kernel.MAP.Z","MAP"))
     SCSendFile("B:/Kernel.MAP.Z","MAP");
 }
+try {
+  SCRipTest;
+} catch
+  PutExcept;
 SCSerPrint("\n@@ARM64 ERRORS %d\n",sc_arm_errs);
 if (!sc_arm_errs)
   SCSendFile("B:/Kernel/KernelArm64.IMG","IMAGE");

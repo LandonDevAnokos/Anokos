@@ -710,6 +710,15 @@ def selfcheck(vm, timeout, backend):
     print(f"F64 compare test: {'ok' if got == want else 'FAILED'} ({got}; want {want})")
     if got != want:
         ok = False
+    # A constant address read by an AOT module (SelfCheck.TC SCRipTest)
+    # must give what JIT code reads there.
+    aot = re.search(r"@@RIPAOT (\w+)", data)
+    jit = re.search(r"@@RIPJIT (\w+)", data)
+    rip_ok = bool(aot and jit and aot.group(1) == jit.group(1))
+    print(f"AOT constant-address test: {'ok' if rip_ok else 'FAILED'} "
+          f"(AOT {aot.group(1) if aot else 'missing'}, JIT {jit.group(1) if jit else 'missing'})")
+    if not rip_ok:
+        ok = False
     built = os.path.join(BUILD, "kernel")
     for tag, mtag, name, map_name in (("COMPILER", "CMAP", "Compiler.BIN", "Compiler.MAP"),
                                       ("KERNEL", "MAP", "Kernel.BIN.C", "Kernel.MAP")):
