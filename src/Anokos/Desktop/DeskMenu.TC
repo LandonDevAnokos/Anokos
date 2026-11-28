@@ -1,0 +1,220 @@
+//Desktop popup menus: the right-click menu, the window list and the
+//others.  A menu is a popup window; $LK,"MenuRun",A="MN:MenuRun"$() shows it and waits for
+//a choice, in the calling task.
+
+#help_index "Desktop"
+
+#define MENU_MAX	40
+#define MENU_SEP	-2	//Id of a separator line
+#define MENU_NO_SWATCH	0xFFFFFFFF
+
+public class CDeskMenu
+{
+  I64	cnt,sel,item_h,sep_h,head_h,pad,w,h,x0;
+  U8	*title;			//Header line, or NULL
+  U8	*labels[MENU_MAX];
+  I64	ids[MENU_MAX];
+  U32	swatch[MENU_MAX];	//Color square left of the label
+  CGfxSurf *icons[MENU_MAX];	//Or a small icon
+  Bool	dis[MENU_MAX];		//Shown dimmed, can't be chosen
+  CWnd	*wnd;
+};
+
+public U0 MenuInit(CDeskMenu *m,U8 *title=NULL)
+{
+  MemSet(m,0,sizeof(CDeskMenu));
+  m->title=title;
+  m->sel=-1;
+}
+
+public U0 MenuAdd(CDeskMenu *m,U8 *label,I64 id,CGfxSurf *icon=NULL,
+	U32 swatch=MENU_NO_SWATCH,Bool dis=FALSE)
+{//Add an item. The label "-" is a separator.
+  I64 i=m->cnt;
+  if (i>=MENU_MAX) return;
+  m->labels[i]=label;
+  if (!StrCmp(label,"-"))
+    id=MENU_SEP;
+  m->ids[i]=id;
+  m->icons[i]=icon;
+  m->swatch[i]=swatch;
+  m->dis[i]=dis;
+  m->cnt++;
+}
+
+I64 MenuItemY(CDeskMenu *m,I64 i)
+{
+  I64 j,y=m->pad+m->head_h;
+  for (j=0;j<i;j++)
+    if (m->ids[j]==MENU_SEP)
+      y+=m->sep_h;
+    else
+      y+=m->item_h;
+  return y;
+}
+
+I64 MenuItemAt(CDeskMenu *m,I64 x,I64 y)
+{//Selectable item at client point x,y, or -1.
+  I64 i,y0;
+  if (!(0<=x<m->w))
+    return -1;
+  for (i=0;i<m->cnt;i++) {
+    y0=MenuItemY(m,i);
+    if (m->ids[i]!=MENU_SEP && y0<=y<y0+m->item_h) {
+      if (m->dis[i])
+	return -1;
+      return i;
+    }
+  }
+  return -1;
+}
+
+U0 MenuDraw(CDeskMenu *m)
+{
+  CGfxSurf *s=&m->wnd->client;
+  I64 i,y,s1=gfx.ui_scale,ty;
+  U32 c;
+  GfxClear(s,0x2B2238);
+  GfxFrame(s,0,0,m->w,m->h,0x6F42A8);
+  if (m->title) {
+    ty=m->pad+(m->head_h-FONT_HEIGHT*s1)/2-s1;
+    GfxText(s,m->x0,ty,m->title,0xC9A8F0,s1);
+    GfxText(s,m->x0+1,ty,m->title,0xC9A8F0,s1);
+    GfxFill(s,m->pad,m->pad+m->head_h-2*s1,m->w-2*m->pad,s1,0x5B2C91);
+  }
+  for (i=0;i<m->cnt;i++) {
+    y=MenuItemY(m,i);
+    if (m->ids[i]==MENU_SEP) {
+      GfxFill(s,m->pad*2,y+m->sep_h/2,m->w-4*m->pad,1,0x4A3F5C);
+    } else {
+      if (i==m->sel) {
+	GfxRoundRect(s,m->pad,y,m->w-2*m->pad,m->item_h,3*s1,0x7A4CBF);
+	c=0xFFFFFF;
+      } else if (m->dis[i])
+	c=0x857C92;
+      else
+	c=0xEDE7F6;
+      if (m->icons[i])
+	GfxBlitAlpha(s,m->pad*3,y+(m->item_h-m->icons[i]->h)/2,m->icons[i]);
+      else if (m->swatch[i]!=MENU_NO_SWATCH) {
+	GfxFill(s,m->pad*3,y+m->item_h/4,m->item_h/2,m->item_h/2,
+	      m->swatch[i]);
+	GfxFrame(s,m->pad*3,y+m->item_h/4,m->item_h/2,m->item_h/2,c);
+      }
+      GfxText(s,m->x0,y+(m->item_h-FONT_HEIGHT*s1)/2,m->labels[i],c,s1);
+    }
+  }
+  WndUpdate(m->wnd);
+}
+
+I64 MenuNext(CDeskMenu *m,I64 i,I64 dir)
+{//Next selectable item from i going dir (+1 or -1), wrapping.
+  I64 n;
+  for (n=0;n<m->cnt;n++) {
+    i+=dir;
+    if (i<0) i=m->cnt-1;
+    if (i>=m->cnt) i=0;
+    if (m->ids[i]!=MENU_SEP && !m->dis[i])
+      return i;
+  }
+  return -1;
+}
+
+public I64 MenuRun(CDeskMenu *m,I64 x,I64 y,Bool by_kbd=FALSE)
+{//Show the menu with its top left near screen point x,y and wait.
+//Returns the chosen item's id, or -1 if the menu was closed.
+  CWndEvt e;
+  I64 i,n=0,s1=gfx.ui_scale,res=-1;
+  Bool moved=FALSE,has_icons=FALSE;
+  m->pad=2*s1;
+  m->item_h=FONT_HEIGHT*s1+6*s1;
+  m->sep_h=5*s1;
+  if (m->title)
+    m->head_h=m->item_h+2*s1;
+  else
+    m->head_h=0;
+  for (i=0;i<m->cnt;i++) {
+    n=MaxI64(n,StrLen(m->labels[i]));
+    if (m->icons[i] || m->swatch[i]!=MENU_NO_SWATCH)
+      has_icons=TRUE;
+  }
+  if (m->title)
+    n=MaxI64(n,StrLen(m->title));
+  m->x0=m->pad*4;
+  if (has_icons)
+    m->x0+=m->item_h;
+  m->w=m->x0+n*FONT_WIDTH*s1+m->pad*6;
+  m->h=MenuItemY(m,m->cnt)+m->pad;
+  x=ClampI64(x,0,gfx.w-m->w);
+  y=ClampI64(y,0,gfx.h-m->h);
+  if (!(m->wnd=WndNew("Menu",x,y,m->w,m->h,
+	WNDF_POPUP|WNDF_MOUSE|WNDF_SHADOW|WNDF_NOLIST)))
+    return -1;
+  if (by_kbd)
+    m->sel=MenuNext(m,-1,1);
+  MenuDraw(m);
+  while (TRUE) {
+    WndEvtGet(&e);
+    if (e.code==MSG_KEY_DOWN) {
+      switch (e.sc&0xFF) {
+	case SC_CURSOR_UP:
+	  m->sel=MenuNext(m,MaxI64(m->sel,0),-1);
+	  MenuDraw(m);
+	  break;
+	case SC_CURSOR_DOWN:
+	  if (m->sel<0)
+	    m->sel=MenuNext(m,-1,1);
+	  else
+	    m->sel=MenuNext(m,m->sel,1);
+	  MenuDraw(m);
+	  break;
+	case SC_HOME:
+	  m->sel=MenuNext(m,-1,1);
+	  MenuDraw(m);
+	  break;
+	case SC_END:
+	  m->sel=MenuNext(m,0,-1);
+	  MenuDraw(m);
+	  break;
+	case SC_ENTER:
+	  if (m->sel>=0) {
+	    res=m->ids[m->sel];
+	    goto mr_done;
+	  }
+	  break;
+	case SC_ESC:
+	  goto mr_done;
+      }
+    } else if (e.code==WND_MSG_CLOSE) {
+      if (e.w==m->wnd)
+	goto mr_done;
+    } else if (e.w==m->wnd)
+      switch (e.code) {
+	case MSG_MS_MOVE:
+	  i=MenuItemAt(m,e.x,e.y);
+	  if (i>=0) moved=TRUE;
+	  if (i!=m->sel) {
+	    m->sel=i;
+	    MenuDraw(m);
+	  }
+	  break;
+	case MSG_MS_L_DOWN:
+	case MSG_MS_L_D_DOWN:
+	  m->sel=MenuItemAt(m,e.x,e.y);
+	  MenuDraw(m);
+	  break;
+	case MSG_MS_L_UP:
+	case MSG_MS_R_UP:
+	  i=MenuItemAt(m,e.x,e.y);
+	  if (i>=0 && (e.code==MSG_MS_L_UP || moved)) {
+	    res=m->ids[i];
+	    goto mr_done;
+	  }
+	  break;
+      }
+  }
+mr_done:
+  WndDel(m->wnd);
+  m->wnd=NULL;
+  return res;
+}

@@ -1,0 +1,228 @@
+//Gfx compositor and the software (VBE framebuffer) backend.
+//
+//Drawing code marks changed screen regions with $LK,"GfxDirty",A="MN:GfxDirty"$().  Once per
+//frame $LK,"GfxUpdate",A="MN:GfxUpdate"$() asks gfx.compose (the window system) to redraw
+//each dirty region into the frame gfx.scrn, draws the mouse cursor on
+//top, and hands the regions to the backend's present().
+
+#help_index "Graphics/Gfx"
+
+//***** The software backend *****
+
+CGfxBackend gfx_soft_be;
+
+U0 GfxSoftPresent(CGfxSurf *f,I64 x,I64 y,I64 w,I64 h)
+{//Copy a region of the frame to the framebuffer, row by row.
+  U8 *dst=vbe.fb(U8 *)+y*vbe.pitch+x*sizeof(U32);
+  U32 *src=f->px+y*f->stride+x;
+  while (h-->0) {
+    MemCpy(dst,src,w*sizeof(U32));
+    dst+=vbe.pitch;
+    src+=f->stride;
+  }
+}
+
+public CGfxBackend *GfxSoftBackend()
+{//The CPU backend: frame in RAM, changed regions copied to vbe.fb.
+  MemSet(&gfx_soft_be,0,sizeof(CGfxBackend));
+  StrCpy(gfx_soft_be.name,"VBE framebuffer, CPU");
+  gfx_soft_be.w=vbe.width;
+  gfx_soft_be.h=vbe.height;
+  gfx_soft_be.present=&GfxSoftPresent;
+  return &gfx_soft_be;
+}
+
+//***** Dirty regions *****
+
+U0 GfxLock()
+{
+  while (LBts(&gfx.lock,0))
+    Yield;
+}
+
+U0 GfxUnlock()
+{
+  LBtr(&gfx.lock,0);
+}
+
+U0 GfxRectAdd(CGfxRect *lst,I64 *_cnt,I64 x0,I64 y0,I64 x1,I64 y1)
+{//Add a rectangle to a list, merging it with the ones it touches.
+  I64 i,cnt=*_cnt;
+  CGfxRect *r;
+  x0=MaxI64(x0,0);
+  y0=MaxI64(y0,0);
+  x1=MinI64(x1,gfx.w);
+  y1=MinI64(y1,gfx.h);
+  if (x0>=x1 || y0>=y1)
+    return;
+  for (i=0;i<cnt;i++) {
+    r=&lst[i];
+    if (x0<=r->x1 && x1>=r->x0 && y0<=r->y1 && y1>=r->y0) {
+      x0=MinI64(x0,r->x0);
+      y0=MinI64(y0,r->y0);
+      x1=MaxI64(x1,r->x1);
+      y1=MaxI64(y1,r->y1);
+      MemCpy(r,&lst[--cnt],sizeof(CGfxRect));
+      i=-1; //The union may touch others now
+    }
+  }
+  if (cnt==GFX_DIRTY_MAX) {//Full: everything becomes one rectangle
+    for (i=0;i<cnt;i++) {
+      r=&lst[i];
+      x0=MinI64(x0,r->x0);
+      y0=MinI64(y0,r->y0);
+      x1=MaxI64(x1,r->x1);
+      y1=MaxI64(y1,r->y1);
+    }
+    cnt=0;
+  }
+  r=&lst[cnt++];
+  r->x0=x0;
+  r->y0=y0;
+  r->x1=x1;
+  r->y1=y1;
+  *_cnt=cnt;
+}
+
+public U0 GfxDirty(I64 x,I64 y,I64 w,I64 h)
+{//Screen region (x,y,w,h) changed; compose it again next frame.
+  if (!gfx.active || w<=0 || h<=0)
+    return;
+  GfxLock;
+  GfxRectAdd(gfx.dirty,&gfx.dirty_cnt,x,y,x+w,y+h);
+  GfxUnlock;
+}
+
+public U0 GfxDirtyAll()
+{
+  GfxDirty(0,0,gfx.w,gfx.h);
+}
+
+//***** Cursor *****
+
+public U0 GfxCursorSet(CGfxSurf *img,I64 hot_x,I64 hot_y)
+{//Mouse pointer image (with alpha) and its hot spot.
+  if (gfx.be->cursor_set && (*gfx.be->cursor_set)(img,hot_x,hot_y))
+    return;
+  GfxSurfDel(gfx.cur_save);
+  gfx.cursor=img;
+  gfx.cur_hx=hot_x;
+  gfx.cur_hy=hot_y;
+  gfx.cur_save=GfxSurfNew(img->w,img->h);
+  gfx.cur_moved=TRUE;
+}
+
+public U0 GfxCursorMove(I64 x,I64 y,Bool show=TRUE)
+{
+  if (x==gfx.cur_x && y==gfx.cur_y && show==gfx.cur_show)
+    return;
+  gfx.cur_x=x;
+  gfx.cur_y=y;
+  gfx.cur_show=show;
+  if (gfx.be->cursor_move)
+    (*gfx.be->cursor_move)(x,y,show);
+  else
+    gfx.cur_moved=TRUE;
+}
+
+//***** Frames *****
+
+public U0 GfxUpdate()
+{//Compose the dirty regions, draw the cursor and present. Call often
+//(the window server does, every few milliseconds).
+  CGfxRect d[GFX_DIRTY_MAX],*r;
+  CGfxSurf *under;
+  I64 i,n,cx,cy;
+  Bool soft_cur;
+  if (!gfx.active)
+    return;
+  GfxLock;
+  n=gfx.dirty_cnt;
+  MemCpy(d,gfx.dirty,n*sizeof(CGfxRect));
+  gfx.dirty_cnt=0;
+  GfxUnlock;
+  for (i=0;i<n;i++) {
+    r=&d[i];
+    GfxClipSet(gfx.scrn,r->x0,r->y0,r->x1-r->x0,r->y1-r->y0);
+    if (gfx.compose)
+      (*gfx.compose)(gfx.scrn,r);
+    else
+      GfxFill(gfx.scrn,r->x0,r->y0,r->x1-r->x0,r->y1-r->y0,0);
+    GfxRectAdd(gfx.show,&gfx.show_cnt,r->x0,r->y0,r->x1,r->y1);
+  }
+  GfxClipAll(gfx.scrn);
+  soft_cur=gfx.cursor && !gfx.be->cursor_move;
+  if (soft_cur && gfx.cur_moved) {
+    GfxRectAdd(gfx.show,&gfx.show_cnt,gfx.cur_drawn_x,gfx.cur_drawn_y,
+	  gfx.cur_drawn_x+gfx.cursor->w,gfx.cur_drawn_y+gfx.cursor->h);
+    gfx.cur_drawn_x=gfx.cur_x-gfx.cur_hx;
+    gfx.cur_drawn_y=gfx.cur_y-gfx.cur_hy;
+    GfxRectAdd(gfx.show,&gfx.show_cnt,gfx.cur_drawn_x,gfx.cur_drawn_y,
+	  gfx.cur_drawn_x+gfx.cursor->w,gfx.cur_drawn_y+gfx.cursor->h);
+    gfx.cur_moved=FALSE;
+  }
+  if (!gfx.show_cnt)
+    return;
+  under=gfx.cur_save;
+  cx=gfx.cur_drawn_x;
+  cy=gfx.cur_drawn_y;
+  if (soft_cur && gfx.cur_show) {//Draw it into the frame, undo it after
+    GfxBlit(under,0,0,gfx.scrn,cx,cy,under->w,under->h);
+    GfxBlitAlpha(gfx.scrn,cx,cy,gfx.cursor);
+  }
+  for (i=0;i<gfx.show_cnt;i++) {
+    r=&gfx.show[i];
+    (*gfx.be->present)(gfx.scrn,r->x0,r->y0,r->x1-r->x0,r->y1-r->y0);
+  }
+  if (soft_cur && gfx.cur_show)
+    GfxBlit(gfx.scrn,cx,cy,under,0,0,under->w,under->h);
+  if (gfx.be->flush)
+    (*gfx.be->flush)();
+  gfx.show_cnt=0;
+  gfx.frames++;
+}
+
+public Bool GfxInit(CGfxBackend *be=NULL)
+{//Start the library on a backend (default: the software one).
+//Needs a 32-bit VBE framebuffer for the software backend.
+  if (gfx.active)
+    return TRUE;
+  if (!be) {
+    if (!Bt(&sys_run_level,RLf_VBE) || vbe.bpp!=32)
+      return FALSE;
+    be=GfxSoftBackend;
+  }
+  MemSet(&gfx,0,sizeof(CGfxGlbls));
+  gfx.mem_task=adam_task;
+  gfx.be=be;
+  gfx.w=be->w;
+  gfx.h=be->h;
+  gfx.ui_scale=MaxI64(1,vbe.scale);
+  gfx.sm_scale=MaxI64(1,gfx.ui_scale-1);
+  gfx.scrn=GfxSurfNew(gfx.w,gfx.h);
+  gfx.active=TRUE;
+  GfxDirtyAll;
+  return TRUE;
+}
+
+public U0 GfxEnd()
+{//Stop the library and free the frame.
+  if (!gfx.active)
+    return;
+  gfx.active=FALSE;
+  if (gfx.be->shutdown)
+    (*gfx.be->shutdown)();
+  GfxSurfDel(gfx.scrn);
+  GfxSurfDel(gfx.cur_save);
+  gfx.scrn=NULL;
+  gfx.cur_save=NULL;
+  gfx.cursor=NULL;
+  gfx.compose=NULL;
+}
+
+public Bool GfxScrnShot(U8 *filename="~/Shot.GFX.Z")
+{//Save the composed screen (without the cursor) as a GFX file.
+  if (!gfx.active)
+    return FALSE;
+  return GfxImgSave(filename,gfx.scrn);
+}

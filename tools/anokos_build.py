@@ -466,11 +466,9 @@ ARM64_MACHINES = {
 }
 
 
-def send_serial_keys(ser_sock, keys):
+def send_serial_keys(ser_addr, keys):
     """Type `keys` on the ARM64 serial console (the kernel's keyboard)."""
-    import socket
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.connect(ser_sock)
+    s = qemu_util.connect_endpoint(ser_addr)
     s.setblocking(False)
     for ch in keys.encode("latin-1"):
         s.send(bytes([ch]))
@@ -493,12 +491,11 @@ def run_arm64(board, headless, wait, img=None, keys=None):
     shot = os.path.join(ARM64_DIR, f"run_{board}.png")
     # The serial port is a socket (type into it: it's the keyboard) that
     # also logs everything to serial_log.
-    ser_sock = os.path.join(BUILD, f"arm64-{board}-serial.sock")
-    for f in (serial_log, ser_sock):
-        if os.path.exists(f):
-            os.remove(f)
+    if os.path.exists(serial_log):
+        os.remove(serial_log)
+    ser = qemu_util.local_endpoint(os.path.join(BUILD, f"arm64-{board}-serial.sock"))
     args = [*mach, "-m", mem, "-kernel", os.path.abspath(img),
-            "-chardev", f"socket,id=ser0,path={ser_sock},server=on,wait=off,logfile={serial_log}",
+            "-chardev", f"socket,id=ser0,{ser.chardev},server=on,wait=off,logfile={serial_log}",
             "-serial", "chardev:ser0"]
     if board == "virt":
         args += ["-device", "ramfb"]
@@ -509,7 +506,7 @@ def run_arm64(board, headless, wait, img=None, keys=None):
     if data and vm_.running():
         time.sleep(1.5)  # terminal start
         if keys:
-            send_serial_keys(ser_sock, keys.encode().decode("unicode_escape"))
+            send_serial_keys(ser.addr, keys.encode().decode("unicode_escape"))
         vm_.screenshot_png(shot)
         print(f"screenshot: {shot}")
     if os.path.exists(serial_log):
@@ -518,8 +515,9 @@ def run_arm64(board, headless, wait, img=None, keys=None):
     if headless:
         vm_.quit()
     else:
-        print(f"QEMU left running; serial console: {ser_sock} (e.g. `nc -U {ser_sock}`), "
-              f"log {serial_log}")
+        con = (f"{ser.addr} (e.g. `nc -U {ser.addr}`)" if isinstance(ser.addr, str)
+               else f"tcp {ser.addr[0]}:{ser.addr[1]}")
+        print(f"QEMU left running; serial console: {con}, log {serial_log}")
     if "@@ARM64 BOOT OK" not in data:
         raise SystemExit("ARM64 kernel did not report a successful boot")
 

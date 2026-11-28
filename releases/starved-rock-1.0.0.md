@@ -139,7 +139,7 @@ the same time.
 | 3 | Done: `src/Drivers` (storage, file systems, input, PCI, video, timers, power, ARM64 board drivers, moved byte-for-byte); PCI/PCIe enumeration through ECAM or ports 0xCF8/0xCFC with BARs and capabilities (`PciRep`); CPU, ACPI, SMBIOS and firmware detection (`HwRep`); a driver registry that binds drivers to PCI, legacy and ACPI devices (`DrvrRep`); machine profiles for a generic PC, VirtualBox, QEMU and the Chromebook 3180 (`MachineRep`); ACPI power off and reset (`PowerOff`, `Reboot`). Fixed: the code heap overwrote the ACPI tables, `Kill(task,,TRUE)` broke the caller, CMOS 12-hour clocks, HPET enable on non-ICH chipsets, BootDVDProbe leak |
 | 4 | Not started |
 | 5 | Not started |
-| 6 | Not started |
+| 6 | First version on `sr/stage6-desktop`: Gfx 2D library with a backend boundary (`src/Anokos/Gfx`), window system (`src/Anokos/Wnd`), xfdesktop-style desktop with Terminal and Files apps (`src/Anokos/Desktop`), started with `Desktop;`. See `docs/manual/desktop.md`. |
 | 7 | Not started |
 
 ## Paused 2026-11-27 (resume notes)
