@@ -22,6 +22,7 @@ U0 DrvrsRegister()
   TimerDrvrsReg;	//Timer/Timers
   CmosRtcDrvrReg;	//Timer/RtcCmos
   AcpiPmDrvrReg;	//Power/Power
+  XhciDrvrReg;		//Usb/Xhci
 //Interrupt controllers the kernel drives itself (KInts.TC, MultiProc.TC).
   d=DrvrNew("pic-8259","8259 PICs: IRQs 0-15",DRVT_INTCTRL,&DrvrBootInit,
 	DRVRF_BOOT);
@@ -145,4 +146,10 @@ public U0 DrvrsInit()
   if (hw_info.mach)
     ", machine: %s",hw_info.mach->name;
   '\n';
+}
+
+public U0 DrvrsLateInit()
+{//KMain calls it once the drives, the keyboard and tasks work: drivers
+//that need those start here (USB devices, the eMMC's drives, I2C input).
+  UsbStart;		//Usb/UsbCore
 }

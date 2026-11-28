@@ -1,0 +1,897 @@
+//xHCI USB host controller (USB 3), PCI class 0C0330. Intel Braswell's
+//is 8086:22B5; any xHCI works. Written from the xHCI 1.2 specification.
+//
+//There are no interrupts: the event ring is polled, by the USB task
+//($LK,"UsbTask",A="MN:UsbTask"$) and by any task waiting for its own transfer. One command
+//ring, one event ring (interrupter 0), one transfer ring per endpoint,
+//each one 4 KiB page of 256 TRBs ending in a Link TRB.
+//All DMA memory comes from the code heap (below 2 GiB) so 32-bit-only
+//controllers work too. The kernel's map is identity, so a pointer is its
+//physical address.
+//
+//What talks to devices is in $LK,"UsbCore",A="FI:::/Drivers/Usb/UsbCore.TC"$, $LK,"UsbHid",A="FI:::/Drivers/Usb/UsbHid.TC"$ and $LK,"UsbMsc",A="FI:::/Drivers/Usb/UsbMsc.TC"$.
+
+#help_index "Drivers/USB"
+
+#define XHCI_TRBS	256	//Per ring, the last one is the Link TRB
+#define XHCI_PORTS_MAX	64
+#define XHCI_SLOTS_MAX	64
+
+//TRB types
+#define TRB_NORMAL	1
+#define TRB_SETUP	2
+#define TRB_DATA	3
+#define TRB_STATUS	4
+#define TRB_LINK	6
+#define TRB_NOOP	8
+#define TRB_ENABLE_SLOT	9
+#define TRB_DISABLE_SLOT 10
+#define TRB_ADDR_DEV	11
+#define TRB_CFG_EP	12
+#define TRB_EVAL_CTX	13
+#define TRB_RST_EP	14
+#define TRB_STOP_EP	15
+#define TRB_SET_DEQ	16
+#define TRB_EV_XFER	32
+#define TRB_EV_CMD	33
+#define TRB_EV_PORT	34
+#define TRB_EV_HC	37
+
+//TRB control bits
+#define TRBF_CYCLE	1
+#define TRBF_TC		2	//Link: toggle cycle
+#define TRBF_ISP	4
+#define TRBF_CH		0x10
+#define TRBF_IOC	0x20
+#define TRBF_IDT	0x40
+#define TRBF_DIR_IN	0x10000
+
+//Completion codes
+#define XCC_SUCCESS	1
+#define XCC_DATA_BUF	2
+#define XCC_BABBLE	3
+#define XCC_XACT	4
+#define XCC_TRB		5
+#define XCC_STALL	6
+#define XCC_SHORT	13
+#define XCC_STOPPED	26
+#define XCC_STOPPED_LEN	27
+#define XCC_TIMEOUT	256	//Ours: no event came
+
+//Operational registers
+#define XOP_USBCMD	0x00
+#define XOP_USBSTS	0x04
+#define XOP_PAGESIZE	0x08
+#define XOP_DNCTRL	0x14
+#define XOP_CRCR	0x18
+#define XOP_DCBAAP	0x30
+#define XOP_CONFIG	0x38
+#define XOP_PORTSC	0x400
+
+#define XCMD_RUN	1
+#define XCMD_HCRST	2
+#define XSTS_HCH	1
+#define XSTS_HSE	4
+#define XSTS_CNR	0x800
+#define XSTS_HCE	0x1000
+
+//PORTSC
+#define PSC_CCS		0x1
+#define PSC_PED		0x2
+#define PSC_PR		0x10
+#define PSC_PP		0x200
+#define PSC_CSC		0x20000
+#define PSC_PEC		0x40000
+#define PSC_PRC		0x200000
+#define PSC_WPR		0x80000000
+#define PSC_CHANGES	0x00FE0000	//RW1C change bits
+#define PSC_KEEP	0x0E00C3E0	//Bits written back unchanged
+
+//USB speeds (PORTSC and slot context)
+#define USB_SPD_FULL	1
+#define USB_SPD_LOW	2
+#define USB_SPD_HIGH	3
+#define USB_SPD_SUPER	4
+
+class CXhciRing
+{
+  U8	*trbs;
+  I64	enq,cycle;
+};
+
+class CUsbEp
+{//One endpoint of a device.
+  I64	addr,		//bEndpointAddress: number, 0x80 for IN
+	attr,		//0 control, 1 isochronous, 2 bulk, 3 interrupt
+	mps,interval,burst,dci,
+	if_num;		//Interface it belongs to
+  CXhciRing ring;
+  I64	wait_trb,	//TRB whose event ends the transfer
+	cc,residual,len;
+  U8	*buf;		//For interrupt endpoints: the report buffer
+  Bool	busy,done,configured,pad[5];
+};
+
+#define USB_DEVS_IFS	8
+
+class CUsbIf
+{
+  I64	num,alt,cls,sub,proto,ep_cnt,
+	rd_len;		//HID: report descriptor length
+  U8	*drvr;		//Which class driver took it, or NULL
+  U8	*data;		//Its data
+};
+
+extern class CXhci;
+public class CUsbDev
+{//A device on a root port. See $LK,"UsbRep",A="MN:UsbRep"$.
+  CUsbDev *next,*last;
+  CXhci	*hc;
+  I64	num,port,speed,slot,lock;
+  U8	*in_ctx,*out_ctx,*ctrl_buf;
+  CUsbEp ep0;
+  CUsbEp *dci_ep[32];	//By DCI
+  U8	dev_desc[18],pad[6];
+  U8	*cfg;		//The whole configuration descriptor
+  I64	cfg_len,cfg_val,vid,pid,if_cnt;
+  CUsbIf ifs[USB_DEVS_IFS];
+  U8	*manufacturer,*product,*serial;
+  U8	*err;		//Why enumeration stopped, or NULL
+  Bool	gone,configured,pad2[6];
+};
+
+public class CXhci
+{//An xHCI controller.
+  CXhci	*next;
+  CHwDev *hd;
+  I64	num,phys;
+  U8	*base,*op,*rt,*db;
+  I64	ver,max_slots,max_ports,ctx_size,page_size,scratch_cnt,hcc1,lock,
+	cmd_lock;
+  I64	*dcbaa;
+  CXhciRing cmd;
+  U8	*evt,*erst;
+  I64	evt_deq,evt_cycle;
+  I64	cmd_wait,cmd_cc,cmd_slot;
+  Bool	cmd_done,ac64,running,pad[5];
+  CUsbDev *slot_dev[XHCI_SLOTS_MAX+1];
+  CUsbDev *port_dev[XHCI_PORTS_MAX+1];
+  U8	port_major[XHCI_PORTS_MAX+1],
+	port_chg[XHCI_PORTS_MAX+1],
+	port_fail[XHCI_PORTS_MAX+1];
+  I64	evt_cnt,port_evts,errs;
+};
+
+class CUsbGlbls
+{
+  CXhci	*hcs;
+  CUsbDev dev_head;
+  I64	hc_cnt,dev_cnt;
+  CTask	*task;
+  Bool	inited,scanned,verbose,pad[5];
+};
+CUsbGlbls usb;
+
+U0 UsbGlblsInit()
+{
+  if (!usb.inited) {
+    MemSet(&usb,0,sizeof(CUsbGlbls));
+    QueInit(&usb.dev_head);
+    usb.inited=TRUE;
+  }
+}
+
+U8 *UsbDmaAlloc(I64 size,I64 align=4096)
+{//Zeroed DMA memory below 2 GiB, in Adam's code heap, never freed while used.
+  return CAllocAligned(size,align,adam_task->code_heap);
+}
+
+public U8 *HwMmioPtr(I64 phys,I64 size=0x1000)
+{//Uncached CPU address of device registers below 4 GiB, NULL if none.
+  if (0<phys && phys+size<=0x100000000 && dev.uncached_alias)
+    return dev.uncached_alias+phys;
+  return NULL;
+}
+
+U0 MmioW64(U8 *p,I64 v)
+{//Low half first, as the xHCI spec allows.
+  *p(U32 *)=v&0xFFFFFFFF;
+  *(p+4)(U32 *)=v>>32&0xFFFFFFFF;
+}
+
+I64 MmioR64(U8 *p)
+{
+  return *p(U32 *)|*(p+4)(U32 *)<<32;
+}
+
+U8 *XhciCcName(I64 cc)
+{
+  switch (cc) {
+    case XCC_SUCCESS:	return "success";
+    case XCC_DATA_BUF:	return "data buffer error";
+    case XCC_BABBLE:	return "babble";
+    case XCC_XACT:	return "USB transaction error";
+    case XCC_TRB:	return "TRB error";
+    case XCC_STALL:	return "stall";
+    case 7:		return "resource error";
+    case 8:		return "bandwidth error";
+    case 9:		return "no slots";
+    case 11:		return "slot not enabled";
+    case 12:		return "endpoint not enabled";
+    case XCC_SHORT:	return "short packet";
+    case 17:		return "parameter error";
+    case 19:		return "context state error";
+    case XCC_STOPPED:	return "stopped";
+    case XCC_STOPPED_LEN: return "stopped";
+    case XCC_TIMEOUT:	return "timeout";
+  }
+  return "error";
+}
+
+U0 XhciRingInit(CXhciRing *r)
+{
+  U8 *link;
+  if (!r->trbs)
+    r->trbs=UsbDmaAlloc(XHCI_TRBS*16);
+  else
+    MemSet(r->trbs,0,XHCI_TRBS*16);
+  r->enq=0;
+  r->cycle=1;
+  link=r->trbs+(XHCI_TRBS-1)*16;
+  *link(I64 *)=r->trbs;
+  *(link+12)(U32 *)=TRB_LINK<<10|TRBF_TC; //Cycle 0: not ours yet
+}
+
+I64 XhciRingPut(CXhciRing *r,I64 param,I64 status,I64 ctl)
+{//Put one TRB on a ring, return its address. ctl without the cycle bit.
+  U8 *t=r->trbs+r->enq*16,*link;
+  I64 res=t;
+  *t(I64 *)=param;
+  *(t+8)(U32 *)=status;
+  *(t+12)(U32 *)=ctl|r->cycle; //Last: the controller may take it now
+  if (++r->enq==XHCI_TRBS-1) {
+    link=r->trbs+(XHCI_TRBS-1)*16;
+    *(link+12)(U32 *)=TRB_LINK<<10|TRBF_TC|r->cycle;
+    r->enq=0;
+    r->cycle^=1;
+  }
+  return res;
+}
+
+U8 *XhciPortSC(CXhci *hc,I64 port)
+{
+  return hc->op+XOP_PORTSC+0x10*(port-1);
+}
+
+U0 XhciDoorbell(CXhci *hc,I64 slot,I64 target)
+{
+  *(hc->db+4*slot)(U32 *)=target;
+}
+
+U0 XhciLock(I64 *lock)
+{
+  while (LBts(lock,0))
+    Yield;
+}
+
+U0 XhciUnlock(I64 *lock)
+{
+  LBtr(lock,0);
+}
+
+U0 XhciEvtXfer(CXhci *hc,U8 *e)
+{
+  I64 ptr=*e(I64 *),st=*(e+8)(U32 *),ctl=*(e+12)(U32 *),
+	slot=ctl>>24&0xFF,dci=ctl>>16&0x1F,cc=st>>24&0xFF;
+  CUsbDev *ud;
+  CUsbEp *ep;
+  if (!(0<slot<=XHCI_SLOTS_MAX) || !(ud=hc->slot_dev[slot]) ||
+	!(ep=ud->dci_ep[dci]) || !ep->busy)
+    return;
+  if ((cc==XCC_SUCCESS || cc==XCC_SHORT) && ptr!=ep->wait_trb) {
+//An earlier TRB of the transfer (short packet with ISP): wait for the end.
+    ep->residual+=st&0xFFFFFF;
+    return;
+  }
+  ep->cc=cc;
+  ep->residual+=st&0xFFFFFF;
+  ep->done=TRUE;
+  ep->busy=FALSE;
+}
+
+U0 XhciEvtsPoll(CXhci *hc)
+{//Handle every event waiting on the event ring. Any task can call it.
+  U8 *e;
+  I64 ctl,n=0,port;
+  if (LBts(&hc->lock,0))
+    return; //Someone else is doing it
+  while (TRUE) {
+    e=hc->evt+hc->evt_deq*16;
+    ctl=*(e+12)(U32 *);
+    if (ctl&1!=hc->evt_cycle)
+      break;
+    switch (ctl>>10&0x3F) {
+      case TRB_EV_XFER:
+	XhciEvtXfer(hc,e);
+	break;
+      case TRB_EV_CMD:
+	if (*e(I64 *)==hc->cmd_wait) {
+	  hc->cmd_cc=*(e+8)(U32 *)>>24&0xFF;
+	  hc->cmd_slot=ctl>>24&0xFF;
+	  hc->cmd_done=TRUE;
+	}
+	break;
+      case TRB_EV_PORT:
+	port=*e(U32 *)>>24&0xFF;
+	if (0<port<=XHCI_PORTS_MAX)
+	  hc->port_chg[port]=TRUE;
+	hc->port_evts++;
+	break;
+      case TRB_EV_HC:
+	hc->errs++;
+	break;
+    }
+    hc->evt_cnt++;
+    n++;
+    if (++hc->evt_deq==XHCI_TRBS) {
+      hc->evt_deq=0;
+      hc->evt_cycle^=1;
+    }
+  }
+  if (n)
+    MmioW64(hc->rt+0x20+0x18,hc->evt+hc->evt_deq*16|8); //ERDP, clear EHB
+  LBtr(&hc->lock,0);
+}
+
+I64 XhciCmd(CXhci *hc,I64 param,I64 ctl,I64 *_slot=NULL,F64 timeout=2.0)
+{//Run one command, return its completion code.
+  F64 t0;
+  I64 res;
+  XhciLock(&hc->cmd_lock);
+  hc->cmd_done=FALSE;
+  hc->cmd_wait=XhciRingPut(&hc->cmd,param,0,ctl);
+  XhciDoorbell(hc,0,0);
+  t0=tS;
+  while (!hc->cmd_done && tS-t0<timeout) {
+    XhciEvtsPoll(hc);
+    if (!hc->cmd_done)
+      Yield;
+  }
+  if (hc->cmd_done) {
+    res=hc->cmd_cc;
+    if (_slot)
+      *_slot=hc->cmd_slot;
+  } else {
+    res=XCC_TIMEOUT;
+    hc->errs++;
+    DrvrLog("xHCI %d: command %X timed out\n",hc->num,ctl);
+  }
+  hc->cmd_wait=0;
+  XhciUnlock(&hc->cmd_lock);
+  return res;
+}
+
+I64 XhciXferWait(CXhci *hc,CUsbEp *ep,F64 timeout)
+{//Wait for an endpoint's transfer to end. Returns its completion code.
+  F64 t0=tS;
+  while (!ep->done && tS-t0<timeout) {
+    XhciEvtsPoll(hc);
+    if (!ep->done)
+      Yield;
+  }
+  if (!ep->done)
+    return XCC_TIMEOUT;
+  return ep->cc;
+}
+
+U8 *XhciInCtx(CUsbDev *ud,I64 n)
+{//Input context: 0 control, 1 slot, 2 EP0, n=dci+1.
+  return ud->in_ctx+n*ud->hc->ctx_size;
+}
+
+U8 *XhciOutCtx(CUsbDev *ud,I64 dci)
+{//Device context: 0 slot, dci.
+  return ud->out_ctx+dci*ud->hc->ctx_size;
+}
+
+U0 XhciEpRepair(CUsbDev *ud,CUsbEp *ep,Bool stop)
+{//After a stall, error or timeout: reset or stop the endpoint and move its
+//dequeue pointer past what was queued, so the ring can be used again.
+  CXhci *hc=ud->hc;
+  I64 cc;
+  if (stop)
+    XhciCmd(hc,0,TRB_STOP_EP<<10|ep->dci<<16|ud->slot<<24,,0.5);
+  else
+    XhciCmd(hc,0,TRB_RST_EP<<10|ep->dci<<16|ud->slot<<24,,0.5);
+  ep->busy=FALSE;
+  cc=XhciCmd(hc,ep->ring.trbs+ep->ring.enq*16|ep->ring.cycle,
+	TRB_SET_DEQ<<10|ep->dci<<16|ud->slot<<24,,0.5);
+  if (cc!=XCC_SUCCESS && usb.verbose)
+    "USB %d: endpoint %d repair: %s\n",ud->num,ep->dci,XhciCcName(cc);
+}
+
+I64 XhciCtrl(CUsbDev *ud,I64 req_type,I64 req,I64 val,I64 idx,I64 len,
+	U8 *buf=NULL,F64 timeout=2.0)
+{//A control transfer on endpoint 0. Returns bytes moved, or -completion code.
+//len<=4096. buf may be anywhere: it is copied through ud->ctrl_buf.
+  CXhci *hc=ud->hc;
+  CUsbEp *ep=&ud->ep0;
+  I64 cc,trt=0,res;
+  Bool in=req_type&0x80;
+  if (ud->gone || len>4096)
+    return -XCC_TRB;
+  XhciLock(&ud->lock);
+  if (len && !in && buf)
+    MemCpy(ud->ctrl_buf,buf,len);
+  if (len) {
+    if (in) trt=3; else trt=2;
+  }
+  ep->done=FALSE;
+  ep->residual=0;
+  ep->cc=0;
+  ep->busy=TRUE;
+  XhciRingPut(&ep->ring,req_type|req<<8|val<<16|idx<<32|len<<48,8,
+	TRB_SETUP<<10|TRBF_IDT|trt<<16);
+  if (len) {
+    if (in)
+      XhciRingPut(&ep->ring,ud->ctrl_buf,len,TRB_DATA<<10|TRBF_DIR_IN);
+    else
+      XhciRingPut(&ep->ring,ud->ctrl_buf,len,TRB_DATA<<10);
+  }
+  if (len && in)
+    ep->wait_trb=XhciRingPut(&ep->ring,0,0,TRB_STATUS<<10|TRBF_IOC);
+  else
+    ep->wait_trb=XhciRingPut(&ep->ring,0,0,TRB_STATUS<<10|TRBF_IOC|TRBF_DIR_IN);
+  XhciDoorbell(hc,ud->slot,1);
+  cc=XhciXferWait(hc,ep,timeout);
+  if (cc==XCC_SUCCESS || cc==XCC_SHORT) {
+    res=len;
+    if (len && in && buf)
+      MemCpy(buf,ud->ctrl_buf,len);
+  } else {
+    res=-cc;
+    XhciEpRepair(ud,ep,cc==XCC_TIMEOUT);
+  }
+  XhciUnlock(&ud->lock);
+  return res;
+}
+
+I64 XhciXfer(CUsbDev *ud,CUsbEp *ep,U8 *dma,I64 len,F64 timeout=5.0)
+{//A bulk or interrupt transfer, waits for it. dma must be DMA memory that
+//doesn't cross a 64 KiB boundary. Returns bytes moved, or -completion code.
+  CXhci *hc=ud->hc;
+  I64 cc;
+  if (ud->gone || !ep->configured)
+    return -XCC_TRB;
+  ep->done=FALSE;
+  ep->residual=0;
+  ep->cc=0;
+  ep->busy=TRUE;
+  ep->len=len;
+  if (ep->addr&0x80)
+    ep->wait_trb=XhciRingPut(&ep->ring,dma,len,TRB_NORMAL<<10|TRBF_IOC|TRBF_ISP);
+  else
+    ep->wait_trb=XhciRingPut(&ep->ring,dma,len,TRB_NORMAL<<10|TRBF_IOC);
+  XhciDoorbell(hc,ud->slot,ep->dci);
+  cc=XhciXferWait(hc,ep,timeout);
+  if (cc==XCC_SUCCESS || cc==XCC_SHORT)
+    return len-ep->residual;
+  XhciEpRepair(ud,ep,cc==XCC_TIMEOUT);
+  return -cc;
+}
+
+U0 XhciXferStart(CUsbDev *ud,CUsbEp *ep,I64 len)
+{//Queue a transfer into ep->buf and return. ep->done says when it ends.
+  ep->done=FALSE;
+  ep->residual=0;
+  ep->cc=0;
+  ep->len=len;
+  ep->busy=TRUE;
+  ep->wait_trb=XhciRingPut(&ep->ring,ep->buf,len,
+	TRB_NORMAL<<10|TRBF_IOC|TRBF_ISP);
+  XhciDoorbell(ud->hc,ud->slot,ep->dci);
+}
+
+I64 XhciEp0Mps(I64 speed)
+{
+  switch (speed) {
+    case USB_SPD_LOW:
+    case USB_SPD_FULL:	return 8;
+    case USB_SPD_HIGH:	return 64;
+  }
+  return 512;
+}
+
+I64 XhciDevAddr(CUsbDev *ud)
+{//Enable a slot and address the device on ud->port. Returns a completion code.
+  CXhci *hc=ud->hc;
+  I64 cc,slot=0;
+  U8 *c;
+  cc=XhciCmd(hc,0,TRB_ENABLE_SLOT<<10,&slot);
+  if (cc!=XCC_SUCCESS || !(0<slot<=XHCI_SLOTS_MAX) || slot>hc->max_slots) {
+    if (cc==XCC_SUCCESS)
+      cc=9;
+    return cc;
+  }
+  ud->slot=slot;
+  if (!ud->out_ctx) {
+    ud->out_ctx=UsbDmaAlloc(4096);
+    ud->in_ctx=UsbDmaAlloc(4096);
+    ud->ctrl_buf=UsbDmaAlloc(4096);
+  } else {
+    MemSet(ud->out_ctx,0,4096);
+    MemSet(ud->in_ctx,0,4096);
+  }
+  hc->dcbaa[slot]=ud->out_ctx;
+  hc->slot_dev[slot]=ud;
+  ud->ep0.addr=0;
+  ud->ep0.attr=0;
+  ud->ep0.dci=1;
+  ud->ep0.mps=XhciEp0Mps(ud->speed);
+  ud->ep0.configured=TRUE;
+  XhciRingInit(&ud->ep0.ring);
+  ud->dci_ep[1]=&ud->ep0;
+//Input control context: add slot and EP0
+  *(XhciInCtx(ud,0)+4)(U32 *)=3;
+//Slot: speed, one context entry, root port
+  c=XhciInCtx(ud,1);
+  *c(U32 *)=ud->speed<<20|1<<27;
+  *(c+4)(U32 *)=ud->port<<16;
+//EP0: control, CErr 3
+  c=XhciInCtx(ud,2);
+  *(c+4)(U32 *)=3<<1|4<<3|ud->ep0.mps<<16;
+  *(c+8)(I64 *)=ud->ep0.ring.trbs|1;
+  *(c+16)(U32 *)=8;
+  return XhciCmd(hc,ud->in_ctx,TRB_ADDR_DEV<<10|slot<<24);
+}
+
+I64 XhciEp0MpsSet(CUsbDev *ud,I64 mps)
+{//Evaluate Context with EP0's real max packet size.
+  U8 *c;
+  ud->ep0.mps=mps;
+  MemSet(ud->in_ctx,0,2*ud->hc->ctx_size);
+  *(XhciInCtx(ud,0)+4)(U32 *)=2;
+  c=XhciInCtx(ud,2);
+  *(c+4)(U32 *)=3<<1|4<<3|mps<<16;
+  *(c+8)(I64 *)=ud->ep0.ring.trbs+ud->ep0.ring.enq*16|ud->ep0.ring.cycle;
+  *(c+16)(U32 *)=8;
+  return XhciCmd(ud->hc,ud->in_ctx,TRB_EVAL_CTX<<10|ud->slot<<24);
+}
+
+I64 XhciEpInterval(CUsbDev *ud,CUsbEp *ep)
+{//Endpoint context interval: 125 us * 2^n.
+  I64 i=ep->interval,n;
+  if (ep->attr!=3 && ep->attr!=1)
+    return 0;
+  if (ud->speed==USB_SPD_HIGH || ud->speed>=USB_SPD_SUPER ||
+	ep->attr==1) {
+    n=i-1;
+  } else {//Frames (ms): n=log2(8*frames)
+    if (i<1) i=1;
+    n=3;
+    while (1<<(n+1)<=8*i && n<10)
+      n++;
+  }
+  return ClampI64(n,0,15);
+}
+
+I64 XhciEpsCfg(CUsbDev *ud,Bool again=FALSE)
+{//Configure Endpoint with every endpoint in ud->eps (except EP0). again:
+//drop and add them, which also resets their rings and data toggles.
+  CXhci *hc=ud->hc;
+  CUsbEp *ep;
+  U8 *c;
+  I64 i,add=1,last=1,type,avg,cc;
+  MemSet(ud->in_ctx,0,33*hc->ctx_size);
+  for (i=2;i<32;i++)
+    if (ep=ud->dci_ep[i]) {
+      add|=1<<i;
+      last=i;
+      XhciRingInit(&ep->ring);
+      type=ep->attr;
+      if (ep->addr&0x80)
+	type+=4;
+      if (ep->attr==2)
+	avg=3072;
+      else
+	avg=ep->mps;
+      c=XhciInCtx(ud,i+1);
+      *c(U32 *)=XhciEpInterval(ud,ep)<<16;
+      *(c+4)(U32 *)=3<<1|type<<3|ep->burst<<8|ep->mps<<16;
+      *(c+8)(I64 *)=ep->ring.trbs|1;
+      if (ep->attr==3)
+	*(c+16)(U32 *)=avg|(ep->mps*(ep->burst+1))<<16;
+      else
+	*(c+16)(U32 *)=avg;
+    }
+  *(XhciInCtx(ud,0)+4)(U32 *)=add;
+  if (again)
+    *XhciInCtx(ud,0)(U32 *)=add&~3;
+  c=XhciInCtx(ud,1);
+  *c(U32 *)=ud->speed<<20|last<<27;
+  *(c+4)(U32 *)=ud->port<<16;
+  cc=XhciCmd(hc,ud->in_ctx,TRB_CFG_EP<<10|ud->slot<<24);
+  if (cc==XCC_SUCCESS)
+    for (i=2;i<32;i++)
+      if (ep=ud->dci_ep[i])
+	ep->configured=TRUE;
+  return cc;
+}
+
+U0 XhciSlotFree(CUsbDev *ud)
+{
+  CXhci *hc=ud->hc;
+  if (ud->slot) {
+    XhciCmd(hc,0,TRB_DISABLE_SLOT<<10|ud->slot<<24,,0.5);
+    hc->slot_dev[ud->slot]=NULL;
+    hc->dcbaa[ud->slot]=0;
+    ud->slot=0;
+  }
+}
+
+Bool XhciPortReset(CXhci *hc,I64 port)
+{//Reset a port (USB 2) or wait for link training (USB 3). TRUE if enabled.
+  U8 *r=XhciPortSC(hc,port);
+  I64 v;
+  F64 t0;
+  v=*r(U32 *);
+  if (!(v&PSC_CCS))
+    return FALSE;
+  if (hc->port_major[port]>=3) {
+    t0=tS;
+    while (!(*r(U32 *)&PSC_PED) && tS-t0<0.5)
+      Sleep(5);
+    if (*r(U32 *)&PSC_PED)
+      goto pr_done;
+    v=*r(U32 *);
+    *r(U32 *)=v&PSC_KEEP|PSC_WPR; //Warm reset
+  } else
+    *r(U32 *)=v&PSC_KEEP|PSC_PR;
+  t0=tS;
+  while (tS-t0<0.5) {
+    v=*r(U32 *);
+    if (v&PSC_PRC && !(v&PSC_PR))
+      break;
+    Sleep(2);
+  }
+  Sleep(20); //Reset recovery (USB 2: 10 ms)
+pr_done:
+  v=*r(U32 *);
+  *r(U32 *)=v&PSC_KEEP|v&PSC_CHANGES;
+  return ToBool(*r(U32 *)&PSC_PED);
+}
+
+U0 XhciExtCapsRead(CXhci *hc)
+{//BIOS hand-off and which ports are USB 2 or USB 3.
+  I64 off=hc->hcc1>>16&0xFFFF,id,v,i,first,cnt,major;
+  U8 *p;
+  F64 t0;
+  while (off) {
+    p=hc->base+off*4;
+    v=*p(U32 *);
+    id=v&0xFF;
+    if (id==1) {//USB Legacy Support: take it from the firmware
+      if (v&0x10000) {
+	*(p+3)(U8 *)=1; //OS owned semaphore
+	t0=tS;
+	while (*p(U32 *)&0x10000 && tS-t0<1.0)
+	  Sleep(10);
+	if (*p(U32 *)&0x10000)
+	  "xHCI %d: the firmware didn't give up the controller\n",hc->num;
+      }
+      *(p+4)(U32 *)=*(p+4)(U32 *)&0xFFFF1FEE|0xE0000000; //No SMIs
+    } else if (id==2) {//Supported Protocol
+      major=v>>24&0xFF;
+      first=*(p+8)(U32 *)&0xFF;
+      cnt=*(p+8)(U32 *)>>8&0xFF;
+      for (i=first;i<first+cnt && i<=XHCI_PORTS_MAX;i++)
+	hc->port_major[i]=major;
+    }
+    if (!(v>>8&0xFF))
+      break;
+    off+=v>>8&0xFF;
+  }
+}
+
+Bool XhciStart(CXhci *hc)
+{//Reset and start the controller. FALSE with a message if it fails.
+  U8 *ir;
+  I64 i,v,hcs1,hcs2,*sp;
+  F64 t0;
+  v=*hc->base(U32 *); //Dword reads: some controllers (QEMU) want them
+  hc->op=hc->base+v&0xFF;
+  hc->ver=v>>16&0xFFFF;
+  hcs1=*(hc->base+4)(U32 *);
+  hcs2=*(hc->base+8)(U32 *);
+  hc->hcc1=*(hc->base+0x10)(U32 *);
+  hc->db=hc->base+*(hc->base+0x14)(U32 *)&~3;
+  hc->rt=hc->base+*(hc->base+0x18)(U32 *)&~0x1F;
+  hc->max_slots=MinI64(hcs1&0xFF,XHCI_SLOTS_MAX);
+  hc->max_ports=MinI64(hcs1>>24&0xFF,XHCI_PORTS_MAX);
+  hc->ac64=hc->hcc1&1;
+  DrvrLog("xHCI %d: version %X, %d ports, %d slots, HCCPARAMS1 %X\n",
+	hc->num,hc->ver,hcs1>>24&0xFF,hcs1&0xFF,hc->hcc1);
+  if (hc->hcc1&4)
+    hc->ctx_size=64;
+  else
+    hc->ctx_size=32;
+  hc->scratch_cnt=hcs2>>27&0x1F|(hcs2>>21&0x1F)<<5;
+  if (hcs1==0xFFFFFFFF || !hc->max_ports) {
+    "xHCI %d: registers read 0x%X, not a working controller\n",hc->num,hcs1;
+    return FALSE;
+  }
+  XhciExtCapsRead(hc);
+//Stop
+  v=*(hc->op+XOP_USBCMD)(U32 *);
+  if (v&XCMD_RUN) {
+    *(hc->op+XOP_USBCMD)(U32 *)=v&~XCMD_RUN;
+    t0=tS;
+    while (!(*(hc->op+XOP_USBSTS)(U32 *)&XSTS_HCH) && tS-t0<0.1)
+      Sleep(1);
+  }
+//Reset
+  *(hc->op+XOP_USBCMD)(U32 *)=XCMD_HCRST;
+  Sleep(10);
+  t0=tS;
+  while ((*(hc->op+XOP_USBCMD)(U32 *)&XCMD_HCRST ||
+	*(hc->op+XOP_USBSTS)(U32 *)&XSTS_CNR) && tS-t0<1.0)
+    Sleep(5);
+  if (*(hc->op+XOP_USBCMD)(U32 *)&XCMD_HCRST ||
+	*(hc->op+XOP_USBSTS)(U32 *)&XSTS_CNR) {
+    "xHCI %d: reset didn't finish (USBSTS 0x%X)\n",hc->num,
+	  *(hc->op+XOP_USBSTS)(U32 *);
+    return FALSE;
+  }
+  hc->page_size=(*(hc->op+XOP_PAGESIZE)(U32 *)&0xFFFF)<<12;
+  if (hc->page_size!=4096 && hc->page_size)
+    "xHCI %d: page size %d (only 4096 tested)\n",hc->num,hc->page_size;
+//Memory
+  if (!hc->dcbaa) {
+    hc->dcbaa=UsbDmaAlloc(4096);
+    hc->evt=UsbDmaAlloc(XHCI_TRBS*16);
+    hc->erst=UsbDmaAlloc(64,64);
+  } else {
+    MemSet(hc->dcbaa,0,4096);
+    MemSet(hc->evt,0,XHCI_TRBS*16);
+  }
+  if (hc->scratch_cnt) {
+    sp=UsbDmaAlloc(hc->scratch_cnt*8,64);
+    for (i=0;i<hc->scratch_cnt;i++)
+      sp[i]=UsbDmaAlloc(MaxI64(hc->page_size,4096),
+	    MaxI64(hc->page_size,4096));
+    hc->dcbaa[0]=sp;
+  }
+  XhciRingInit(&hc->cmd);
+  hc->evt_deq=0;
+  hc->evt_cycle=1;
+  *hc->erst(I64 *)=hc->evt;
+  *(hc->erst+8)(U32 *)=XHCI_TRBS;
+//Program
+  *(hc->op+XOP_CONFIG)(U32 *)=*(hc->op+XOP_CONFIG)(U32 *)&~0xFF|hc->max_slots;
+  *(hc->op+XOP_DNCTRL)(U32 *)=0;
+  MmioW64(hc->op+XOP_DCBAAP,hc->dcbaa);
+  MmioW64(hc->op+XOP_CRCR,hc->cmd.trbs|1);
+  ir=hc->rt+0x20;
+  *(ir+0x04)(U32 *)=4000;	//IMOD 1 ms
+  *(ir+0x08)(U32 *)=1;		//ERSTSZ
+  MmioW64(ir+0x18,hc->evt);	//ERDP
+  MmioW64(ir+0x10,hc->erst);	//ERSTBA
+  *ir(U32 *)=1;			//IMAN: clear IP, IE off (polled)
+//Run
+  *(hc->op+XOP_USBCMD)(U32 *)=XCMD_RUN;
+  t0=tS;
+  while (*(hc->op+XOP_USBSTS)(U32 *)&XSTS_HCH && tS-t0<0.1)
+    Sleep(1);
+  v=*(hc->op+XOP_USBSTS)(U32 *);
+  if (v&(XSTS_HCH|XSTS_HSE|XSTS_HCE)) {
+    "xHCI %d: didn't start (USBSTS 0x%X)\n",hc->num,v;
+    return FALSE;
+  }
+//Port power
+  if (hc->hcc1&8)
+    for (i=1;i<=hc->max_ports;i++) {
+      v=*XhciPortSC(hc,i)(U32 *);
+      if (!(v&PSC_PP))
+	*XhciPortSC(hc,i)(U32 *)=v&PSC_KEEP|PSC_PP;
+    }
+  for (i=1;i<=hc->max_ports;i++)
+    hc->port_chg[i]=TRUE; //Look at every port once
+  hc->running=TRUE;
+  DrvrLog("xHCI %d: running, USBSTS %X\n",hc->num,*(hc->op+XOP_USBSTS)(U32 *));
+//A No Op command checks that the command and event rings work.
+  v=XhciCmd(hc,0,23<<10,,0.5);
+  if (v!=XCC_SUCCESS) {
+    "xHCI %d: the command ring doesn't answer (%s)\n",hc->num,XhciCcName(v);
+    hc->running=FALSE;
+    return FALSE;
+  }
+  return TRUE;
+}
+
+Bool XhciDrvrInit(CHwDev *hd)
+{//Start an xHCI controller. Its devices are found by the USB task.
+  CXhci *hc;
+  CPCIDev *p=hd->pci;
+  I64 phys=0,size=0,i;
+  UsbGlblsInit;
+  if (p) {
+    for (i=0;i<PCI_BARS_NUM;i++)
+      if (p->bar_type[i]&0x7F==PCIBT_MEM32 || p->bar_type[i]&0x7F==PCIBT_MEM64) {
+	phys=p->bar[i];
+	size=p->bar_size[i];
+	break;
+      }
+    PCIWriteU16(p->bus,p->dev,p->fun,PCIR_CMD,
+	  PCIReadU16(p->bus,p->dev,p->fun,PCIR_CMD)|PCI_CMD_MEM|PCI_CMD_MASTER);
+  } else {
+    phys=hd->mmio_base;
+    size=hd->mmio_size;
+  }
+  if (!size)
+    size=0x10000;
+  DrvrLog("xHCI: %s registers at %X size %X\n",hd->name,phys,size);
+  hc=ACAlloc(sizeof(CXhci));
+  hc->hd=hd;
+  hc->phys=phys;
+  hc->num=usb.hc_cnt;
+  if (!(hc->base=HwMmioPtr(phys,size))) {
+    "xHCI: registers at 0x%X can't be reached (above 4 GiB?)\n",phys;
+    Free(hc);
+    return FALSE;
+  }
+  if (!XhciStart(hc)) {
+    Free(hc);
+    return FALSE;
+  }
+  hc->next=usb.hcs;
+  usb.hcs=hc;
+  usb.hc_cnt++;
+  hd->drvr_data=hc;
+  return TRUE;
+}
+
+//***** Requests every device driver uses *****
+#define USB_DESC_DEV	1
+#define USB_DESC_CFG	2
+#define USB_DESC_STR	3
+
+I64 UsbDescGet(CUsbDev *ud,I64 type,I64 idx,U8 *buf,I64 len,I64 lang=0)
+{//GET_DESCRIPTOR. Returns bytes, or -completion code.
+  return XhciCtrl(ud,0x80,6,type<<8|idx,lang,len,buf);
+}
+
+I64 UsbClearHalt(CUsbDev *ud,CUsbEp *ep)
+{//CLEAR_FEATURE(ENDPOINT_HALT) after the host side was reset.
+  return XhciCtrl(ud,0x02,1,0,ep->addr,0);
+}
+
+U8 *UsbStrGet(CUsbDev *ud,I64 idx)
+{//A string descriptor in ASCII (Adam's heap), or NULL.
+  U8 buf[256],*res;
+  I64 i,n,lang;
+  if (!idx)
+    return NULL;
+  if (UsbDescGet(ud,USB_DESC_STR,0,buf,4)<4 || buf[0]<4)
+    lang=0x0409;
+  else
+    lang=*(buf+2)(U16 *);
+  MemSet(buf,0,256);
+  if (UsbDescGet(ud,USB_DESC_STR,idx,buf,255,lang)<2 || buf[1]!=3)
+    return NULL;
+  n=(buf[0]-2)/2;
+  res=ACAlloc(n+1);
+  for (i=0;i<n;i++) {
+    if (CH_SPACE<=buf[2+2*i]<0x7F && !buf[3+2*i])
+      res[i]=buf[2+2*i];
+    else
+      res[i]='?';
+  }
+  return res;
+}
+
+U0 XhciDrvrReg()
+{
+  CDrvr *d=DrvrNew("xhci","USB 3 host controller (xHCI), polled",
+	DRVT_USB,&XhciDrvrInit);
+  DrvrMatchAdd(d,DMK_PCI_CLASS,0x0C0330,0xFFFFFF);
+}

@@ -58,6 +58,32 @@ public extern CMachine *MachineFind(U8 *name);
 public extern U0 MachineLst();
 public extern U0 MachineRep(CMachine *m=NULL);
 
+#help_index "Drivers/USB"
+public extern U0 UsbRep(Bool ports=FALSE);
+public extern U0 UsbStart();
+public extern U8 *HwMmioPtr(I64 phys,I64 size=0x1000);
+
+#help_index "File/Low Level/Disk Drivers"
+public extern CBlkDev *DskDrvrAdd(I64 blk_cnt,
+	Bool (*fp_rblks)(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt),
+	Bool (*fp_wblks)(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt),
+	U8 *drvr_data,U8 *model=NULL,U8 *serial=NULL,I64 flags=0);
+public extern I64 DskDrvrMount(CBlkDev *bd,Bool quiet=FALSE);
+public extern U0 DskDrvrDel(CBlkDev *bd);
+public extern U0 DskPrtRep(CBlkDev *bd);
+public extern U0 DskDrvrRep();
+
+#help_index "Drivers/Input/HID"
+public extern U0 HidScPut(I64 sc,Bool up);
+public extern U0 HidMsFeed(I64 dx,I64 dy,I64 dz,I64 bttns,
+	Bool abs=FALSE,I64 ax=0,I64 ay=0);
+
+#help_index "Drivers"
+public extern U0 DrvrsLateInit();
+public extern Bool drvr_log_ser;
+public extern U0 DrvrLog(U8 *fmt,...);
+public extern Bool DrvrLogSer(Bool val=ON);
+
 #help_index "Drivers/Power"
 public extern U0 PowerOff();
 

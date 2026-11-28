@@ -2590,7 +2590,8 @@ public class CDirEntry
 #define BDT_ISO_FILE_READ	3
 #define BDT_ISO_FILE_WRITE	4
 #define BDT_ATAPI		5
-#define BDT_TYPES_NUM		6
+#define BDT_DRVR		6 //A driver in ::/Drivers reads and writes: USB, eMMC
+#define BDT_TYPES_NUM		7
 
 #define BDF_REMOVABLE		0x001
 #define BDF_INITIALIZED		0x002
@@ -2635,6 +2636,10 @@ public class CBlkDev
   CTask *owning_task;
   F64	last_time;
   U32	max_reads,max_writes;
+//$LK,"BDT_DRVR",A="MN:BDT_DRVR"$: the driver's functions. blk is from the start of the device.
+  U8	*drvr_data;
+  Bool	(*drvr_rblks)(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt);
+  Bool	(*drvr_wblks)(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt);
 };
 
 //Drive locked_flags

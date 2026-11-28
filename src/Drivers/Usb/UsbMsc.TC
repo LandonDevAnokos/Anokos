@@ -1,0 +1,301 @@
+//USB mass storage: bulk-only transport (BOT) with SCSI commands (INQUIRY,
+//TEST UNIT READY, REQUEST SENSE, READ CAPACITY 10/16, READ 10, WRITE 10).
+//Each unit with 512-byte blocks becomes a $LK,"BDT_DRVR",A="MN:BDT_DRVR"$ disk and its RedSea or
+//FAT32 partitions get drive letters ($LK,"DskDrvrMount",A="MN:DskDrvrMount"$). Data goes through a
+//64 KiB DMA buffer, so one command moves at most 128 blocks.
+
+#help_index "Drivers/USB"
+
+#define MSC_BUF_SIZE	0x10000
+#define MSC_LUNS_MAX	4
+
+class CUsbMsc
+{
+  CUsbDev *ud;
+  CUsbIf *ifc;
+  CUsbEp *ep_in,*ep_out;
+  I64	lun,tag,blk_cnt,blk_size,lock,errs,
+	sense_key,asc,ascq;
+  U8	*buf,*cbw,*csw;
+  CBlkDev *bd;
+  U8	vendor[9],product[17],model[32];
+  Bool	ready,pad[7];
+};
+
+U0 MscResetRecovery(CUsbMsc *m)
+{//Bulk-only reset, then reset both endpoints (host and device side).
+  CUsbDev *ud=m->ud;
+  XhciCtrl(ud,0x21,0xFF,0,m->ifc->num,0);
+  XhciEpsCfg(ud,TRUE);
+  UsbClearHalt(ud,m->ep_in);
+  UsbClearHalt(ud,m->ep_out);
+  m->errs++;
+}
+
+I64 MscXfer(CUsbMsc *m,CUsbEp *ep,U8 *dma,I64 len,F64 timeout)
+{//A bulk transfer; after a stall, clear it on the device too.
+  I64 r=XhciXfer(m->ud,ep,dma,len,timeout);
+  if (r==-XCC_STALL)
+    UsbClearHalt(m->ud,ep);
+  return r;
+}
+
+I64 MscCmd(CUsbMsc *m,U8 *cdb,I64 cdb_len,Bool in,I64 len,F64 timeout=10.0)
+{//One SCSI command, data through m->buf. 0: good, 1: check condition
+//(see m->sense_key), -1: transport failed (the device was reset).
+  U8 *cbw=m->cbw,*csw=m->csw;
+  I64 r,tag=++m->tag;
+  if (m->ud->gone)
+    return -1;
+  MemSet(cbw,0,32);
+  *cbw(U32 *)=0x43425355; //'USBC'
+  *(cbw+4)(U32 *)=tag;
+  *(cbw+8)(U32 *)=len;
+  if (in)
+    cbw[12]=0x80;
+  cbw[13]=m->lun;
+  cbw[14]=cdb_len;
+  MemCpy(cbw+15,cdb,cdb_len);
+  if (MscXfer(m,m->ep_out,cbw,31,timeout)!=31)
+    goto mc_reset;
+  if (len) {
+    if (in)
+      r=MscXfer(m,m->ep_in,m->buf,len,timeout);
+    else
+      r=MscXfer(m,m->ep_out,m->buf,len,timeout);
+    if (r<0 && r!=-XCC_STALL)
+      goto mc_reset;
+  }
+  r=MscXfer(m,m->ep_in,csw,13,timeout);
+  if (r==-XCC_STALL)
+    r=MscXfer(m,m->ep_in,csw,13,timeout);
+  if (r!=13 || *csw(U32 *)!=0x53425355 || *(csw+4)(U32 *)!=tag)
+    goto mc_reset;
+  switch (csw[12]) {
+    case 0: return 0;
+    case 1: return 1;
+  }
+mc_reset:
+  if (usb.verbose)
+    "USB %d: mass storage command 0x%02X failed, resetting\n",m->ud->num,cdb[0];
+  MscResetRecovery(m);
+  return -1;
+}
+
+I64 MscSense(CUsbMsc *m)
+{//REQUEST SENSE. Returns the sense key.
+  U8 cdb[6];
+  MemSet(cdb,0,6);
+  cdb[0]=0x03;
+  cdb[4]=18;
+  MemSet(m->buf,0,18);
+  if (MscCmd(m,cdb,6,TRUE,18))
+    return -1;
+  m->sense_key=m->buf[2]&15;
+  m->asc=m->buf[12];
+  m->ascq=m->buf[13];
+  return m->sense_key;
+}
+
+I64 MscCmdRetry(CUsbMsc *m,U8 *cdb,I64 cdb_len,Bool in,I64 len)
+{//A command, again after a unit attention or a reset.
+  I64 i,r;
+  for (i=0;i<3;i++) {
+    if (!in && len && i)
+      return -1; //Data to write was in m->buf; don't trust it after a retry
+    if (!(r=MscCmd(m,cdb,cdb_len,in,len)))
+      return 0;
+    if (r>0)
+      MscSense(m);
+    if (m->ud->gone)
+      break;
+  }
+  return r;
+}
+
+Bool MscRw(CUsbMsc *m,U8 *buf,I64 blk,I64 cnt,Bool wr)
+{
+  U8 cdb[10];
+  I64 n;
+  Bool res=TRUE;
+  if (m->ud->gone || !m->ready)
+    return FALSE;
+  XhciLock(&m->lock);
+  while (cnt>0) {
+    n=MinI64(cnt,MSC_BUF_SIZE/BLK_SIZE);
+    MemSet(cdb,0,10);
+    if (wr) {
+      cdb[0]=0x2A;
+      MemCpy(m->buf,buf,n*BLK_SIZE);
+    } else
+      cdb[0]=0x28;
+    cdb[2]=blk>>24;
+    cdb[3]=blk>>16;
+    cdb[4]=blk>>8;
+    cdb[5]=blk;
+    cdb[7]=n>>8;
+    cdb[8]=n;
+    if (MscCmdRetry(m,cdb,10,!wr,n*BLK_SIZE)) {
+      "USB %d: %z of block %d failed (sense %X/%02X/%02X)\n",m->ud->num,
+	    wr,"read\0write\0",blk,m->sense_key,m->asc,m->ascq;
+      res=FALSE;
+      break;
+    }
+    if (!wr)
+      MemCpy(buf,m->buf,n*BLK_SIZE);
+    buf+=n*BLK_SIZE;
+    blk+=n;
+    cnt-=n;
+  }
+  XhciUnlock(&m->lock);
+  return res;
+}
+
+Bool MscRBlks(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt)
+{
+  return MscRw(bd->drvr_data,buf,blk,cnt,FALSE);
+}
+
+Bool MscWBlks(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt)
+{
+  return MscRw(bd->drvr_data,buf,blk,cnt,TRUE);
+}
+
+U0 MscStrCpy(U8 *dst,U8 *src,I64 n)
+{//A space-padded SCSI string, trimmed.
+  I64 i;
+  for (i=0;i<n;i++)
+    if (CH_SPACE<=src[i]<0x7F)
+      dst[i]=src[i];
+    else
+      dst[i]=CH_SPACE;
+  dst[n]=0;
+  while (n>0 && dst[n-1]==CH_SPACE)
+    dst[--n]=0;
+}
+
+Bool MscLunStart(CUsbMsc *m)
+{//INQUIRY, wait until ready, READ CAPACITY. TRUE if it's a disk we can use.
+  U8 cdb[16];
+  I64 i,r;
+  MemSet(cdb,0,16);
+  cdb[0]=0x12;
+  cdb[4]=36;
+  MemSet(m->buf,0,36);
+  if (MscCmdRetry(m,cdb,6,TRUE,36))
+    return FALSE;
+  if (m->buf[0]&0x1F) {//0 is a direct access block device
+    "USB %d: LUN %d is SCSI device type %d, not a disk\n",m->ud->num,
+	  m->lun,m->buf[0]&0x1F;
+    return FALSE;
+  }
+  MscStrCpy(m->vendor,m->buf+8,8);
+  MscStrCpy(m->product,m->buf+16,16);
+  StrPrint(m->model,"%s %s",m->vendor,m->product);
+  MemSet(cdb,0,16);
+  for (i=0;i<20;i++) {//TEST UNIT READY: the first ones report unit attention
+    if (!(r=MscCmd(m,cdb,6,FALSE,0)))
+      break;
+    if (r>0 && MscSense(m)==2 && m->asc==0x3A) {
+      "USB %d: %s: no medium\n",m->ud->num,m->model;
+      return FALSE;
+    }
+    Sleep(100);
+  }
+  if (r)
+    "USB %d: %s isn't ready, trying anyway\n",m->ud->num,m->model;
+  MemSet(cdb,0,16);
+  cdb[0]=0x25;
+  if (MscCmdRetry(m,cdb,10,TRUE,8))
+    return FALSE;
+  m->blk_cnt=EndianU32(*m->buf(U32 *))+1;
+  m->blk_size=EndianU32(*(m->buf+4)(U32 *));
+  if (m->blk_cnt==0x100000000) {
+    MemSet(cdb,0,16);
+    cdb[0]=0x9E;
+    cdb[1]=0x10;
+    cdb[13]=32;
+    if (MscCmdRetry(m,cdb,16,TRUE,32))
+      return FALSE;
+    m->blk_cnt=EndianU32(*m->buf(U32 *))<<32+EndianU32(*(m->buf+4)(U32 *))+1;
+    m->blk_size=EndianU32(*(m->buf+8)(U32 *));
+    "USB %d: over 2 TiB, READ(10) reaches only the first 2 TiB\n",m->ud->num;
+    m->blk_cnt=MinI64(m->blk_cnt,0x100000000);
+  }
+  if (m->blk_size!=BLK_SIZE) {
+    "USB %d: %s has %d-byte blocks; only 512 is supported\n",m->ud->num,
+	  m->model,m->blk_size;
+    return FALSE;
+  }
+  m->ready=TRUE;
+  return TRUE;
+}
+
+Bool UsbMscAttach(CUsbDev *ud,CUsbIf *ifc)
+{
+  CUsbMsc *m;
+  CUsbEp *ep,*ep_in=NULL,*ep_out=NULL;
+  I64 i,max_lun=0,res=0;
+  U8 b;
+  for (i=2;i<32;i++)
+    if ((ep=ud->dci_ep[i]) && ep->attr==2 && ep->if_num==ifc->num) {
+      if (ep->addr&0x80) {
+	if (!ep_in) ep_in=ep;
+      } else if (!ep_out)
+	ep_out=ep;
+    }
+  if (!ep_in || !ep_out) {
+    ud->err="Mass storage without two bulk endpoints";
+    return FALSE;
+  }
+  b=0;
+  if (XhciCtrl(ud,0xA1,0xFE,0,ifc->num,1,&b)==1) //GET_MAX_LUN, may stall
+    max_lun=MinI64(b,MSC_LUNS_MAX-1);
+  ifc->drvr="usb-storage";
+  for (i=0;i<=max_lun;i++) {
+    m=ACAlloc(sizeof(CUsbMsc));
+    m->ud=ud;
+    m->ifc=ifc;
+    m->ep_in=ep_in;
+    m->ep_out=ep_out;
+    m->lun=i;
+    m->buf=UsbDmaAlloc(MSC_BUF_SIZE,MSC_BUF_SIZE);
+    m->cbw=UsbDmaAlloc(64,64);
+    m->csw=UsbDmaAlloc(64,64);
+    if (!ifc->data)
+      ifc->data=m;
+    if (MscLunStart(m)) {
+      ifc->data=m;
+      if (m->bd=DskDrvrAdd(m->blk_cnt,&MscRBlks,&MscWBlks,m,m->model,
+	    ud->serial,BDF_REMOVABLE)) {
+	"USB %d: %s, %d MiB\n",ud->num,m->model,m->blk_cnt>>11;
+	DskDrvrMount(m->bd);
+	res++;
+      } else
+	"USB %d: no free block device slot\n",ud->num;
+    }
+  }
+  if (!res && !ud->err)
+    ud->err="No usable mass storage unit";
+  return res>0;
+}
+
+U0 UsbMscDetach(CUsbIf *ifc)
+{
+  CUsbMsc *m=ifc->data;
+  if (m && m->bd) {
+    DskDrvrDel(m->bd);
+    m->bd=NULL;
+  }
+}
+
+U0 UsbMscRep(CUsbMsc *m)
+{
+  if (!m)
+    return;
+  "    %s, LUN %d, %d blocks of %d bytes, %d resets",m->model,m->lun,
+	m->blk_cnt,m->blk_size,m->errs;
+  if (m->bd)
+    " (block device)";
+  '\n';
+}

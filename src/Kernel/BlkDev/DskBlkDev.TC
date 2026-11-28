@@ -92,6 +92,9 @@ Bool BlkDevInit(CBlkDev *bd)
 	if (res=ATAInit(bd))
 	  dv->size=bd->max_blk+1;
 	break;
+      case BDT_DRVR: //The driver set it up, see ::/Drivers/Storage/DskDrvr.TC
+	res=TRUE;
+	break;
     }
     if (res && bd->flags & BDF_READ_CACHE)
       DskCacheInvalidate(dv);

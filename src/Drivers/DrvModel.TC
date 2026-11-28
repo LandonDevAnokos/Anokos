@@ -69,7 +69,8 @@ public Bool DrvrMatchTest(I64 kind,I64 val,I64 mask,U8 *id,CHwDev *hd)
 	return TRUE;
       break;
     case DMK_HWID:
-      if (hd->id && id && !StrICmp(hd->id,id))
+      if (id && (hd->id && !StrICmp(hd->id,id) ||
+	    hd->cid && !StrICmp(hd->cid,id)))
 	return TRUE;
       break;
   }
