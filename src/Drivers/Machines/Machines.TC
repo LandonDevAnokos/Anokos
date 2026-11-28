@@ -83,15 +83,20 @@ public Bool MachineMatches(CMachine *m)
 }
 
 public CHwDev *MachNeedDev(CMachNeed *n)
-{//The device that fills this need, or NULL.
-  CHwDev *hd=drvrs.dev_head.next;
+{//The device that fills this need, or NULL. One with a driver wins (a
+//PCI id range can also take in a device of another kind).
+  CHwDev *hd=drvrs.dev_head.next,*res=NULL;
   while (hd!=&drvrs.dev_head) {
     if (n->kind && DrvrMatchTest(n->kind,n->val,n->mask,NULL,hd) ||
-	  n->id && DrvrMatchTest(DMK_HWID,0,0,n->id,hd))
-      return hd;
+	  n->id && DrvrMatchTest(DMK_HWID,0,0,n->id,hd)) {
+      if (hd->state==HWS_BOUND)
+	return hd;
+      if (!res)
+	res=hd;
+    }
     hd=hd->next;
   }
-  return NULL;
+  return res;
 }
 
 #include "/Drivers/Machines/Generic"

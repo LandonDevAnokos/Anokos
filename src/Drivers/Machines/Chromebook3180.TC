@@ -3,17 +3,52 @@
 //MrChromebox's UEFI firmware (coreboot), which reports SMBIOS
 //manufacturer "GOOGLE" and product "Kefka".
 //
-//Starved Rock stage 5 writes the drivers listed here. The PCI ids are
-//Braswell's. coreboot can put the LPSS (I2C) and SCC (eMMC, SD) devices in
-//ACPI mode, which hides them from PCI; then they only show up as ACPI
-//devices with the ids given, and finding those needs the ACPI namespace
-//(an AML interpreter), which the kernel doesn't have yet. Check what the
-//real machine reports with $LK,"PciRep",A="MN:PciRep"$ and $LK,"HwRep",A="MN:HwRep"$.
+//coreboot can put the LPSS (I2C) and SCC (eMMC, SD) devices in ACPI mode,
+//which hides them from PCI; then they only show up as ACPI devices with
+//the ids below, found by the AML reader (::/Drivers/Firmware/Aml.TC). Check
+//what the machine reports with $LK,"MachineRep",A="MN:MachineRep"$, $LK,"PciRep",A="MN:PciRep"$ and $LK,"AcpiDevRep",A="MN:AcpiDevRep"$. The
+//manual page is docs/manual/chromebook-3180.md.
+
+#help_index "Drivers/Machines"
+
+U0 KbdScMap(I64 raw,I64 sc)
+{//What a raw set 1 code (0x80+code for E0 codes) means, in both key maps.
+  scan_code_map[raw]=sc;
+  num_lock_map[raw]=sc;
+}
+
+public U0 KbdChromebookMap(Bool search_is_caps=TRUE)
+{//The Chromebook keyboard layer. The top row (Back, Forward, Refresh,
+//Fullscreen, Overview, Brightness -/+, Mute, Volume -/+) sends F1-F10,
+//which Anokos uses as they are. Some EC firmware sends the media codes
+//for Back/Forward/Refresh/Mute/Volume instead; those become F1, F2, F3,
+//F8, F9, F10 too. Search (where Caps Lock usually is) sends the left
+//Windows key: it becomes Caps Lock, or stays the Windows key with
+//search_is_caps=FALSE.
+  KbdScMap(0x80|0x6A,SC_F1);	//Browser back
+  KbdScMap(0x80|0x69,SC_F2);	//Browser forward
+  KbdScMap(0x80|0x67,SC_F3);	//Browser refresh
+  KbdScMap(0x80|0x20,SC_F8);	//Mute
+  KbdScMap(0x80|0x2E,SC_F9);	//Volume down
+  KbdScMap(0x80|0x30,SC_F10);	//Volume up
+  if (search_is_caps)
+    KbdScMap(0x80|0x5B,SC_CAPS);
+  else
+    KbdScMap(0x80|0x5B,SC_GUI);
+}
 
 U0 Kefka3180Quirks(CMachine *m)
-{//Nothing yet: the place for Chromebook-specific setup (the EC, keyboard
-//backlight, lid switch...).
+{//Runs at boot when this is the machine.
   no_warn m;
+  KbdChromebookMap;
+//TODO: the lid switch (ACPI PNP0C0D) reports through the Chrome EC and an
+  //ACPI GPE (SCI interrupt); Anokos has no SCI handler, so closing the lid
+  //does nothing.
+//TODO: the Chrome EC (GOOG0004) also has the battery, the keyboard
+  //backlight and the power button; a host command driver comes later.
+//Power off and reboot use the FADT (\_S5 sleep type, reset register),
+  //see ::/Drivers/Power/Power.TC; on coreboot that's the PMC's PM1 control
+  //and port 0xCF9.
 }
 
 U0 MachChromebook3180Reg()
@@ -25,24 +60,27 @@ U0 MachChromebook3180Reg()
   m->quirks=&Kefka3180Quirks;
   MachNeedAdd(m,"eMMC (SDHCI)","sdhci",
 	DMK_PCI_ID,0x80862294,0xFFFFFFFF,"80860F14",
-	"Stage 5. PCI 8086:2294, or ACPI 80860F14 in ACPI mode");
+	"PCI 8086:2294, or ACPI 80860F14. Read-only until MmcWriteAllow(TRUE)");
   MachNeedAdd(m,"SD card reader (SDHCI)","sdhci",
-	DMK_PCI_ID,0x80862296,0xFFFFFFFF,"80860F16","Stage 5, optional");
+	DMK_PCI_ID,0x80862296,0xFFFFFFFF,"80860F16","Optional");
   MachNeedAdd(m,"USB 3 controller (xHCI)","xhci",
 	DMK_PCI_ID,0x808622B5,0xFFFFFFFF,NULL,
-	"Stage 5: USB keyboards and drives. PCI 8086:22B5");
+	"USB keyboards, mice and drives (polled; no hubs yet). UsbRep");
   MachNeedAdd(m,"Keyboard (8042 via the Chrome EC)","ps2-kbd",
-	0,0,0,"PNP0303","Works with the PS/2 driver if the 8042 is present");
+	0,0,0,"PNP0303","PS/2 driver; top row is F1-F10, Search is Caps Lock");
   MachNeedAdd(m,"LPSS I2C controllers","lpss-i2c",
-	DMK_PCI_ID,0x808622C0,0xFFFFFFF0,"808622C1",
-	"Stage 5. PCI 8086:22C1-22C7, or ACPI 808622C1 in ACPI mode");
-  MachNeedAdd(m,"Touchpad (I2C HID)","i2c-hid",
-	0,0,0,"PNP0C50","Stage 5. On an LPSS I2C bus; address from ACPI");
+	DMK_PCI_ID,0x808622C0,0xFFFFFFF8,"808622C1",
+	"PCI 8086:22C1-22C7, or ACPI 808622C1. I2cRep");
+  MachNeedAdd(m,"Touchpad (Elan on I2C)","i2c-hid",
+	0,0,0,"ELAN0000",
+	"Elan protocol, or HID over I2C (PNP0C50); polled. I2cRep");
   MachNeedAdd(m,"Display (UEFI GOP framebuffer)","gop-fb",
 	DMK_PCI_CLASS,0x030000,0xFF0000,NULL,
 	"Stage 4 takes the GOP framebuffer; Intel HD 400 is 8086:22B1");
   MachNeedAdd(m,"ACPI power off and reset","acpi-pm",0,0,0,"ACPI-PM",
 	"FADT PM1a/PM1b with \\_S5; reset register");
+  MachNeedAdd(m,"Chrome EC (battery, lid, backlight)",NULL,
+	0,0,0,"GOOG0004","Later update");
   MachNeedAdd(m,"Audio (HD Audio)",NULL,
 	DMK_PCI_ID,0x80862284,0xFFFFFFFF,NULL,"Later update");
   MachNeedAdd(m,"Wi-Fi",NULL,DMK_PCI_CLASS,0x028000,0xFFFF00,NULL,

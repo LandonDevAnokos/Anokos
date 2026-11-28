@@ -60,6 +60,7 @@ public extern CMachine *MachineDetect();
 public extern CMachine *MachineFind(U8 *name);
 public extern U0 MachineLst();
 public extern U0 MachineRep(CMachine *m=NULL);
+public extern U0 KbdChromebookMap(Bool search_is_caps=TRUE);
 
 #help_index "Drivers/USB"
 public extern U0 UsbRep(Bool ports=FALSE);
