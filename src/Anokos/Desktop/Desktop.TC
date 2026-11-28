@@ -453,12 +453,12 @@ U0 DeskPanelDraw()
 U0 DeskAbout()
 {
   U8 *st;
-  st=MStrPrint("Anokos V%5.3f\nStarved Rock 1.0.0 (in development)\n\n"
+  st=MStrPrint("Anokos %s %s\n\n"
 	"A small operating system written in TerryC,\n"
 	"descended from TempleOS by Terry A. Davis.\n\n"
 	"Display: %dx%d, %d-bit\nGraphics: %s\nCPU cores: %d\n\n"
 	"The desktop follows the design of Xfce's xfdesktop.",
-	sys_os_version,gfx.w,gfx.h,vbe.bpp,gfx.be->name,mp_cnt);
+	OS_RELEASE_NAME,OS_RELEASE,gfx.w,gfx.h,vbe.bpp,gfx.be->name,mp_cnt);
   DeskMsgBox("About Anokos",st,"Close",NULL,desk.img[DIK_LOGO]);
   Free(st);
 }

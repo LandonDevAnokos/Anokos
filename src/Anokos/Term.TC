@@ -650,6 +650,23 @@ pump_sleep:
   }
 }
 
+#ifndef ARCH_ARM64
+#help_index "Info"
+public U0 Ver()
+{//Report the Anokos release, the kernel build, boot and display.
+  "Anokos %s %s\n",OS_RELEASE_NAME,OS_RELEASE;
+  "Kernel compiled %D %T\n",sys_compile_time,sys_compile_time;
+  BootInfoRep;
+  if (term.text_mode)
+    "Display: VGA text mode, %dx%d text\n",term.cols,term.rows;
+  else
+    "Display: %dx%d, %d bpp, %dx%d text\n",
+	  vbe.width,vbe.height,vbe.bpp,term.cols,term.rows;
+  "CPU cores: %d\n",mp_cnt;
+}
+#help_index "Anokos/Terminal"
+#endif
+
 U0 AnoTermTask(I64)
 {//The shell: the stock TerryC command line on the Anokos screen.
   Fs->win_inhibit=WIG_USER_TASK_DFT; //Clears WIf_SELF_FOCUS so Ctrl+Alt+C works
@@ -657,13 +674,13 @@ U0 AnoTermTask(I64)
   sys_focus_task=Fs;
 #ifdef ARCH_ARM64
 //No compiler on ARM64 yet, so no TerryC command line: built-in commands.
-  "Anokos ARM64 V%5.3f\n",sys_os_version;
+  "Anokos ARM64 %s %s\n",OS_RELEASE_NAME,OS_RELEASE;
   "Display %dx%d, %dx%d text. Help; lists the commands.\n\n",
 	vbe.width,vbe.height,term.cols,term.rows;
   ArmShell;
 #else
   Cd("~");
-  "Anokos V%5.3f\n",sys_os_version;
+  "Anokos %s %s\n",OS_RELEASE_NAME,OS_RELEASE;
   if (term.text_mode)
     "VGA text mode, %dx%d text. Commands are TerryC, e.g. Dir;\n",
 	  term.cols,term.rows;
