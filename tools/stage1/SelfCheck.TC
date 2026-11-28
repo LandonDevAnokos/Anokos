@@ -115,6 +115,8 @@ try {
   DelTree("B:/Compiler");
   CopyTree("::/Kernel","B:/Kernel");
   CopyTree("::/Compiler","B:/Compiler");
+  DelTree("B:/Drivers");
+  CopyTree("::/Drivers","B:/Drivers");
   DelTree("B:/Anokos");
   CopyTree("::/Anokos","B:/Anokos"); //KernelArm64.PRJ includes /Anokos/Term
 //Old outputs (the ISO's binaries) must not be sent by mistake.
