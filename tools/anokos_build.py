@@ -533,31 +533,87 @@ def vbox_keys(vm, keys):
         time.sleep(0.5)
 
 
+QEMU_KEYS = {" ": "spc", ";": "semicolon", ":": "shift-semicolon", "(": "shift-9",
+             ")": "shift-0", '"': "shift-apostrophe", "'": "apostrophe", ",": "comma",
+             ".": "dot", "/": "slash", "\\": "backslash", "=": "equal", "+": "shift-equal",
+             "-": "minus", "_": "shift-minus", "%": "shift-5", "<": "shift-comma",
+             ">": "shift-dot", "{": "shift-bracket_left", "}": "shift-bracket_right",
+             "\r": "ret", "\n": "ret"}
+
+
+def qemu_keys(vm_, keys):
+    """Type `keys` in QEMU with the monitor's sendkey."""
+    for ch in keys:
+        if ch.isalpha():
+            key = ("shift-" if ch.isupper() else "") + ch.lower()
+        elif ch.isdigit():
+            key = ch
+        else:
+            key = QEMU_KEYS[ch]
+        vm_.monitor(f"sendkey {key}", wait=0.05)
+
+
+def qemu_run_args(iso, img, serial_log, firmware, medium, disk_ctl, ovmf=None):
+    """QEMU arguments for `run`: the i440FX PC of qemu_x86_args, booting the
+    ISO from the IDE CD drive or the image from an IDE, SATA (AHCI) or USB
+    (xHCI) disk, with SeaBIOS or OVMF (UEFI)."""
+    args = qemu_x86_args(iso, serial_log)
+    if medium == "img":
+        i = args.index("-cdrom")
+        del args[i:i + 2]
+        del args[args.index("-boot"):args.index("-boot") + 2]
+        drive = f"id=disk,file={os.path.abspath(img)},format=raw,if=none,snapshot=on"
+        if disk_ctl == "ide":
+            args += ["-drive", drive, "-device", "ide-hd,drive=disk,bus=ide.0,bootindex=0"]
+        elif disk_ctl == "sata":
+            args += ["-device", "ahci,id=ahci", "-drive", drive,
+                     "-device", "ide-hd,drive=disk,bus=ahci.0,bootindex=0"]
+        else:
+            args += ["-device", "qemu-xhci,id=xhci", "-drive", drive,
+                     "-device", "usb-storage,bus=xhci.0,drive=disk,bootindex=0"]
+    if firmware == "efi":
+        code = ovmf or qemu_util.firmware_path("edk2-x86_64-code.fd")
+        vars_src = qemu_util.firmware_path("edk2-i386-vars.fd")
+        if not code or not vars_src:
+            raise SystemExit("--firmware efi with QEMU: OVMF (edk2-x86_64-code.fd) not found; "
+                             "give it with --ovmf")
+        vars_ = os.path.join(BUILD, "run_ovmf_vars.fd")
+        shutil.copy(vars_src, vars_)
+        args += ["-drive", f"if=pflash,format=raw,readonly=on,file={code}",
+                 "-drive", f"if=pflash,format=raw,file={vars_}"]
+    return args
+
+
+def run_qemu(iso, img, wait, headless, firmware, medium, disk_ctl, keys, wait2, ovmf):
+    serial_log = os.path.join(BUILD, "run_qemu_serial.log")
+    shot = os.path.join(BUILD, "run.png")
+    if os.path.exists(serial_log):
+        os.remove(serial_log)
+    vm_ = qemu_util.QemuVM(qemu_util.require_qemu("x86_64"),
+                           qemu_run_args(iso, img, serial_log, firmware, medium, disk_ctl, ovmf),
+                           QEMU_SOCK, log=os.path.join(BUILD, "run_qemu.log"),
+                           display=not headless)
+    time.sleep(wait)
+    if not vm_.running():
+        print("QEMU exited; see build/run_qemu.log")
+        return
+    if keys:
+        qemu_keys(vm_, keys.encode().decode("unicode_escape"))
+        time.sleep(wait2)
+    vm_.screenshot_png(shot)
+    print(f"screenshot: {shot}, serial log {serial_log}")
+    if headless:
+        vm_.quit()
+    else:
+        print("QEMU left running; close its window to stop it")
+
+
 def run(vm, iso, wait, backend, headless, firmware="bios", medium="iso", disk_ctl="sata",
         img=None, keys=None, wait2=10, ovmf=None):
-    serial_log = os.path.join(BUILD, "run_serial.log")
     shot = os.path.join(BUILD, "run.png")
     img = img or os.path.join(BUILD, "Anokos.img")
     if backend == "qemu":
-        args = qemu_x86_args(iso, serial_log)
-        if medium == "img":
-            i = args.index("-cdrom")
-            args[i:i + 2] = ["-drive", f"file={os.path.abspath(img)},format=raw,if=ide"]
-            args[args.index("-boot") + 1] = "c"
-        if firmware == "efi":
-            if not ovmf:
-                raise SystemExit("--firmware efi with QEMU needs --ovmf PATH (OVMF.fd)")
-            args += ["-bios", ovmf]
-        vm_ = qemu_util.QemuVM(qemu_util.require_qemu("x86_64"),
-                               args, QEMU_SOCK,
-                               log=os.path.join(BUILD, "run_qemu.log"), display=not headless)
-        time.sleep(wait)
-        if vm_.running():
-            vm_.screenshot_png(shot)
-            print(f"screenshot: {shot} (QEMU left running; close its window or "
-                  f"`echo quit | nc -U {QEMU_SOCK}` to stop it)")
-        else:
-            print("QEMU exited; see build/run_qemu.log")
+        run_qemu(iso, img, wait, headless, firmware, medium, disk_ctl, keys, wait2, ovmf)
         return
     serial_log = os.path.join(BUILD, f"run_{vm}_serial.log")   # one per VM: a running VM keeps it open
     ensure_vm(vm, serial_log, firmware, "dvd" if medium == "iso" else "disk",
