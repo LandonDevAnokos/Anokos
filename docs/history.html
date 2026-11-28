@@ -154,8 +154,9 @@
             <li><code>anokos_build.py</code> uses terryc by default, on Windows, Linux and macOS.
               <code>--compiler vm</code> still builds inside Anokos in a VM.</li>
             <li>The QEMU tools work on Windows hosts.</li>
-            <!-- TODO stage4: check against what stage 4 delivers. -->
-            <li>Bootable USB and disk images as well as the ISO.</li>
+            <li>One hybrid image: <code>Anokos.ISO</code> and <code>Anokos.img</code> hold the same bytes, for a CD,
+              a hard disk or a USB drive. The boot loaders in <code>src/Boot</code> are TerryC, built by terryc;
+              <code>tools/mkefi.py</code> wraps the UEFI loader as a PE32+ file.</li>
           </ul>
         </div></li>
         <li><span class="num">02</span><div>
@@ -177,8 +178,13 @@
             <li>Machine profiles for a generic PC, VirtualBox, QEMU and the Dell Chromebook 3180
               (<code>MachineRep</code>).</li>
             <li>ACPI power off and reset (<code>PowerOff</code>, <code>Reboot</code>).</li>
-            <!-- TODO stage4: check against what stage 4 delivers. -->
-            <li>Boot on legacy BIOS or UEFI, from disc, disk or USB.</li>
+            <li>Boot on legacy BIOS or UEFI, from a CD, hard disk or USB drive. The UEFI loader sets up a GOP
+              framebuffer, converts the memory map and passes the ACPI and SMBIOS tables to the kernel. Disk and
+              UEFI boots load the system into a RAM disk, so no driver for the boot device is needed.</li>
+            <li><code>BootInfoRep</code> shows the firmware, boot device and RAM disk.</li>
+            <li>Fixed: the memory allocator didn't skip every hole in the E820 memory map (TempleOS bug),
+              <code>BootRAM</code> lost the video mode, and <code>Reboot</code> wrote its warm-boot flag into the
+              kernel.</li>
           </ul>
         </div></li>
         <li><span class="num">04</span><div>

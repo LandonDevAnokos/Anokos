@@ -219,9 +219,9 @@
         <a class="card" href="manual/#arm64"><h3>ARM64</h3>
           <p>The same kernel source builds for ARM64 and boots to the Anokos terminal on QEMU <code>virt</code>,
             the Raspberry Pi 3 and the Raspberry Pi 4.</p></a>
-        <!-- TODO stage4: check this card against what stage 4 (boot images) delivers. -->
-        <a class="card" href="manual/#boot"><h3>USB and disk images</h3>
-          <p>Bootable USB and disk images as well as the ISO, starting on legacy BIOS or UEFI.</p></a>
+        <a class="card" href="manual/#boot"><h3>One image for CD, disk and USB</h3>
+          <p><code>Anokos.ISO</code> and <code>Anokos.img</code> are the same hybrid image. It boots on legacy BIOS
+            and UEFI, from a CD, a hard disk or a USB drive.</p></a>
         <!-- TODO stage5: check this card against what stage 5 (Chromebook 3180) delivers. -->
         <a class="card" href="manual/#drivers"><h3>Dell Chromebook 3180</h3>
           <p>The first fully supported device: display, keyboard, touchpad, eMMC and USB, booting through
@@ -329,17 +329,19 @@
         <div class="step"><div><p>Clone the repository.</p>
 <pre>git clone https://github.com/LandonDevAnokos/Anokos.git
 cd Anokos</pre></div></div>
-        <div class="step"><div><p>Build the compiler, the kernel and a bootable ISO. The Python TerryC compiler does this without a VM.</p>
+        <div class="step"><div><p>Build the compiler, the kernel and the bootable image. The Python TerryC compiler does this without a VM.</p>
 <pre>python tools/anokos_build.py all</pre></div></div>
-        <div class="step"><div><p>Boot it in a virtual machine, or burn <code>build/Anokos.ISO</code> to a disc for a real PC.</p>
-<pre>python tools/anokos_build.py run</pre></div></div>
+        <div class="step"><div><p>Boot it in a virtual machine. For a real PC, write <code>build/Anokos.img</code> to a USB drive
+          or burn <code>build/Anokos.ISO</code> to a disc.</p>
+<pre>python tools/anokos_build.py run
+python tools/anokos_build.py run --vm-backend qemu --firmware efi --medium img --disk-ctl usb</pre></div></div>
         <div class="step"><div><p>Optionally, build the ARM64 kernel and boot it on an emulated board (<code>virt</code>, <code>rpi3</code> or <code>rpi4</code>).</p>
 <pre>python tools/anokos_build.py arm64
 python tools/anokos_build.py run-arm64 --board virt</pre></div></div>
       </div>
-      <!-- TODO stage4: update the step above and this note for USB/disk images and UEFI boot. -->
-      <p class="note">The ISO needs an x86-64 PC or virtual machine with legacy BIOS boot, an IDE/ATAPI CD drive and at least
-        512 MB of memory. Starved Rock 1.0.0 adds USB and disk images that boot on legacy BIOS and UEFI.</p>
+      <p class="note">Anokos needs an x86-64 PC or virtual machine with legacy BIOS or UEFI and at least 512 MB of memory.
+        Booted from a disk or USB drive, or through UEFI, the system runs from a RAM disk (<code>A:</code>), so changes
+        aren't saved. Secure Boot isn't supported; turn it off.</p>
     </div>
   </section>
 
