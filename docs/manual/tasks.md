@@ -190,8 +190,8 @@ CTask *Spawn(U0 (*fp_start_addr)(U8 *data),U8 *data=NULL,U8 *task_name=NULL,
 
 What it does:
 
-1. If `target_cpu>=0`, hand the job to that core with `SpawnQue` (see [Multicore](multicore.md))
-   and return what it made.
+1. If `target_cpu>=0` and it is another core, hand the job to that core with `SpawnQue` (see
+   [Multicore](multicore.md)) and return what it made. The caller's own core is done directly.
 2. `CAlloc` the `CTask` from Adam's code heap and set `task_signature`.
 3. Default the parent to `Gs->seth_task`. Copy `gs` from the parent.
 4. Make the task's own heaps with `HeapCtrlInit` on the system block pools.

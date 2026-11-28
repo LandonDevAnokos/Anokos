@@ -508,7 +508,7 @@ U0 KMainArm64B()
   "Task test:\n";
   arm_task_runs=0;
   t1=Spawn(&ArmTestTask,"task A","Test A");
-  t2=Spawn(&ArmTestTask,"task B","Test B");
+  t2=Spawn(&ArmTestTask,"task B","Test B",0); //Own core by number: made directly
   i=cnts.jiffies;
   while ((TaskValidate(t1) || TaskValidate(t2)) &&
 	cnts.jiffies-i<JIFFY_FREQ*5)
