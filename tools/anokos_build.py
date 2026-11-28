@@ -166,6 +166,9 @@ def detach_disks(vm):
         if f'"{name}-{port}-{dev}"=' in info:
             vbox("storageattach", vm, "--storagectl", name, "--port", port, "--device", dev,
                  "--medium", "none", check=False)
+    if re.search(r'storagecontrollername\d+="USB"', info):
+        # A USB storage controller won't start without the VM's USB controller.
+        vbox("storagectl", vm, "--name", "USB", "--remove", check=False)
 
 
 def attach_img(vm, img, ctl):

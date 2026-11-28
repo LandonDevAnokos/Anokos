@@ -71,6 +71,16 @@ CORE0_64BIT_RIP:
 	MOV	U32 SYS_GDT_PTR+CSysLimitBase.base+4[RBX],0
 	LGDT	U64 SYS_GDT_PTR[RBX]
 
+	MOV	ECX,0x1B		//IA32_APIC_BASE. Firmware may have left the
+	RDMSR				//local APIC in x2APIC mode, which Anokos
+	BT	EAX,10			//doesn't use: turn the APIC off, then on
+	JNC	@@05			//in xAPIC (memory-mapped) mode.
+	AND	EAX,~0xC00
+	WRMSR
+	OR	EAX,0x800
+	WRMSR
+@@05:
+
 	MOV	ESI,CORE0_32BIT_INIT
 	ADD	ESI,EBX
 	MOV	EAX,CORE0_64BIT_32
