@@ -141,6 +141,7 @@ public U0 DrvrsInit()
   DrvrsRegister;
   HwPciDevsAdd;
   HwLegacyDevsAdd;
+  AcpiDevsAdd;	//Firmware/Aml: devices only the ACPI namespace lists
   bound=DrvrsBind;
   "Devices: %d found, %d with drivers",drvrs.dev_cnt,bound;
   if (hw_info.mach)

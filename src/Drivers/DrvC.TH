@@ -34,6 +34,9 @@ public extern Bool AcpiInit();
 public extern U8 *AcpiTblFind(U8 *sig,I64 n=0);
 public extern U0 AcpiRep();
 public extern Bool AcpiEnable();
+public extern I64 AmlLoad();
+public extern I64 AcpiDevsAdd();
+public extern U0 AcpiDevRep(Bool all=FALSE);
 
 #help_index "Drivers/Hardware Detection"
 public _extern SYS_FW_TYPE I64 sys_fw_type;
