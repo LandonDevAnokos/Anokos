@@ -1,5 +1,7 @@
 # Anokos Starved Rock 1.0.0
 
+Released 2026-11-29 (tag `v1.0.0`).
+
 Starved Rock 1.0.0 is the first major update to Anokos, the operating system descended from
 TempleOS by Terry A. Davis. Anokos now builds on Windows, Linux and macOS without a virtual
 machine, boots from a CD, hard disk or USB drive with a legacy BIOS or UEFI, finds its hardware
