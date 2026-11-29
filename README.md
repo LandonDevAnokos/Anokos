@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="docs/assets/logo.png" alt="Anokos logo: a steaming bowl of chili" width="220">
+  <img src="docs/assets/banner.webp" alt="Anokos" width="100%">
 </p>
-
-<h1 align="center">Anokos</h1>
 
 <p align="center">
   An open-source operating system descended from TempleOS.<br>

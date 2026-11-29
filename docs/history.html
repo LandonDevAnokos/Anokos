@@ -7,138 +7,28 @@
 <meta name="description" content="Every Anokos release, newest first: Starved Rock 1.0.0 and the milestones before it.">
 <meta property="og:title" content="Anokos update history">
 <meta property="og:description" content="Every Anokos release, newest first.">
-<meta property="og:image" content="assets/anokos-terminal.png">
+<meta property="og:image" content="https://landondevanokos.github.io/Anokos/assets/banner-og.jpg">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
 <link rel="icon" type="image/png" sizes="64x64" href="assets/favicon-64.png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<style>
-  :root {
-    --bg: #000;
-    --surface: #0b0b0d;
-    --surface2: #131316;
-    --border: #232327;
-    --text: #f4f4f4;
-    --muted: #a3a3ab;
-    --faint: #6a6a72;
-    --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
-    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-    --max: 1080px;
-  }
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; scroll-padding-top: 76px; }
-  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans);
-    font-size: 16px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
-  a { color: var(--text); text-underline-offset: 3px; }
-  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
-  code { font-family: var(--mono); font-size: 0.9em; background: var(--surface2); border: 1px solid var(--border);
-    border-radius: 5px; padding: 0.05em 0.35em; overflow-wrap: anywhere; }
-
-  header { position: sticky; top: 0; z-index: 10; background: rgba(0, 0, 0, 0.82);
-    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
-  nav { display: flex; align-items: center; gap: 24px; height: 60px; }
-  .logo { font-family: var(--mono); font-weight: 600; font-size: 18px; text-decoration: none; letter-spacing: 0.02em;
-    display: inline-flex; align-items: center; gap: 10px; }
-  .logo img { width: 30px; height: 30px; }
-  .logo::after { content: ""; display: inline-block; width: 0.55em; height: 1em; background: var(--text);
-    margin-left: 4px; vertical-align: -0.15em; animation: blink 1.1s steps(1) infinite; }
-  @keyframes blink { 50% { opacity: 0; } }
-  .navlinks { display: flex; gap: 22px; margin-left: auto; font-size: 14.5px; }
-  .navlinks a { color: var(--muted); text-decoration: none; white-space: nowrap; }
-  .navlinks a:hover, .navlinks a.on { color: var(--text); }
-
-  .hero { padding-top: 72px; padding-bottom: 40px; }
-  .eyebrow { font-family: var(--mono); font-size: 13px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
-  h1 { font-family: var(--mono); font-weight: 600; font-size: clamp(32px, 5.5vw, 52px); line-height: 1.1;
-    letter-spacing: -0.01em; margin: 14px 0 18px; }
-  .lede { font-size: clamp(17px, 2.2vw, 19px); color: var(--muted); max-width: 680px; margin: 0; }
-  .jump { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
-  .jump a { font-family: var(--mono); font-size: 13px; color: var(--muted); text-decoration: none;
-    border: 1px solid var(--border); border-radius: 99px; padding: 4px 12px; }
-  .jump a:hover { color: var(--text); border-color: #55555c; }
-
-  section { padding: 56px 0 72px; border-top: 1px solid var(--border); }
-  h2 { font-family: var(--mono); font-size: clamp(24px, 3.2vw, 32px); font-weight: 600; margin: 0 0 10px; }
-  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 18px;
-    font-family: var(--mono); font-size: 13.5px; color: var(--faint); }
-  .status { font-family: var(--mono); font-size: 12px; padding: 3px 9px; border-radius: 99px;
-    border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
-  .status.done { background: var(--text); color: #000; border-color: var(--text); }
-  .section-lede { color: var(--muted); max-width: 720px; margin: 0 0 32px; }
-
-  .goals { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-  .goals > li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 16px; align-items: start;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; }
-  .num { font-family: var(--mono); color: var(--faint); font-size: 14px; padding-top: 2px; }
-  .goals h3, .timeline h3 { margin: 0 0 6px; font-size: 16.5px; font-weight: 600; }
-  .goals ul { margin: 0; padding-left: 20px; color: var(--muted); font-size: 15px; }
-  .goals li li { margin: 4px 0; }
-  .goals li li::marker { color: var(--faint); }
-
-  .timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-  .timeline li { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; align-items: start;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; }
-  .timeline time { font-family: var(--mono); color: var(--faint); font-size: 13.5px; padding-top: 2px; }
-  .timeline p { margin: 0; color: var(--muted); font-size: 15px; }
-  .note { color: var(--faint); font-size: 14px; margin-top: 18px; }
-
-  footer { border-top: 1px solid var(--border); padding: 40px 0 56px; color: var(--faint); font-size: 14px; }
-  footer .wrap { display: flex; flex-wrap: wrap; gap: 16px 32px; justify-content: space-between; }
-  footer a { color: var(--muted); }
-
-  @media (max-width: 760px) {
-    .navlinks a.hide-sm { display: none; }
-    .navlinks { gap: 16px; }
-    .hero { padding-top: 48px; padding-bottom: 32px; }
-    section { padding: 44px 0 56px; }
-    .goals > li { grid-template-columns: 1fr; gap: 4px; padding: 16px; }
-    .timeline li { grid-template-columns: 1fr; gap: 4px; padding: 16px; }
-  }
-  @media (max-width: 400px) {
-    .wrap { padding: 0 16px; }
-    nav { gap: 16px; }
-    .navlinks { gap: 14px; font-size: 14px; }
-  }
-  @media (prefers-reduced-motion: reduce) { .logo::after { animation: none; } html { scroll-behavior: auto; } }
-</style>
+<link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
-<header>
-  <div class="wrap">
-    <nav>
-      <a class="logo" href="./"><img src="assets/favicon-64.png" alt="" width="30" height="30">Anokos</a>
-      <div class="navlinks">
-        <a class="hide-sm" href="./">Home</a>
-        <a class="on" href="history.html" aria-current="page">History</a>
-        <a href="manual/">Docs</a>
-        <a href="code-map/">Code City</a>
-        <a class="hide-sm" href="https://github.com/LandonDevAnokos/Anokos">GitHub</a>
-      </div>
-    </nav>
-  </div>
-</header>
+<div id="container">
+  <a href="./"><img class="banner" src="assets/banner.webp" width="2000" height="667" alt="Anokos home"></a>
+  <h1>Update history</h1>
+  <p class="back"><a href="./">Home</a> |
+    <a href="https://github.com/LandonDevAnokos/Anokos/releases">Releases on GitHub</a> |
+    <a href="manual/">Manual</a> |
+    <a href="code-map/">Code City</a></p>
+  <p class="small">Every Anokos release, newest first. Dates come from the commit history in the
+    <a href="https://github.com/LandonDevAnokos/Anokos">repository</a>.</p>
 
-<main>
-  <div class="wrap hero">
-    <div class="eyebrow">Update history</div>
-    <h1>Anokos releases</h1>
-    <p class="lede">Every Anokos release, newest first, with what changed in each. Dates come from the
-      commit history in the <a href="https://github.com/LandonDevAnokos/Anokos">repository</a>.</p>
-    <div class="jump">
-      <a href="#starved-rock-1-0-0">Starved Rock 1.0.0</a>
-      <a href="#before-1-0">Before 1.0</a>
-    </div>
-  </div>
-
-  <section id="starved-rock-1-0-0">
-    <div class="wrap">
+  <hr>
+  <div class="release" id="starved-rock-1-0-0">
       <h2>Starved Rock 1.0.0</h2>
-      <div class="meta">
-        <span><time datetime="2026-11-29">2026-11-29</time></span>
-      </div>
-      <p class="section-lede">The first major update to Anokos. The changes are grouped under the goals of the
+      <p class="date"><time datetime="2026-11-29">2026-11-29</time></p>
+      <p>The first major update to Anokos. The changes are grouped under the goals of the
         <a href="https://github.com/LandonDevAnokos/Anokos/blob/main/docs/releases/starved-rock-1.0.0.md">release plan</a>.
         The <a href="https://github.com/LandonDevAnokos/Anokos/blob/main/docs/releases/starved-rock-1.0.0-notes.md">release notes</a>
         also list what was removed, the bugs fixed and the known limitations.</p>
@@ -267,13 +157,12 @@
           </ul>
         </div></li>
       </ol>
-    </div>
-  </section>
+  </div>
 
-  <section id="before-1-0">
-    <div class="wrap">
+  <hr>
+  <div class="release" id="before-1-0">
       <h2>Before 1.0</h2>
-      <p class="section-lede">The milestones on the main branch before Starved Rock 1.0.0, oldest last.</p>
+      <p>The milestones on the main branch before Starved Rock 1.0.0, oldest last.</p>
       <ol class="timeline">
         <li><time datetime="2026-11-26">2026-11-26</time><div>
           <h3>Manual and AGENTS.md</h3>
@@ -314,15 +203,13 @@
           <p>The source tree extracted from the TempleOS ISO, with a clean-room RedSea and LZW extractor. Anokos is
             licensed under GPL-2.0-only.</p></div></li>
       </ol>
-    </div>
-  </section>
-</main>
-
-<footer>
-  <div class="wrap">
-    <span>Anokos is licensed under <a href="https://github.com/LandonDevAnokos/Anokos/blob/main/LICENSE">GPL-2.0</a>.</span>
-    <span>Derived from TempleOS by Terry A. Davis, released into the public domain.</span>
   </div>
-</footer>
+<hr>
+  <footer>
+    <p>Anokos is licensed under the
+      <a href="https://github.com/LandonDevAnokos/Anokos/blob/main/LICENSE">GNU General Public License v2.0 only</a>.
+      It is derived from TempleOS by Terry A. Davis, which he released into the public domain.</p>
+  </footer>
+</div>
 </body>
 </html>
