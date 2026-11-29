@@ -8,7 +8,11 @@
 U0 ArmBanner()
 {
   I64 midr=ArmMidr;
-  ArmSerPutS("\nAnokos ARM64 kernel (TempleOS V5.03 base)\n");
+  ArmSerPutS("\nAnokos ARM64 kernel ");
+  ArmSerPutS(OS_RELEASE_NAME);
+  ArmSerPutS(" ");
+  ArmSerPutS(OS_RELEASE);
+  ArmSerPutS("\n");
   ArmSerPutS("Board:   ");
   ArmSerPutS(arm_board.name);
   ArmSerPutS("\nCPU:     MIDR ");
@@ -239,8 +243,8 @@ U0 ArmTaskRep()
 
 U0 ArmVerRep()
 {
-  "Anokos ARM64 (TempleOS V%5.3f base) %D %T\n",
-	sys_os_version,sys_compile_time,sys_compile_time;
+  "Anokos ARM64 %s %s %D %T\n",
+	OS_RELEASE_NAME,OS_RELEASE,sys_compile_time,sys_compile_time;
   "Board:   %s\n",arm_board.name;
   "CPU:     MIDR 0x%08X, EL%d, timer %d Hz\n",ArmMidr,ArmCurEl,ArmCntFrq;
   if (Bt(&sys_run_level,RLf_VBE))
@@ -259,6 +263,7 @@ U0 ArmShellHelp()
   "  Mem       memory and heaps\n";
   "  Tasks     tasks on this CPU\n";
   "  Date      date and time\n";
+  "  DrvrRep   devices and drivers\n";
   "  SelfTest  code generator self test\n";
   "  Reboot    restart\n";
   "  PowerOff  power off\n";
@@ -311,6 +316,8 @@ Bool ArmShellCmd(U8 *line)
 	  arm_irq_cnt,arm_irq_spurious,Gs->idle_pt_hits;
   } else if (!StrICmp(buf,"Date"))
     "%D %T\n",Now,Now;
+  else if (!StrICmp(buf,"DrvrRep"))
+    DrvrRep;
   else if (!StrICmp(buf,"SelfTest"))
     "Self test: %d failures\n",ArmSelfTest;
   else if (!StrICmp(buf,"Reboot")) {
@@ -389,7 +396,6 @@ U0 ArmSysGlblsInit()
   pow10_I64=CAlloc(sizeof(F64)*(308+308+1));
   for (i=-308;i<309;i++)
     pow10_I64[i+309]=Pow10(i);
-  QueInit(&scrncast.snd_head);
   ProgressBarsRst;
   QueInit(&dev.pci_head);
   dev.mem64_ptr=mem_mapped_space;
@@ -398,8 +404,6 @@ U0 ArmSysGlblsInit()
   cnts.HPET_freq=ArmCntFrq;
   cnts.HPET_kHz_freq=cnts.HPET_freq/1000;
   cnts.HPET_initial=HPET;
-  scrncast.t0_now=Now;
-  scrncast.t0_tS=tS;
 }
 
 U0 ArmTextInit()
@@ -456,9 +460,10 @@ U0 KMainArm64B()
   MsInit;
   KbdInit; //Keyboard: the serial console
   Spawn(&MsHardDrvrInstall);
+  DrvrsInit; //The board's devices in the driver model, see /Drivers/Arm64/Platform
 
-  "\nAnokos ARM64 (TempleOS V%5.3f base)\t%D %T\n",
-	sys_os_version,sys_compile_time,sys_compile_time;
+  "\nAnokos ARM64 %s %s\t%D %T\n",
+	OS_RELEASE_NAME,OS_RELEASE,sys_compile_time,sys_compile_time;
   if (Bt(&sys_run_level,RLf_VBE))
     "Display: %dx%d\n",vbe.width,vbe.height;
   else
@@ -507,7 +512,7 @@ U0 KMainArm64B()
   "Task test:\n";
   arm_task_runs=0;
   t1=Spawn(&ArmTestTask,"task A","Test A");
-  t2=Spawn(&ArmTestTask,"task B","Test B");
+  t2=Spawn(&ArmTestTask,"task B","Test B",0); //Own core by number: made directly
   i=cnts.jiffies;
   while ((TaskValidate(t1) || TaskValidate(t2)) &&
 	cnts.jiffies-i<JIFFY_FREQ*5)

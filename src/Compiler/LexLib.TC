@@ -1,6 +1,6 @@
 U8 *SrcFileDft(U8 *name)
 {//Add the default source extension, .TC.Z. A name without an extension
-//falls back to a TempleOS .HC file when no .TC file exists.
+//falls back to an Anokos .HC file when no .TC file exists.
   U8 *res=ExtDft(name,"TC.Z"),*legacy;
   if (!FileExtDot(name) && !FileFind(res,,FUF_Z_OR_NOT_Z)) {
     legacy=ExtDft(name,"HC.Z");
@@ -58,7 +58,7 @@ U0 LexPopNoRestore(CCmpCtrl *cc)
 }
 
 I64 MemberMetaData(U8 *needle_str,CMemberLst *haystack_member_lst)
-{//Find meta data name, return meta data val. See $LK,"::/Demo/ClassMeta.TC"$.
+{//Find meta data name, return meta data val. See Examples/ClassMeta.TC.
   CMemberLstMeta *meta=haystack_member_lst->meta;
   while (meta) {
     if (!StrCmp(meta->str,needle_str))
@@ -69,7 +69,7 @@ I64 MemberMetaData(U8 *needle_str,CMemberLst *haystack_member_lst)
 }
 
 CMemberLstMeta *MemberMetaFind(U8 *needle_str,CMemberLst *haystack_member_lst)
-{//Find meta data name, return meta data struct. See $LK,"::/Demo/ClassMeta.TC"$.
+{//Find meta data name, return meta data struct. See Examples/ClassMeta.TC.
   CMemberLstMeta *meta=haystack_member_lst->meta;
   while (meta) {
     if (!StrCmp(meta->str,needle_str))

@@ -44,22 +44,74 @@ def require_qemu(arch):
 
 def firmware_path(name):
     """Locate a firmware file shipped with QEMU (e.g. edk2-aarch64-code.fd)."""
-    for d in (os.path.join(ROOT, "build", "qemu", "share", "qemu"), "/opt/homebrew/share/qemu", "/usr/local/share/qemu", "/usr/share/qemu",
-              "/usr/share/qemu-efi-aarch64"):
+    dirs = [os.path.join(ROOT, "build", "qemu", "share", "qemu"), "/opt/homebrew/share/qemu",
+            "/usr/local/share/qemu", "/usr/share/qemu", "/usr/share/qemu-efi-aarch64",
+            r"C:\Program Files\qemu\share"]
+    q = find_qemu("x86_64") or find_qemu("aarch64")
+    if q:
+        dirs.append(os.path.join(os.path.dirname(q), "share"))     # Windows installs
+    for d in dirs:
         p = os.path.join(d, name)
         if os.path.exists(p):
             return p
     return None
 
 
+# Unix-domain sockets where the platform has them (macOS, Linux); Python on
+# Windows doesn't, so there QEMU's monitor and serial sockets use TCP on
+# 127.0.0.1 with a free port instead.
+HAS_UNIX_SOCKETS = hasattr(socket, "AF_UNIX") and os.name != "nt"
+
+
+def local_endpoint(path):
+    """A server socket for QEMU: unix socket `path`, or a free localhost TCP port.
+    Returns an object with .spec (for -monitor), .chardev (options for -chardev socket)
+    and .addr (what connect_endpoint() takes)."""
+    class _Ep:
+        pass
+    ep = _Ep()
+    if HAS_UNIX_SOCKETS:
+        if os.path.exists(path):
+            os.remove(path)
+        ep.spec, ep.chardev, ep.addr = f"unix:{path}", f"path={path}", path
+    else:
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        ep.spec, ep.chardev = f"tcp:127.0.0.1:{port}", f"host=127.0.0.1,port={port}"
+        ep.addr = ("127.0.0.1", port)
+    return ep
+
+
+def connect_endpoint(addr, timeout=5):
+    """Connect to an endpoint from local_endpoint()."""
+    if isinstance(addr, str):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(timeout)
+        s.connect(addr)
+    else:
+        s = socket.create_connection(addr, timeout=timeout)
+    return s
+
+
+def endpoint_ready(addr):
+    if isinstance(addr, str):
+        return os.path.exists(addr)
+    try:
+        connect_endpoint(addr, timeout=0.2).close()
+        return True
+    except OSError:
+        return False
+
+
 class QemuVM:
-    """A QEMU process with a human monitor on a unix socket."""
+    """A QEMU process with a human monitor on a local socket."""
 
     def __init__(self, binary, args, monitor_sock, log=None, display=False):
         self.monitor_sock = monitor_sock
-        if os.path.exists(monitor_sock):
-            os.remove(monitor_sock)
-        cmd = [binary, *args, "-monitor", f"unix:{monitor_sock},server,nowait"]
+        self.ep = local_endpoint(monitor_sock)
+        cmd = [binary, *args, "-monitor", f"{self.ep.spec},server,nowait"]
         if not display:
             cmd += ["-display", "none"]
         self.cmd = cmd
@@ -67,7 +119,7 @@ class QemuVM:
         self.proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT,
                                      stdin=subprocess.DEVNULL)
         for _ in range(100):
-            if os.path.exists(monitor_sock) or self.proc.poll() is not None:
+            if self.proc.poll() is not None or endpoint_ready(self.ep.addr):
                 break
             time.sleep(0.1)
         if self.proc.poll() is not None:
@@ -78,8 +130,7 @@ class QemuVM:
         return self.proc.poll() is None
 
     def monitor(self, command, wait=0.5):
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.connect(self.monitor_sock)
+        s = connect_endpoint(self.ep.addr)
         s.settimeout(5)
         try:
             s.recv(4096)  # banner + prompt
@@ -127,8 +178,8 @@ class QemuVM:
                 self.proc.wait(5)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
-        if os.path.exists(self.monitor_sock):
-            os.remove(self.monitor_sock)
+        if isinstance(self.ep.addr, str) and os.path.exists(self.ep.addr):
+            os.remove(self.ep.addr)
 
 
 def ppm_to_png(ppm_path, png_path):

@@ -111,8 +111,8 @@ U8 *IntEntryGet(I64 irq)
 
 U8 *IntEntrySet(I64 irq,U0 (*fp_new_hndlr)(),I64 type=IDTET_IRQ,I64 dpl=0)
 {//Set interrupt vector. See $LK,"IDTET_IRQ",A="MN:IDTET_IRQ"$.
-//See $LK,"::/Demo/Lectures/InterruptDemo.TC"$.
-  //See $LK,"::/Demo/MultiCore/Interrupts.TC"$.
+//See Examples/Lectures/InterruptDemo.TC.
+  //See Examples/MultiCore/Interrupts.TC.
   I64 fp=fp_new_hndlr;
   U8 *res,*dst;
   PUSHFD

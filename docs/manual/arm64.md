@@ -21,8 +21,9 @@ shared file, an x86-only part is wrapped like this:
 ```
 
 The ARM64 version keeps the x86 labels and function names, so callers and `_extern`
-declarations don't change. Small differences are inline `#ifdef` blocks instead (for example
-`RawPutChar` in `src/Kernel/Display.TC` also writes to the serial port). Files with nothing
+declarations don't change. ARM64 versions of drivers are in `src/Drivers/Arm64/` and are
+included the same way (`#include "/Drivers/Arm64/Keyboard"`). Small differences are inline `#ifdef` blocks instead (for example
+`RawPutChar` in `src/Drivers/Video/Display.TC` also writes to the serial port). Files with nothing
 x86-specific are compiled unchanged; that's most of the kernel.
 
 ## The compiler side
@@ -44,7 +45,7 @@ The back end maps the x86 register model onto ARM64 so the rest of the compiler 
 | FS base (`Fs`) | TPIDR_EL1 | current task |
 | GS base (`Gs`) | TPIDRRO_EL0 | current CPU |
 
-The calling convention matches x86 TempleOS: arguments on the stack, the result in X0, and a
+The calling convention matches x86 (inherited from TempleOS): arguments on the stack, the result in X0, and a
 function with a fixed argument count pops its own arguments. The prologue is
 `STP X29,X30,[SP,-16]!` and `MOV X29,SP`, so the first argument is at `[X29+16]`, as at
 `[RBP+16]` on x86. Asm routines must pop their arguments (`ADD SP,SP,8*n`) before `RET`.
@@ -77,7 +78,7 @@ serial console and halts.
 
 ## Boards
 
-One image runs on every board. `ArmBoardInit` (`src/Kernel/Arm64/Board.TC`) fills in
+One image runs on every board. `ArmBoardInit` (`src/Drivers/Arm64/Board.TC`) fills in
 `arm_board` (a `CArmBoard`): UART, peripheral base, mailbox, interrupt controller and RTC
 addresses, and how to reboot and power off.
 
@@ -90,9 +91,14 @@ addresses, and how to reboot and power off.
 
 ## The x86-specific parts and their ARM64 versions
 
-- **Tasks** (`Arm64/Sched.TC`): the context switch saves X0-X15, X29, SP and the resume PC in
+- **Tasks** (`src/Kernel/Arm64/Sched.TC`): the context switch saves X0-X15, X29, SP and the resume PC in
   the same `CTask` slots x86 uses for RAX-R15, RBP, RSP and RIP. New tasks start at
   `ARM64_TASK_START`. See [Tasks](tasks.md).
+- **Drivers** (`src/Drivers/Arm64/`): the board table (`Board.TC`), the PL011 UART (`Serial.TC`),
+  the GICv2 and BCM2836 interrupt controllers (`IntCtrl.TC`), the PL031 clock (`RtcPL031.TC`),
+  the framebuffer (`Video.TC`), the serial keyboard and mouse stand-ins and the storage
+  stand-ins (`Ata.TC`). `Platform.TC` lists the board's devices in the driver model; the shell's
+  `DrvrRep` prints them. See [Drivers](drivers.md).
 - **Interrupts** (`Arm64/KInts.TC`): all IRQs enter one vector, `ARM64_IRQ`, which saves the
   interrupted task's registers on its stack and calls `ArmIrq`. That asks the interrupt controller
   which IRQ it is and calls the handler set with `IntEntrySet`. Handlers are ordinary TerryC
@@ -104,14 +110,14 @@ addresses, and how to reboot and power off.
   `KMathA.TC`, `KMathSoft.TC`): x86 asm rewritten in TerryC or ARM64 asm, giving the same results.
 - **try/catch** (`Arm64/KExcept.TC`). CPU faults print a crash report (`Arm64/Fault.TC`); they
   don't reach the debugger yet.
-- **Display** (`Arm64/Video.TC`): fills the kernel's `vbe` globals from ramfb (QEMU virt, set up
+- **Display** (`src/Drivers/Arm64/Video.TC`): fills the kernel's `vbe` globals from ramfb (QEMU virt, set up
   through fw_cfg) or the VideoCore mailbox (Pi), so the raw console and
   [the terminal](terminal.md) work unchanged. On a Pi the framebuffer's 2 MiB blocks are mapped
   non-cacheable so the display sees every write.
-- **Keyboard** (`Arm64/Keyboard.TC`): the serial console is the keyboard. Its bytes, including
+- **Keyboard** (`src/Drivers/Arm64/Keyboard.TC`): the serial console is the keyboard. Its bytes, including
   VT100 cursor-key sequences, become PS/2 scan codes in `kbd.fifo2`, and the x86 keyboard code
   takes it from there. See [Input and output](io.md).
-- **Serial** (`Arm64/Serial.TC`): a PL011 UART driver. Everything the raw console and the
+- **Serial** (`src/Drivers/Arm64/Serial.TC`): a PL011 UART driver. Everything the raw console and the
   terminal print also goes there.
 - **Shell**: until the compiler runs on ARM64, the terminal runs `ArmShell` (built-in commands)
   instead of the TerryC command line.
@@ -131,5 +137,9 @@ python tools/anokos_build.py arm64
 python tools/anokos_build.py run-arm64 --board rpi4      # QEMU window; type in:
 nc -U build/arm64-rpi4-serial.sock
 ```
+
+On Windows hosts the serial console is a localhost TCP port instead of a Unix socket;
+`run-arm64` prints which one when it leaves QEMU running. The ARM64 shell's `Ver` prints
+`Anokos ARM64 Starved Rock 1.0.0` and the compile time.
 
 See [Building](build.md) and the Raspberry Pi SD card notes in ARM64.md.

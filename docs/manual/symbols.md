@@ -3,11 +3,11 @@
 Anokos has no linker and no separate symbol files at run time. Every name the system knows,
 from a kernel function to a `#define` typed at the command line, is an entry in a hash table,
 and every task has one, chained to its parent's. The compiler looks names up there, the loader
-fills it from `.BIN` modules, and the debugger, help system and editor links read it back.
+fills it from `.BIN` modules, and the debugger, the help system and DolDoc links read it back.
 
 ## CHash and CHashTable
 
-The base classes are in [KernelA.TH](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KernelA.TH#L641):
+The base classes are in [KernelA.TH](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KernelA.TH#L660):
 
 ```c
 public class CHash
@@ -207,7 +207,7 @@ private. A function's link also carries its `CDbgInfo` as an attached binary:
 
 ```
 $LK,"MAlloc",A="FL:::/Kernel/Mem/MAllocFree.TC.Z,391"$
-$LK,"KbdLEDsSet",A="FL:::/Kernel/SerialDev/Keyboard.TC.Z,55",BI=3$
+$LK,"KbdLEDsSet",A="FL:::/Drivers/Input/Keyboard.TC.Z,55",BI=3$
 ```
 
 A `CDbgInfo` holds `min_line`, `max_line` and the code address of each line in between.
@@ -234,8 +234,9 @@ symbol plus offset.
 DolDoc links use this table. In [DocLink.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/DolDoc/DocLink.TC):
 
 - `$LK,"text",A="MN:SymName"$` (`LK_MAN_PAGE`) finds `SymName` with
-  `HashFind(...,Fs->hash_table,HTG_SRC_SYM)` and follows its `src_link`, opening the definition.
-  `Man("SymName")` does the same.
+  `HashFind(...,Fs->hash_table,HTG_SRC_SYM)` and follows its `src_link` to the definition.
+  `Man("SymName")` does the same. With no editor since Starved Rock 1.0.0, `Ed` prints the
+  source lines there on the terminal (see [the terminal](terminal.md#the-command-line)).
 - `$LK,"text",A="HI:Topic"$` (`LK_HELP_INDEX`) calls `DocHelpIdx`, which runs
   `Who("+p",,"Topic",doc)`: every public symbol whose `idx` contains the topic, plus the help
   files filed under it.

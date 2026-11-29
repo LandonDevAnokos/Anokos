@@ -1,0 +1,346 @@
+//I2C controllers: Synopsys DesignWare, as in Intel's LPSS (Braswell PCI
+//8086:22C1-22C7, or ACPI 808622C1 when coreboot hides them from PCI).
+//Master mode, 7-bit addresses, standard (100 kHz) and fast (400 kHz)
+//speed, polled. Timings come from the ACPI SSCN/FMCN packages when the
+//firmware gives them, else from a 133 MHz input clock (if the real clock
+//is slower, the bus is only slower).
+//
+//$LK,"I2cXfer",A="MN:I2cXfer"$ does write, read and write-then-read transfers; $LK,"I2cRep",A="MN:I2cRep"$ lists the
+//buses. Devices on a bus (touchpads) are found in the ACPI namespace by
+//their I2cSerialBus resource, which names the controller's ACPI path.
+
+#help_index "Drivers/I2C"
+
+#define DW_IC_CON		0x00
+#define DW_IC_TAR		0x04
+#define DW_IC_DATA_CMD		0x10
+#define DW_IC_SS_SCL_HCNT	0x14
+#define DW_IC_SS_SCL_LCNT	0x18
+#define DW_IC_FS_SCL_HCNT	0x1C
+#define DW_IC_FS_SCL_LCNT	0x20
+#define DW_IC_INTR_MASK		0x30
+#define DW_IC_RAW_INTR_STAT	0x34
+#define DW_IC_RX_TL		0x38
+#define DW_IC_TX_TL		0x3C
+#define DW_IC_CLR_INTR		0x40
+#define DW_IC_CLR_TX_ABRT	0x54
+#define DW_IC_CLR_STOP_DET	0x60
+#define DW_IC_ENABLE		0x6C
+#define DW_IC_STATUS		0x70
+#define DW_IC_TXFLR		0x74
+#define DW_IC_RXFLR		0x78
+#define DW_IC_SDA_HOLD		0x7C
+#define DW_IC_TX_ABRT_SOURCE	0x80
+#define DW_IC_ENABLE_STATUS	0x9C
+#define DW_IC_COMP_PARAM_1	0xF4
+#define DW_IC_COMP_VERSION	0xF8
+#define DW_IC_COMP_TYPE		0xFC
+#define DW_IC_COMP_TYPE_VAL	0x44570140
+
+#define DW_INTR_TX_ABRT		0x40
+#define DW_INTR_STOP_DET	0x200
+
+#define LPSS_PRV_RESETS		0x804
+
+#define I2C_ERR_TIMEOUT		-1
+#define I2C_ERR_NAK		-2	//Nobody answered the address
+#define I2C_ERR_ABORT		-3	//Other abort, see last_abrt
+
+public class CI2cBus
+{//One I2C controller.
+  CI2cBus *next;
+  CHwDev *hd;
+  U8	*r,*path;	//path: its ACPI device, NULL if none
+  I64	num,phys,ver,tx_depth,rx_depth,lock,
+	ss_hcnt,ss_lcnt,fs_hcnt,fs_lcnt,sda_hold,
+	xfers,errs,last_abrt;
+  Bool	acpi_timing,pad[7];
+};
+
+class CI2cGlbls
+{
+  CI2cBus *head,*tail;
+  I64	cnt;
+};
+CI2cGlbls i2c;
+
+U32 DwR(CI2cBus *b,I64 off) {return *(b->r+off)(U32 *);}
+U0 DwW(CI2cBus *b,I64 off,I64 v) {*(b->r+off)(U32 *)=v;}
+
+Bool DwEnable(CI2cBus *b,Bool on)
+{//Enable or disable, and wait until it is.
+  I64 i;
+  for (i=0;i<1000;i++) {
+    DwW(b,DW_IC_ENABLE,on);
+    if (DwR(b,DW_IC_ENABLE_STATUS)&1==on)
+      return TRUE;
+    Busy(25);
+  }
+  DrvrLog("I2C %d: enable=%d didn't happen\n",b->num,on);
+  return FALSE;
+}
+
+U0 AcpiPathNorm(U8 *dst,U8 *src)
+{//"\_SB.PCI0.I2C6" to "\_SB_.PCI0.I2C6", as the namespace names paths.
+  I64 n;
+  if (*src=='\\')
+    *dst++=*src++;
+  while (*src) {
+    n=0;
+    while (*src && *src!='.' && n<4) {
+      *dst++=*src++;
+      n++;
+    }
+    while (n++<4)
+      *dst++='_';
+    while (*src && *src!='.')
+      src++;
+    if (*src=='.')
+      *dst++=*src++;
+  }
+  *dst=0;
+}
+
+public CI2cBus *I2cBusFind(U8 *acpi_path)
+{//The bus whose ACPI device is at this path (as an I2cSerialBus names it).
+  CI2cBus *b;
+  U8 buf[128];
+  if (StrLen(acpi_path)>60)
+    return NULL;
+  AcpiPathNorm(buf,acpi_path);
+  for (b=i2c.head;b;b=b->next)
+    if (b->path && !StrCmp(b->path,buf))
+      return b;
+  return NULL;
+}
+
+public CI2cBus *I2cBusNum(I64 num)
+{
+  CI2cBus *b;
+  for (b=i2c.head;b;b=b->next)
+    if (b->num==num)
+      return b;
+  return NULL;
+}
+
+public I64 I2cXfer(CI2cBus *b,I64 addr,U8 *wr,I64 wlen,U8 *rd=NULL,
+	I64 rlen=0,I64 hz=400000)
+{//Write wlen bytes, then (repeated start) read rlen bytes from a 7-bit
+//address. Returns 0, or I2C_ERR_TIMEOUT, I2C_ERR_NAK, I2C_ERR_ABORT.
+  I64 total=wlen+rlen,sent=0,got=0,cmd,raw,res=0,end;
+  if (!b || total<=0 || total>4096)
+    return I2C_ERR_ABORT;
+  XhciLock(&b->lock);
+  b->xfers++;
+  DwEnable(b,FALSE);
+  if (hz>=400000)
+    DwW(b,DW_IC_CON,0x61|2<<1); //Master, restart on, slave off, fast
+  else
+    DwW(b,DW_IC_CON,0x61|1<<1); //Standard
+  DwW(b,DW_IC_TAR,addr&0x7F);
+  DwR(b,DW_IC_CLR_INTR);
+  if (!DwEnable(b,TRUE)) {
+    res=I2C_ERR_TIMEOUT;
+    goto ix_done;
+  }
+//With interrupts off, so the transmit FIFO doesn't run dry in the middle
+//(older cores then end the transfer with a STOP).
+  PUSHFD
+  CLI
+  end=GetTSC+cnts.time_stamp_freq/10; //100 ms
+  while (got<rlen || sent<total) {
+    while (sent<total && DwR(b,DW_IC_STATUS)&2 && //TX FIFO not full
+	  (sent<wlen || sent-wlen-got<b->rx_depth)) {
+      if (sent<wlen)
+	cmd=wr[sent];
+      else
+	cmd=0x100; //Read
+      if (sent==wlen && wlen && rlen)
+	cmd|=0x400; //Restart
+      if (sent==total-1)
+	cmd|=0x200; //Stop
+      DwW(b,DW_IC_DATA_CMD,cmd);
+      sent++;
+    }
+    while (got<rlen && DwR(b,DW_IC_RXFLR))
+      rd[got++]=DwR(b,DW_IC_DATA_CMD);
+    raw=DwR(b,DW_IC_RAW_INTR_STAT);
+    if (raw&DW_INTR_TX_ABRT) {
+      b->last_abrt=DwR(b,DW_IC_TX_ABRT_SOURCE);
+      DwR(b,DW_IC_CLR_TX_ABRT);
+      if (b->last_abrt&0xF)
+	res=I2C_ERR_NAK;
+      else
+	res=I2C_ERR_ABORT;
+      break;
+    }
+    if (GetTSC>end) {
+      res=I2C_ERR_TIMEOUT;
+      break;
+    }
+  }
+  if (!res) {//Wait for the STOP
+    while (!(DwR(b,DW_IC_RAW_INTR_STAT)&DW_INTR_STOP_DET) && GetTSC<end);
+    if (!(DwR(b,DW_IC_RAW_INTR_STAT)&DW_INTR_STOP_DET))
+      res=I2C_ERR_TIMEOUT;
+  }
+  POPFD
+  DwR(b,DW_IC_CLR_STOP_DET);
+ix_done:
+  DwEnable(b,FALSE);
+  if (res) {
+    b->errs++;
+    DrvrLog("I2C %d: address 0x%02X: error %d, abort source 0x%X\n",b->num,
+	  addr,res,b->last_abrt);
+  }
+  XhciUnlock(&b->lock);
+  return res;
+}
+
+U0 I2cAcpiTiming(CI2cBus *b)
+{//SSCN and FMCN packages: {HCNT, LCNT, SDA hold}.
+  CAmlVal v;
+  if (!b->path)
+    return;
+  if (AmlEvalChild(b->path,"SSCN",&v) && v.type==AV_PKG && v.len>=2) {
+    b->ss_hcnt=AmlToInt(&v.pkg[0]);
+    b->ss_lcnt=AmlToInt(&v.pkg[1]);
+    if (v.len>=3)
+      b->sda_hold=AmlToInt(&v.pkg[2]);
+    b->acpi_timing=TRUE;
+  }
+  AmlValFree(&v);
+  if (AmlEvalChild(b->path,"FMCN",&v) && v.type==AV_PKG && v.len>=2) {
+    b->fs_hcnt=AmlToInt(&v.pkg[0]);
+    b->fs_lcnt=AmlToInt(&v.pkg[1]);
+    if (v.len>=3)
+      b->sda_hold=AmlToInt(&v.pkg[2]);
+    b->acpi_timing=TRUE;
+  }
+  AmlValFree(&v);
+}
+
+Bool I2cDwStart(CI2cBus *b)
+{
+  I64 v;
+  U32 *prv;
+//LPSS: take the controller out of reset (private registers at +0x800).
+  prv=b->r+LPSS_PRV_RESETS;
+  if (*prv&3!=3) {
+    *prv=3;
+    Busy(1000);
+  }
+  v=DwR(b,DW_IC_COMP_TYPE);
+  if (v!=DW_IC_COMP_TYPE_VAL) {
+    "I2C %d: not a DesignWare I2C controller (type 0x%X)\n",b->num,v;
+    return FALSE;
+  }
+  b->ver=DwR(b,DW_IC_COMP_VERSION);
+  v=DwR(b,DW_IC_COMP_PARAM_1);
+  b->tx_depth=v>>16&0xFF+1;
+  b->rx_depth=v>>8&0xFF+1;
+  if (!v || b->tx_depth<2) {
+    b->tx_depth=32;
+    b->rx_depth=32;
+  }
+//Defaults for a 133 MHz clock: 100 kHz (4.0/4.7 us) and 400 kHz (0.8/1.6 us)
+  b->ss_hcnt=532;
+  b->ss_lcnt=760;
+  b->fs_hcnt=106;
+  b->fs_lcnt=213;
+  b->sda_hold=40;
+  I2cAcpiTiming(b);
+  if (!DwEnable(b,FALSE))
+    return FALSE;
+  DwW(b,DW_IC_SS_SCL_HCNT,b->ss_hcnt);
+  DwW(b,DW_IC_SS_SCL_LCNT,b->ss_lcnt);
+  DwW(b,DW_IC_FS_SCL_HCNT,b->fs_hcnt);
+  DwW(b,DW_IC_FS_SCL_LCNT,b->fs_lcnt);
+  if (b->ver>=0x3131312A) //SDA hold from version 1.11a
+    DwW(b,DW_IC_SDA_HOLD,b->sda_hold);
+  DwW(b,DW_IC_INTR_MASK,0);
+  DwW(b,DW_IC_RX_TL,0);
+  DwW(b,DW_IC_TX_TL,0);
+  DwW(b,DW_IC_CON,0x61|2<<1);
+  DrvrLog("I2C %d: version 0x%X, FIFOs %d/%d, %s\n",b->num,b->ver,
+	b->tx_depth,b->rx_depth,b->path);
+  return TRUE;
+}
+
+Bool I2cDwDrvrInit(CHwDev *hd)
+{
+  CI2cBus *b;
+  CPCIDev *p=hd->pci;
+  CAcpiDev *ad=hd->acpi;
+  I64 phys=0,i;
+  if (p) {
+    for (i=0;i<PCI_BARS_NUM;i++)
+      if (p->bar_type[i]&0x7F==PCIBT_MEM32 || p->bar_type[i]&0x7F==PCIBT_MEM64) {
+	phys=p->bar[i];
+	break;
+      }
+    PCIWriteU16(p->bus,p->dev,p->fun,PCIR_CMD,
+	  PCIReadU16(p->bus,p->dev,p->fun,PCIR_CMD)|PCI_CMD_MEM|PCI_CMD_MASTER);
+  } else
+    phys=hd->mmio_base;
+  b=ACAlloc(sizeof(CI2cBus));
+  b->hd=hd;
+  b->num=i2c.cnt;
+  b->phys=phys;
+  if (ad)
+    b->path=ad->path;
+  if (!(b->r=HwMmioPtr(phys,0x1000))) {
+    "I2C: registers at 0x%X can't be reached\n",phys;
+    Free(b);
+    return FALSE;
+  }
+  if (!I2cDwStart(b)) {
+    Free(b);
+    return FALSE;
+  }
+  if (i2c.tail)
+    i2c.tail->next=b;
+  else
+    i2c.head=b;
+  i2c.tail=b;
+  i2c.cnt++;
+  hd->drvr_data=b;
+  return TRUE;
+}
+
+public U0 I2cScan(I64 bus=0)
+{//Which 7-bit addresses answer a one-byte read on a bus. A read can
+//confuse some devices; this is for finding out what's there.
+  CI2cBus *b=I2cBusNum(bus);
+  I64 a;
+  U8 ch;
+  if (!b) {
+    "No I2C bus %d\n",bus;
+    return;
+  }
+  "I2C %d answers at:",bus;
+  for (a=0x08;a<0x78;a++)
+    if (!I2cXfer(b,a,NULL,0,&ch,1,100000))
+      " 0x%02X",a;
+  '\n';
+}
+
+Bool I2cDwProbe(CHwDev *hd)
+{//22C0 and 0F40 are the LPSS DMA controllers, not I2C.
+  if (hd->pci && (hd->pci->dev_id==0x22C0 || hd->pci->dev_id==0x0F40))
+    return FALSE;
+  return TRUE;
+}
+
+U0 I2cDwDrvrReg()
+{
+  CDrvr *d=DrvrNew("lpss-i2c","I2C controller (DesignWare, Intel LPSS)",
+	DRVT_BUS,&I2cDwDrvrInit);
+  d->probe=&I2cDwProbe;
+  DrvrMatchAdd(d,DMK_PCI_ID,0x808622C1,0xFFFFFFF8); //22C0-22C7
+  DrvrMatchAdd(d,DMK_PCI_ID,0x80860F41,0xFFFFFFF8); //Bay Trail 0F41-0F47
+  DrvrMatchAdd(d,DMK_HWID,,,"808622C1");
+  DrvrMatchAdd(d,DMK_HWID,,,"80860F41");
+  DrvrMatchAdd(d,DMK_HWID,,,"INT33C2");
+  DrvrMatchAdd(d,DMK_HWID,,,"INT3432");
+}

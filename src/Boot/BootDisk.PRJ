@@ -1,0 +1,4 @@
+//BIOS boot loader for disks and USB drives. Built by tools/build_iso.py.
+#include "/Kernel/KernelA.TH"
+#include "/Boot/Boot.TH"
+#include "/Boot/BootDisk"

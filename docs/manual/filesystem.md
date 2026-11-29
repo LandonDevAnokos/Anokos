@@ -3,9 +3,12 @@
 Storage has three layers: a block device (`CBlkDev`, one disk or RAM disk or image file),
 drives on it (`CDrv`, one partition each, named by a letter `A`-`Z`), and a file system on
 each drive (RedSea, Anokos's own, or FAT32). Everything is in 512-byte blocks, read with
-polled ATA PIO, through one shared write-through block cache. The code is in
+polled ATA PIO or by a driver (USB drives, SD and eMMC), through one shared write-through block
+cache. The generic layers are in
 [src/Kernel/BlkDev/](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/BlkDev/),
-included in order by `MakeBlkDev.TC`.
+included in order by `MakeBlkDev.TC`, which also includes the drivers from
+[src/Drivers/](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/): `Storage/`
+(ATA/ATAPI, CD/DVD, the RAM disk, disks served by drivers) and `FileSys/` (RedSea, FAT32). See [Drivers](drivers.md).
 
 ## The layers
 
@@ -16,7 +19,8 @@ RedSeaFileRead ...      FAT32FileRead ...       FileSysRedSea, FileSysFAT
         |  clusters                              DskClus  (ClusRead, ClusAlloc)
 BlkRead(dv,buf,blk,cnt) / BlkWrite               DskBlk
         |  disk cache (DskCache), drive locks (DskDrv, DskBlkDev)
-RAM_dsk memcpy | ISO file (FBlkRead) | ATARBlks / ATAWBlks (DskATA)
+RAMDskRBlks (RAMDsk) | ISO file (FBlkRead) | ATARBlks / ATAWBlks (DskATA)
+  | drvr_rblks / drvr_wblks (DskDrvr: USB drives, SD, eMMC)
 ```
 
 Block numbers at the `BlkRead` level are absolute on the device. A drive covers
@@ -52,6 +56,11 @@ The device type is fixed by the drive letter, in `Let2BlkDevType`
 | `M`-`P` | `BDT_ISO_FILE_READ` | A RedSea image file mounted read-only. |
 | `Q`-`S` | `BDT_ISO_FILE_WRITE` | A new image file, formatted RedSea, for building a CD. |
 | `T`-`Z` | `BDT_ATAPI` | IDE CD/DVD drives. |
+
+A seventh type, `BDT_DRVR`, is a disk that a driver serves (USB drives, the eMMC, SD cards).
+Its `CBlkDev` has the driver's `drvr_rblks` and `drvr_wblks` functions, which `BlkRead` and
+`BlkWrite` call, and its partitions take free letters in the `C`-`L` range without going
+through `Let2BlkDevType`; see [Drivers](drivers.md#disks-served-by-drivers).
 
 `blkdev.let_to_drv[]` maps a letter to its `CDrv`. It starts as the identity map; `DrvMap`
 can point a letter at another drive.
@@ -113,7 +122,7 @@ and `.C` means contiguous. Both need a second dot (`Foo.DD.Z`, `Img.ISO.C`); see
 
 ## The ATA/ATAPI driver
 
-[DskATA.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/BlkDev/DskATA.TC)
+[DskATA.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Storage/DskATA.TC)
 is a polled PIO driver for IDE disks and CD/DVD drives, using port I/O on `base0` (the
 command block, `ATAR0_*` registers) and `base1` (control). There's no DMA and no interrupt;
 the wait loops (`ATAWaitNotBUSY`, `ATAWaitDRQ`) call `Yield` so other tasks run meanwhile.
@@ -132,10 +141,12 @@ the wait loops (`ATAWaitNotBUSY`, `ATAWaitDRQ`) call `Yield` so other tasks run 
 - `ATARBlks`/`ATAWBlks` are the entry points `BlkRead`/`BlkWrite` use. They split requests
   into `max_reads`/`max_writes` pieces.
 
-[DskATAId.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/BlkDev/DskATAId.TC)
+[DskATAId.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Storage/DskATAId.TC)
 finds devices. `ATARep` looks for PCI IDE controllers (class `0x0101xx`), takes their port
 bases from BARs 0-3, falls back to the legacy ports `0x1F0`/`0x3F6` and `0x170`/`0x376`, and
-probes both units on each channel. `MountIDEAuto` mounts the first hard disk at
+probes both units on each channel. At boot the driver model binds the `ata` driver to the PCI IDE controller (or to the legacy
+channels when there is none), which only records the ports; mounting is unchanged.
+`MountIDEAuto` mounts the first hard disk at
 `blkdev.first_hd_drv_let` and the first CD/DVD at `blkdev.first_dvd_drv_let` (`C` and `T`).
 `BootDVDProbe` tells which CD/DVD the system booted from: it reads the boot image from the disc
 and compares the kernel's `compile_time` with the running kernel's.
@@ -158,7 +169,7 @@ kernel config expression passed to `DskCacheInit` at boot. It's protected by the
 ## RedSea
 
 RedSea
-([FileSysRedSea.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/BlkDev/FileSysRedSea.TC),
+([FileSysRedSea.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/FileSys/FileSysRedSea.TC),
 background in `src/Doc/RedSea.DD`) is TempleOS's file system. It trades flexibility for
 simplicity: a cluster is one block, cluster numbers are absolute block numbers
 (`Clus2Blk` returns its argument), every file is one contiguous run of blocks, and the only
@@ -218,7 +229,7 @@ entry. That's why the whole-file API is the normal way to write on RedSea.
 
 ## FAT32
 
-[FileSysFAT.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/BlkDev/FileSysFAT.TC)
+[FileSysFAT.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/FileSys/FileSysFAT.TC)
 reads and writes FAT32 partitions, mainly to exchange files with other systems. `FAT32Init`
 reads the `CFAT32Boot` sector: `fat1` follows the reserved sectors, `fat2` follows `fat1`,
 and `data_area` is set so that cluster 2 is the first data cluster. Cluster chains are
@@ -272,7 +283,7 @@ task's current directory, and each task can be in a different one.
 `FFB_NEXT_BLK` (continue from the last position). On FAT32 a non-contiguous `CFile` buffers one
 cluster in `f->clus_buf` and extends the chain as you write. On RedSea every `CFile` is
 contiguous, so pass `cnt` when creating one. `FClose` writes the buffer and updates the
-directory entry. `src/Demo/Dsk/DataBase.TC` is an example.
+directory entry. `Examples/Dsk/DataBase.TC` in the repository is an example.
 
 ## Compressed .Z files
 
@@ -293,10 +304,10 @@ file returns the compressed bytes.
 
 ISO 9660 itself isn't supported (`FSt_ISO9660` is listed as "Not Supported"). Anokos CDs are
 RedSea inside an ISO wrapper. `ISOInit` in
-[DskCDDVD.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/BlkDev/DskCDDVD.TC)
+[DskCDDVD.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Storage/DskCDDVD.TC)
 reads the volume descriptors; if the supplementary descriptor's publisher is
-`"TempleOS RedSea"`, it mounts the RedSea image that starts after the descriptors (block 76,
-or 12 blocks later when there's an El Torito boot record descriptor). The writer side is
+`"Anokos RedSea"` (stock TempleOS looks for `"TempleOS RedSea"`), it mounts the RedSea image
+that starts after the descriptors (block 76, or 12 blocks later when there's an El Torito boot record descriptor). The writer side is
 `src/Anokos/Opt/Boot/DskISORedSea.TC`, called through `BDT_ISO_FILE_WRITE` drives.
 `DVDImageRead` copies a disc to an `.ISO` file and `DVDImageWrite` burns one.
 
@@ -306,7 +317,7 @@ so on FAT32 the file must be named `*.ISO.C`; `BlkDevInit` says so if it isn't.
 ## On ARM64
 
 - There are no storage drivers yet. `MakeBlkDev.TC` includes
-  [src/Kernel/Arm64/Ata.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Arm64/Ata.TC)
+  [src/Drivers/Arm64/Ata.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Arm64/Ata.TC)
   instead of `DskATA.TC` and `DskATAId.TC`: stand-ins with the same names that find nothing,
   return `FALSE` and throw `'BlkDev'` if asked to transfer data, so the rest of the layer
   compiles unchanged.

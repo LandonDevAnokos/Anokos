@@ -30,36 +30,49 @@ U0 BlkPoolInit(CBlkPool *bp,I64 pags)
 #include "/Kernel/Arm64/BlkPool"
 #else
 U0 BlkPoolsInit()
-{
-  I64 i,total,lo,hi,code_heap_limit;
-  CMemE820 *m20=MEM_E820;
+{//Give the usable RAM above 16 Meg to the code and data block pools.
+//Anokos: only the usable (type 1) parts of the E820 map. TempleOS gave
+//all of [16 Meg,total) to the code pool, as if RAM had no holes, which
+//overwrote ACPI tables, UEFI runtime memory and the boot RAM disk.
+  I64 total,lo,hi,code_heap_limit;
+  CMemE820 *m20;
   Bool first=TRUE;
 
   total=BIOSTotalMem;
 
   if (total<=0x80000000)
-    code_heap_limit=total;
+    code_heap_limit=0x80000000; //All of it, below 2 Gig
   else if (total<=0x100000000)
     code_heap_limit=total/4;
   else
     code_heap_limit=0x80000000;
+//Stage 3 kept the code heap inside the usable range that holds 16 MiB,
+//because TempleOS's [16 Meg,total) covered the ACPI tables at the top of
+//RAM. Adding only usable ranges, below, covers that, the holes in UEFI
+//memory maps and the boot RAM disk (which sits at 16 MiB).
 
-  i=code_heap_limit-SYS_16MEG_AREA_LIMIT; //See $LK,"RLf_16MEG_SYS_CODE_BP",A="FF:::/Kernel/Mem/PageTables.TC,RLf_16MEG_SYS_CODE_BP"$
-  BlkPoolAdd(sys_code_bp,SYS_16MEG_AREA_LIMIT,i>>MEM_PAG_BITS);
-  mem_heap_limit=i+SYS_16MEG_AREA_LIMIT-1;
+  //See $LK,"RLf_16MEG_SYS_CODE_BP",A="FF:::/Kernel/Mem/PageTables.TC,RLf_16MEG_SYS_CODE_BP"$
+  mem_heap_limit=SYS_16MEG_AREA_LIMIT-1;
+  for (m20=MEM_E820;m20->type;m20++)
+    if (m20->type==1) {
+      lo=MaxI64(m20->base,SYS_16MEG_AREA_LIMIT);
+      hi=MinI64(m20->base+m20->len,code_heap_limit);
+      lo=(lo+MEM_PAG_SIZE-1)&~(MEM_PAG_SIZE-1);
+      hi&=~(MEM_PAG_SIZE-1);
+      if (lo<hi) {
+	BlkPoolAdd(sys_code_bp,lo,(hi-lo)>>MEM_PAG_BITS);
+	mem_heap_limit=MaxI64(mem_heap_limit,hi-1);
+      }
+    }
 
-  if (code_heap_limit<total) {
-    while (m20->type) {
+  if (total>0x80000000)
+    for (m20=MEM_E820;m20->type;m20++)
       if (m20->type==1) {
-	lo=m20->base;
+	lo=MaxI64(m20->base,code_heap_limit);
 	hi=m20->base+m20->len;
-	if (lo<code_heap_limit) {
-	  if (hi>code_heap_limit)
-	    lo=code_heap_limit;
-	  else
-	    hi=lo; //cancel
-	}
-	if (code_heap_limit<=lo<hi) {
+	lo=(lo+MEM_PAG_SIZE-1)&~(MEM_PAG_SIZE-1);
+	hi&=~(MEM_PAG_SIZE-1);
+	if (lo<hi) {
 	  if (first) {
 	    BlkPoolInit(lo,(hi-lo)>>MEM_PAG_BITS);
 	    sys_data_bp=lo;
@@ -69,9 +82,6 @@ U0 BlkPoolsInit()
 	    BlkPoolAdd(sys_data_bp,lo,(hi-lo)>>MEM_PAG_BITS);
 	}
       }
-      m20++;
-    }
-  }
   LBts(&sys_run_level,RLf_FULL_HEAPS);
 }
 #endif

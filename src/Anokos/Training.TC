@@ -54,8 +54,6 @@ U0 KeyMapCtrlAltFamily(Bool no_shift,Bool shift)
 	  &Reboot,"Cmd/Reboot");
   if (no_shift) KeyMapKeyPrint(SC_ESC+SCF_CTRL+SCF_ALT+no_shift_f,
 	  &User,"Cmd/Terminal Window");
-  if (no_shift) KeyMapKeyPrint(SC_TAB+SCF_CTRL+SCF_ALT+no_shift_f,
-	  &WinToTop,"Cmd/Next Focus Task");
 
   for (i=0;i<26;i++)
     if (keydev.fp_ctrl_alt_cbs[i]) {
@@ -109,7 +107,6 @@ U0 KeyMapFamily2(U8 **entries,CTask *task,I64 scf)
 	PutKey(arg1,arg2);
       else
 	PostMsg(task,MSG_KEY_DOWN,arg1,arg2);
-      Refresh(0,TRUE);
       Sleep(1); //Open loop because might be no response.  TODO: Drops msgs.
     }
     if (*keydev.desc && StrNCmp(keydev.desc,"Char/",7))

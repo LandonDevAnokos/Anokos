@@ -44,7 +44,6 @@ U0 TaskFocusNext()
   do {
     if (!Bt(&task->win_inhibit,WIf_SELF_FOCUS)) {
       sys_focus_task=task;
-      CallExtNum(EXT_WIN_TO_TOP,task,TRUE);
       return;
     }
     task=task->next_task;

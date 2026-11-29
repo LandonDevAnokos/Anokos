@@ -1,0 +1,190 @@
+//Anokos raw console: the VBE linear framebuffer, or 80x25 VGA text
+//mode when there is no framebuffer.  The kernel uses it for boot and
+//debugger output.  The Anokos terminal ($LK,"::/Anokos/Term.TC"$) draws
+//its own text on top.  text.raw_col is the cursor in cells from the top
+//left of a text.cols by text.rows grid.
+
+U0 VbeDrawChar(I64 col,I64 row,I64 ch,U32 fg,U32 bg)
+{//Draw one font char cell, scaled by vbe.scale.
+  I64 i,j,k,s=vbe.scale,stride=vbe.pitch>>2;
+  U8 bits;
+  U32 *dst,*d;
+  if (!vbe.fb || col<0 || row<0 || col>=vbe.cols || row>=vbe.rows)
+    return;
+  dst=vbe.fb+row*FONT_HEIGHT*s*stride+col*FONT_WIDTH*s;
+  for (i=0;i<FONT_HEIGHT;i++) {
+    bits=text.font[ch&255].u8[i];
+    for (k=0;k<s;k++) {
+      d=dst;
+      for (j=0;j<FONT_WIDTH;j++) {
+	if (Bt(&bits,j))
+	  MemSetU32(d,fg,s);
+	else
+	  MemSetU32(d,bg,s);
+	d+=s;
+      }
+      dst+=stride;
+    }
+  }
+}
+
+U0 VbeRawCls()
+{//Clear framebuffer and home the raw cursor.
+  I64 i;
+  if (!vbe.fb) return;
+  for (i=0;i<vbe.height;i++)
+    MemSetU32(vbe.fb(U8 *)+i*vbe.pitch,vbe.bg,vbe.width);
+  text.raw_col=0;
+}
+
+U0 VbeRawScroll()
+{
+  I64 line=FONT_HEIGHT*vbe.scale*vbe.pitch,i;
+  MemCpy(vbe.fb,vbe.fb(U8 *)+line,line*(vbe.rows-1));
+  for (i=0;i<FONT_HEIGHT*vbe.scale;i++)
+    MemSetU32(vbe.fb(U8 *)+line*(vbe.rows-1)+i*vbe.pitch,vbe.bg,vbe.width);
+}
+
+U0 VbeRawPutChar(I64 ch)
+{
+  I64 row,col;
+  if (ch=='\t') {
+    do VbeRawPutChar(CH_SPACE);
+    while (text.raw_col&7);
+  } else if (ch==CH_BACKSPACE) {
+    if (text.raw_col>0) {
+      text.raw_col--;
+      VbeDrawChar(text.raw_col%vbe.cols,text.raw_col/vbe.cols,
+	    CH_SPACE,vbe.fg,vbe.bg);
+    }
+  } else if (ch=='\n') {
+    text.raw_col+=vbe.cols-text.raw_col%vbe.cols;
+    if (text.raw_col>=vbe.cols*vbe.rows) {
+      VbeRawScroll;
+      text.raw_col-=vbe.cols;
+    }
+  } else if (Bt(char_bmp_displayable,ch)) {
+    if (text.raw_col>=vbe.cols*vbe.rows) {
+      VbeRawScroll;
+      text.raw_col-=vbe.cols;
+    }
+    row=text.raw_col/vbe.cols;
+    col=text.raw_col%vbe.cols;
+    VbeDrawChar(col,row,ch,vbe.fg,vbe.bg);
+    text.raw_col++;
+  }
+}
+
+U0 VgaTextRawScroll()
+{
+  MemCpy(text.vga_text_alias,text.vga_text_alias+text.cols*2,
+	text.cols*(text.rows-1)*2);
+  MemSet(text.vga_text_alias+text.cols*(text.rows-1)*2,0,text.cols*2);
+}
+
+U0 VgaTextRawPutChar(I64 ch)
+{//80x25 VGA text mode: a char and an attribute byte per cell.
+  U8 *ptr;
+  if (ch=='\t') {
+    do VgaTextRawPutChar(CH_SPACE);
+    while (text.raw_col&7);
+  } else if (ch==CH_BACKSPACE) {
+    if (text.raw_col>0) {
+      text.raw_col--;
+      ptr=text.vga_text_alias+text.raw_col*2;
+      ptr[0]=CH_SPACE;
+      ptr[1]=BLACK<<4+LTGRAY;
+    }
+  } else if (ch=='\n') {
+    text.raw_col+=text.cols-text.raw_col%text.cols;
+    if (text.raw_col>=text.cols*text.rows) {
+      VgaTextRawScroll;
+      text.raw_col-=text.cols;
+    }
+  } else if (Bt(char_bmp_displayable,ch)) {
+    if (text.raw_col>=text.cols*text.rows) {
+      VgaTextRawScroll;
+      text.raw_col-=text.cols;
+    }
+    ptr=text.vga_text_alias+text.raw_col*2;
+    ptr[0]=ch;
+    ptr[1]=BLACK<<4+WHITE;
+    text.raw_col++;
+  }
+}
+
+U0 RawPutChar(I64 ch)
+{//For RAW output during boot and in debugger.
+  if (!(text.raw_flags&RWF_SHOW_DOLLAR)) {
+    if (ch=='$$') {
+      if (text.raw_flags&RWF_IN_DOLLAR) {
+	text.raw_flags&=~RWF_IN_DOLLAR;
+	if (!(text.raw_flags & RWF_LAST_DOLLAR)) {
+	  text.raw_flags&=~RWF_LAST_DOLLAR;
+	  return;
+	}
+      } else {
+	text.raw_flags|=RWF_IN_DOLLAR|RWF_LAST_DOLLAR;
+	return;
+      }
+    }
+    text.raw_flags&=~RWF_LAST_DOLLAR;
+    if (text.raw_flags&RWF_IN_DOLLAR)
+      return;
+  }
+#ifdef ARCH_ARM64
+  ArmSerPutChar(ch); //Serial console
+  if (!Bt(&sys_run_level,RLf_VBE))
+    return;
+#endif
+  PUSHFD
+  CLI
+  if (Bt(&sys_run_level,RLf_VBE))
+    VbeRawPutChar(ch);
+  else
+    VgaTextRawPutChar(ch);
+  POPFD
+}
+
+U0 WinDerivedValsUpdate(CTask *task)
+{//Update the task's text area size from its edges.
+  if (!task) task=Fs;
+  //Assert: This is called with TASKf_TASK_LOCK set
+  PUSHFD
+  CLI
+  task->win_width =task->win_right-task->win_left+1;
+  task->win_height=task->win_bottom-task->win_top+1;
+  POPFD
+}
+
+#ifndef ARCH_ARM64
+Bool VbeDrvrProbe(CHwDev *hd)
+{//Is this the display controller whose framebuffer VBE set up at boot?
+  CPCIDev *p;
+  if (!Bt(&sys_run_level,RLf_VBE))
+    return FALSE;
+  if (!hd->pci)
+    return TRUE;
+  p=PciAddrFind(vbe.fb_phys);
+  return !p || p==hd->pci;
+}
+
+Bool VgaTextDrvrProbe(CHwDev *hd)
+{
+  no_warn hd;
+  return !Bt(&sys_run_level,RLf_VBE);
+}
+
+U0 DisplayDrvrsReg()
+{//The raw console's two screens. SysGrInit() starts whichever KStart16 set up.
+  CDrvr *d;
+  d=DrvrNew("vbe-fb","VBE linear framebuffer console",DRVT_VIDEO,NULL,DRVRF_BOOT);
+  d->probe=&VbeDrvrProbe;
+  DrvrMatchAdd(d,DMK_PCI_CLASS,0x030000,0xFF0000);
+  DrvrMatchAdd(d,DMK_HWID,,,"PNP0900");
+  d=DrvrNew("vga-text","80x25 VGA text mode console",DRVT_VIDEO,NULL,DRVRF_BOOT);
+  d->probe=&VgaTextDrvrProbe;
+  DrvrMatchAdd(d,DMK_PCI_CLASS,0x030000,0xFFFF00);
+  DrvrMatchAdd(d,DMK_HWID,,,"PNP0900");
+}
+#endif

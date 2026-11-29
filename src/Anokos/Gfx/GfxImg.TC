@@ -1,0 +1,88 @@
+//Gfx images.
+//
+//Two simple formats:
+//
+//* Text images, for icons kept in source code.  A palette string has
+//  one 9-char entry per color: a key char then 8 hex digits AARRGGBB,
+//  like ".00000000#FF201A28".  The pixel string has w*h key chars, row
+//  by row; keys not in the palette are transparent.
+//
+//* GFX files, for wallpapers and screenshots: the 4 bytes "GFX1",
+//  I32 width, I32 height, then width*height U32 pixels 0xAARRGGBB, row
+//  by row.  Give the file a .Z name to have RedSea compress it.
+
+#help_index "Graphics/Gfx"
+
+#define GFX_FILE_SIG	'GFX1'
+
+I64 GfxHexDigit(U8 ch)
+{
+  if ('0'<=ch<='9') return ch-'0';
+  ch=ToUpper(ch);
+  if ('A'<=ch<='F') return ch-'A'+10;
+  return 0;
+}
+
+public CGfxSurf *GfxImgTxt(I64 w,I64 h,U8 *pal,U8 *pix,CTask *mem_task=NULL)
+{//New surface from a text image (see the top of this file).
+  CGfxSurf *s=GfxSurfNew(w,h,mem_task);
+  U32 map[256],c;
+  I64 i,j;
+  MemSet(map,0,sizeof(U32)*256);
+  while (StrLen(pal)>=9) {
+    c=0;
+    for (j=1;j<9;j++)
+      c=c<<4+GfxHexDigit(pal[j]);
+    map[pal[0]]=c;
+    pal+=9;
+  }
+  for (i=0;i<w*h && pix[i];i++)
+    s->px[i]=map[pix[i]];
+  return s;
+}
+
+public CGfxSurf *GfxImgLoad(U8 *filename,CTask *mem_task=NULL)
+{//Read a GFX file. NULL if it isn't one.
+  I64 size,w,h;
+  U8 *buf;
+  I32 *hdr;
+  CGfxSurf *s=NULL;
+  if (!FileFind(filename))
+    return NULL;
+  if (!(buf=FileRead(filename,&size)))
+    return NULL;
+  hdr=buf;
+  if (size>=12 && hdr[0]==GFX_FILE_SIG) {
+    w=hdr[1];
+    h=hdr[2];
+    if (0<w<=8192 && 0<h<=8192 && size>=12+w*h*sizeof(U32)) {
+      s=GfxSurfNew(w,h,mem_task);
+      MemCpy(s->px,buf+12,w*h*sizeof(U32));
+    }
+  }
+  Free(buf);
+  return s;
+}
+
+public Bool GfxImgSave(U8 *filename,CGfxSurf *s)
+{//Write a surface to a GFX file.
+  I64 size=12+s->w*s->h*sizeof(U32),y;
+  U8 *buf=MAlloc(size);
+  I32 *hdr=buf;
+  hdr[0]=GFX_FILE_SIG;
+  hdr[1]=s->w;
+  hdr[2]=s->h;
+  for (y=0;y<s->h;y++)
+    MemCpy(buf+12+y*s->w*sizeof(U32),s->px+y*s->stride,s->w*sizeof(U32));
+  FileWrite(filename,buf,size);
+  Free(buf);
+  return TRUE;
+}
+
+public U0 GfxImgOpaque(CGfxSurf *s)
+{//Set alpha to 0xFF everywhere (so a screen copy can be blitted with alpha).
+  I64 x,y;
+  for (y=0;y<s->h;y++)
+    for (x=0;x<s->w;x++)
+      s->px[y*s->stride+x]|=0xFF000000;
+}

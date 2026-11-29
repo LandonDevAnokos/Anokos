@@ -1,0 +1,170 @@
+//Reboot and power off (x86).
+//
+//$LK,"PowerOff",A="MN:PowerOff"$ puts the machine in ACPI sleep state S5 (soft off): the
+//sleep type from the DSDT's \_S5 object goes into the FADT's PM1a (and PM1b)
+//control registers with SLP_EN set. $LK,"Reboot",A="MN:Reboot"$ uses the FADT's reset
+//register, then the usual PC fallbacks. See $LK,"AcpiInit",A="MN:AcpiInit"$.
+
+asm {
+_TRIPLE_FAULT::
+//Load an empty IDT and raise an exception: the CPU can't deliver it and
+//resets. The last resort of Reboot().
+	CLI
+	XOR	RAX,RAX
+	PUSH	RAX
+	PUSH	RAX
+	MOV	RAX,RSP
+	LIDT	U64 [RAX]
+	INT3
+@@05:	HLT
+	JMP	@@05
+}
+_extern _TRIPLE_FAULT U0 TripleFault();
+
+I64 AcpiRegRead(I64 space,I64 addr,I64 bits)
+{//Read an ACPI register (space 0=memory, 1=I/O).
+  U8 *ptr;
+  if (space==1) {
+    switch (bits) {
+      case 8:  return InU8(addr);
+      case 16: return InU16(addr);
+    }
+    return InU32(addr);
+  } else if (!space && (ptr=HwPhysPtr(addr,4))) {
+    if (dev.uncached_alias && addr<0x100000000)
+      ptr=dev.uncached_alias+addr;
+    switch (bits) {
+      case 8:  return *ptr;
+      case 16: return *ptr(U16 *);
+    }
+    return *ptr(U32 *);
+  }
+  return 0;
+}
+
+U0 AcpiRegWrite(I64 space,I64 addr,I64 bits,I64 val)
+{//Write an ACPI register (space 0=memory, 1=I/O, 2=PCI config of bus 0).
+  U8 *ptr;
+  if (space==1) {
+    switch (bits) {
+      case 8:  OutU8(addr,val);  break;
+      case 16: OutU16(addr,val); break;
+      default: OutU32(addr,val);
+    }
+  } else if (!space && (ptr=HwPhysPtr(addr,4))) {
+    if (dev.uncached_alias && addr<0x100000000)
+      ptr=dev.uncached_alias+addr;
+    switch (bits) {
+      case 8:  *ptr=val;	  break;
+      case 16: *ptr(U16 *)=val; break;
+      default: *ptr(U32 *)=val;
+    }
+  } else if (space==2) //Device in bits 47:32, function 31:16, register 15:0
+    PCIWriteU8(0,addr.u16[2],addr.u16[1],addr.u16[0],val);
+}
+
+public Bool AcpiEnable()
+{//Switch the chipset from legacy (SMI) to ACPI mode, if it isn't already.
+//Real hardware may need it before the PM1 control registers do anything.
+  I64 i;
+  if (!acpi.pm1a_cnt)
+    return FALSE;
+  if (AcpiRegRead(acpi.pm1a_cnt_space,acpi.pm1a_cnt,16)&1) //SCI_EN
+    return TRUE;
+  if (!acpi.smi_cmd || !acpi.acpi_enable)
+    return FALSE;
+  OutU8(acpi.smi_cmd,acpi.acpi_enable);
+  for (i=0;i<300;i++) {
+    if (AcpiRegRead(acpi.pm1a_cnt_space,acpi.pm1a_cnt,16)&1)
+      return TRUE;
+    Busy(10000);
+  }
+  return FALSE;
+}
+
+U0 AcpiSleepS5()
+{//Enter S5. Returns if that didn't work.
+  I64 v;
+  if (!acpi.fadt || !acpi.s5_found)
+    return;
+  AcpiEnable;
+  if (Bt(&acpi.fadt_flags,ACPI_FADTf_HW_REDUCED) && acpi.sleep_ctl_addr) {
+//HW-reduced ACPI: SLP_TYP in bits 4:2 and SLP_EN (bit 5) of SLEEP_CONTROL_REG.
+    AcpiRegWrite(acpi.sleep_ctl_space,acpi.sleep_ctl_addr,8,
+	  (acpi.s5_typa&7)<<2|0x20);
+  } else {
+//SLP_TYP in bits 12:10, SLP_EN is bit 13. Write the type, then the type
+//with SLP_EN, as Linux does. PM1b first, so PM1a's SLP_EN comes last.
+    if (acpi.pm1b_cnt) {
+      v=AcpiRegRead(acpi.pm1b_cnt_space,acpi.pm1b_cnt,16)&~0x3C00|
+	    (acpi.s5_typb&7)<<10;
+      AcpiRegWrite(acpi.pm1b_cnt_space,acpi.pm1b_cnt,16,v);
+      AcpiRegWrite(acpi.pm1b_cnt_space,acpi.pm1b_cnt,16,v|0x2000);
+    }
+    v=AcpiRegRead(acpi.pm1a_cnt_space,acpi.pm1a_cnt,16)&~0x3C00|
+	  (acpi.s5_typa&7)<<10;
+    AcpiRegWrite(acpi.pm1a_cnt_space,acpi.pm1a_cnt,16,v);
+    AcpiRegWrite(acpi.pm1a_cnt_space,acpi.pm1a_cnt,16,v|0x2000);
+  }
+  Busy(500000);
+}
+
+public U0 PowerOff()
+{//Turn the computer off: ACPI S5, then the emulators' power-off ports.
+  "Power off\n";
+  Sleep(50); //Let the terminal show it.
+  CLI
+  if (mp_cnt>1)
+    MPHalt;
+  AcpiSleepS5;
+//No ACPI S5, or it didn't work.
+  OutU16(0x604,0x2000);		//QEMU (its PIIX4 ACPI at 0x600)
+  OutU16(0xB004,0x2000);	//Bochs, old QEMU
+  OutU16(0x4004,0x3400);	//VirtualBox
+  RawPrint(0,"\nIt is now safe to turn off the computer.\n");
+  SysHlt;
+}
+
+U0 Reboot()
+{//Hardware reset: the ACPI reset register, then port 0xCF9, the
+//keyboard controller, port 0x92 and finally a triple fault.
+  I64 i;
+  U16 *bios_warm_boot_flag=0x472;
+  CLI
+  if (mp_cnt>1)
+    MPHalt;
+  *bios_warm_boot_flag=0; //BIOS: cold boot. Not *0x472(U16 *): in AOT code
+			  //that's relative to the kernel's load address.
+  OutU8(0x70,0x8F);	//CMOS shutdown status: normal reset
+  OutU8(0x71,0x00);
+  OutU8(0x70,0x00);
+  if (acpi.fadt && Bt(&acpi.fadt_flags,ACPI_FADTf_RESET_REG) &&
+	acpi.reset_addr) {
+    AcpiRegWrite(acpi.reset_space,acpi.reset_addr,8,acpi.reset_val);
+    Busy(50000);
+  }
+  OutU8(0xCF9,0x02);	//Reset control register: hard reset
+  Busy(10);
+  OutU8(0xCF9,0x06);
+  Busy(50000);
+  for (i=0;i<10000 && InU8(0x64)&2;i++) //8042: wait for an empty input buffer
+    Busy(10);
+  OutU8(0x64,0xFE);	//8042: pulse the reset line
+  Busy(50000);
+  OutU8(0x92,InU8(0x92)|1); //Fast reset (port 0x92)
+  Busy(50000);
+  TripleFault;
+}
+
+Bool AcpiPmDrvrInit(CHwDev *hd)
+{//$LK,"AcpiInit",A="MN:AcpiInit"$ read the FADT already; PowerOff and Reboot use it.
+  no_warn hd;
+  return TRUE;
+}
+
+U0 AcpiPmDrvrReg()
+{
+  CDrvr *d=DrvrNew("acpi-pm","ACPI power off (S5) and reset register",
+	DRVT_POWER,&AcpiPmDrvrInit);
+  DrvrMatchAdd(d,DMK_HWID,,,"ACPI-PM");
+}

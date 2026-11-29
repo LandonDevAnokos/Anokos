@@ -1,0 +1,237 @@
+//The driver model: a list of the devices the kernel found ($LK,"CHwDev",A="MN:CHwDev"$) and a
+//registry of drivers ($LK,"CDrvr",A="MN:CDrvr"$) that say which devices they serve.
+//
+//At boot $LK,"DrvrsInit",A="MN:DrvrsInit"$() registers the drivers, adds the devices (PCI
+//functions from $LK,"PciInit",A="MN:PciInit"$(), legacy PC devices, ACPI devices, or the ARM64
+//board's devices) and calls $LK,"DrvrsBind",A="MN:DrvrsBind"$(): every device gets the first
+//driver, highest prio first, whose matches fit and whose probe() and
+//init() accept it. Code compiled later can register more drivers and call
+//DrvrsBind() again. $LK,"DrvrRep",A="MN:DrvrRep"$() prints both lists.
+
+CDrvrGlbls drvrs;
+
+U8 *drvr_type_lst="Other\0Bus\0Storage\0FileSys\0Input\0Video\0Timer\0"
+	"Power\0IntCtrl\0Serial\0USB\0Network\0Audio\0";
+U8 *hw_bus_lst="Legacy\0PCI\0ACPI\0Platform\0";
+
+U0 DrvrGlblsInit()
+{
+  if (!drvrs.inited) {
+    QueInit(&drvrs.drvr_head);
+    QueInit(&drvrs.dev_head);
+    drvrs.inited=TRUE;
+  }
+}
+
+public CDrvr *DrvrNew(U8 *name,U8 *desc,I64 type,
+	Bool (*fp_init)(CHwDev *hd),I64 flags=0,I64 prio=0)
+{//Register a driver. Add its matches with $LK,"DrvrMatchAdd",A="MN:DrvrMatchAdd"$().
+//Drivers with a higher prio are tried first.
+  CDrvr *d=ACAlloc(sizeof(CDrvr)),*q;
+  DrvrGlblsInit;
+  d->name=AStrNew(name);
+  d->desc=AStrNew(desc);
+  d->type=type;
+  d->init=fp_init;
+  d->flags=flags;
+  d->prio=prio;
+  q=drvrs.drvr_head.next;
+  while (q!=&drvrs.drvr_head && q->prio>=prio)
+    q=q->next;
+  QueIns(d,q->last);
+  drvrs.drvr_cnt++;
+  return d;
+}
+
+public U0 DrvrMatchAdd(CDrvr *d,I64 kind,I64 val=0,I64 mask=0,U8 *id=NULL)
+{//Say what the driver serves. kind is a $LK,"DMK_PCI_CLASS",A="MN:DMK_PCI_CLASS"$-style constant.
+  CDrvrMatch *m;
+  if (d->match_cnt>=DRVR_MATCHES_NUM)
+    return;
+  m=&d->match[d->match_cnt++];
+  m->kind=kind;
+  m->val=val;
+  m->mask=mask;
+  if (id)
+    m->id=AStrNew(id);
+}
+
+public Bool DrvrMatchTest(I64 kind,I64 val,I64 mask,U8 *id,CHwDev *hd)
+{//Does one match description fit this device?
+  switch (kind) {
+    case DMK_PCI_CLASS:
+      if (hd->pci && (hd->pci->base_code<<16|hd->pci->sub_code<<8|
+	    hd->pci->prog_if)&mask==val&mask)
+	return TRUE;
+      break;
+    case DMK_PCI_ID:
+      if (hd->pci && (hd->pci->vendor<<16|hd->pci->dev_id)&mask==val&mask)
+	return TRUE;
+      break;
+    case DMK_HWID:
+      if (id && (hd->id && !StrICmp(hd->id,id) ||
+	    hd->cid && !StrICmp(hd->cid,id)))
+	return TRUE;
+      break;
+  }
+  return FALSE;
+}
+
+public Bool DrvrMatches(CDrvr *d,CHwDev *hd)
+{//Does any of the driver's matches fit this device?
+  I64 i;
+  CDrvrMatch *m;
+  for (i=0;i<d->match_cnt;i++) {
+    m=&d->match[i];
+    if (DrvrMatchTest(m->kind,m->val,m->mask,m->id,hd))
+      return TRUE;
+  }
+  return FALSE;
+}
+
+public CHwDev *HwDevAdd(U8 *name,I64 bus,U8 *id=NULL,CHwDev *parent=NULL)
+{//Add a device to the list. Fill in its resources, then $LK,"DrvrsBind",A="MN:DrvrsBind"$().
+  CHwDev *hd=ACAlloc(sizeof(CHwDev));
+  DrvrGlblsInit;
+  hd->name=AStrNew(name);
+  if (id)
+    hd->id=AStrNew(id);
+  hd->bus=bus;
+  hd->parent=parent;
+  hd->irq=-1;
+  hd->num=drvrs.dev_cnt++;
+  QueIns(hd,drvrs.dev_head.last);
+  return hd;
+}
+
+public CHwDev *HwDevFind(U8 *id,I64 n=0)
+{//Nth device with this $LK,"DMK_HWID",A="MN:DMK_HWID"$ id.
+  CHwDev *hd;
+  DrvrGlblsInit;
+  hd=drvrs.dev_head.next;
+  while (hd!=&drvrs.dev_head) {
+    if (hd->id && !StrICmp(hd->id,id) && !n--)
+      return hd;
+    hd=hd->next;
+  }
+  return NULL;
+}
+
+public CDrvr *DrvrFind(U8 *name)
+{//Driver by name.
+  CDrvr *d;
+  DrvrGlblsInit;
+  d=drvrs.drvr_head.next;
+  while (d!=&drvrs.drvr_head) {
+    if (!StrICmp(d->name,name))
+      return d;
+    d=d->next;
+  }
+  return NULL;
+}
+
+Bool HwDevBind(CHwDev *hd,CDrvr *d)
+{
+  Bool res=FALSE;
+  if (!DrvrMatches(d,hd))
+    return FALSE;
+  try {
+    if (!d->probe || (*d->probe)(hd)) {
+      hd->drvr=d;
+      if (!d->init || (*d->init)(hd)) {
+	hd->state=HWS_BOUND;
+	d->dev_cnt++;
+	res=TRUE;
+      } else {
+	hd->drvr=NULL;
+	hd->state=HWS_FAILED;
+      }
+    }
+  } catch {
+    Fs->catch_except=TRUE;
+    hd->drvr=NULL;
+    hd->state=HWS_FAILED;
+  }
+  return res;
+}
+
+public I64 DrvrsBind()
+{//Give every device without a driver the first driver that takes it.
+//Returns how many devices got one.
+  CHwDev *hd;
+  CDrvr *d;
+  I64 res=0;
+  DrvrGlblsInit;
+  hd=drvrs.dev_head.next;
+  while (hd!=&drvrs.dev_head) {
+    if (hd->state!=HWS_BOUND) {
+      d=drvrs.drvr_head.next;
+      while (d!=&drvrs.drvr_head) {
+	if (HwDevBind(hd,d)) {
+	  res++;
+	  break;
+	}
+	d=d->next;
+      }
+    }
+    hd=hd->next;
+  }
+  return res;
+}
+
+U8 *HwDevWhere(CHwDev *hd,U8 *buf)
+{//Where the device is, in a few characters.
+  if (hd->pci)
+    StrPrint(buf,"PCI %02X:%02X.%X",hd->pci->bus,hd->pci->dev,hd->pci->fun);
+  else if (hd->io_base)
+    StrPrint(buf,"%z 0x%X",hd->bus,hw_bus_lst,hd->io_base);
+  else if (hd->mmio_base)
+    StrPrint(buf,"%z 0x%X",hd->bus,hw_bus_lst,hd->mmio_base);
+  else
+    StrPrint(buf,"%z",hd->bus,hw_bus_lst);
+  return buf;
+}
+
+public U0 HwDevRep()
+{//The devices the kernel found and their drivers.
+  CHwDev *hd;
+  U8 buf[STR_LEN],*id;
+  DrvrGlblsInit;
+  "$$LTBLUE$$Num Where            Id       Device                       Driver$$FG$$\n";
+  hd=drvrs.dev_head.next;
+  while (hd!=&drvrs.dev_head) {
+    if (!(id=hd->id))
+      id="-";
+    "%3d %-16ts %-8ts %-28ts ",hd->num,HwDevWhere(hd,buf),id,hd->name;
+    if (hd->state==HWS_BOUND)
+      "$$GREEN$$%s$$FG$$\n",hd->drvr->name;
+    else if (hd->state==HWS_FAILED)
+      "$$RED$$failed$$FG$$\n";
+    else
+      "-\n";
+    hd=hd->next;
+  }
+}
+
+public U0 DrvrRep()
+{//The driver registry and the devices each driver serves.
+  CDrvr *d;
+  I64 bound=0;
+  CHwDev *hd;
+  DrvrGlblsInit;
+  hd=drvrs.dev_head.next;
+  while (hd!=&drvrs.dev_head) {
+    if (hd->state==HWS_BOUND)
+      bound++;
+    hd=hd->next;
+  }
+  "$$PURPLE$$Devices$$FG$$: %d found, %d with a driver\n",drvrs.dev_cnt,bound;
+  HwDevRep;
+  "\n$$PURPLE$$Drivers$$FG$$: %d registered\n",drvrs.drvr_cnt;
+  "$$LTBLUE$$Name         Type     Devs Description$$FG$$\n";
+  d=drvrs.drvr_head.next;
+  while (d!=&drvrs.drvr_head) {
+    "%-12ts %-8tz %4d %-52ts\n",d->name,d->type,drvr_type_lst,d->dev_cnt,d->desc;
+    d=d->next;
+  }
+}

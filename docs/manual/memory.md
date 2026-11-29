@@ -27,6 +27,12 @@ In real mode `KStart16.TC` asks the BIOS for two memory maps (see [Booting](boot
 - `MEM_E820`: up to `MEM_E820_ENTRIES_NUM` (48) `CMemE820` entries `{base,len,type}`. Type 1 is
   usable RAM. An entry with type 0 ends the table.
 
+With UEFI there is no real mode: the UEFI loader fills both from the firmware's memory map
+(see [Booting](boot.md#uefi-cd-or-disk)). Free, loader and boot-services memory become type 1,
+ACPI reclaim 3, ACPI NVS 4, runtime services and other reserved memory 2; memory-mapped I/O is
+left out. When a boot loader brought the system in a RAM disk, `BootRAMDskReserve` (first thing
+in `KMain`) marks that range type 2.
+
 `BIOSTotalMem` in
 [Mem/MemPhysical.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Mem/MemPhysical.TC)
 returns the larger of the E801 total and the sum of all type 1 lengths. `MEM_PHYSICAL_SPACE`
@@ -58,7 +64,7 @@ The low part of the resulting map, on x86:
 ```
 0x00007C00   Kernel.BIN.C (BOOT_RAM_BASE), mem_boot_base just after its header
 0x00097000   MP_VECT_ADDR: start-up code for the other cores
-0x000A0000   VGA memory (reach it through text.vga_alias)
+0x000A0000   VGA memory (text mode at 0xB8000, reach it through text.vga_text_alias)
 0x00100000   CSysFixedArea: boot CPU, Adam's CTask and CHeapCtrl, sys_code_bp
              then PML2, PML3, PML4
 MEM_HEAP_BASE  code heap ... up to mem_heap_limit (at most 2 GiB)
@@ -74,7 +80,7 @@ maps a second copy of the lowest 4 GiB at the top of the mapped space. It calls 
 for four 1 GiB pieces, then writes each 2 MiB entry as `0x197` plus the offset (present,
 writable, user, page size, global, and cache-disable). The result is `dev.uncached_alias`. Code reaches
 devices at `dev.uncached_alias+address`: the local APIC (`LAPIC_EOI`, `LAPIC_ICR_LOW`), the HPET
-(`HPET_GCAP_ID`), and VGA memory (`text.vga_alias`).
+(`HPET_GCAP_ID`), and VGA text memory (`text.vga_text_alias`).
 
 `SysGrInit` makes one exception for the VBE framebuffer. If the framebuffer lies inside the
 normal identity map, it uses that cacheable address, because the firmware's MTRRs already make
@@ -114,15 +120,19 @@ runs first thing in `KMain`. It picks a code heap limit from `BIOSTotalMem`:
 
 | Total RAM | Code heap limit |
 | --- | --- |
-| up to 2 GiB | all of it |
+| up to 2 GiB | 2 GiB (all of it) |
 | 2 to 4 GiB | a quarter of it |
 | over 4 GiB | 2 GiB |
 
-It adds 16 MiB up to that limit to `sys_code_bp` and sets `mem_heap_limit`. Then each E820 type 1
-range above the limit goes to the data pool. The first range becomes the pool itself
+It adds the usable (E820 type 1) parts of 16 MiB up to that limit to `sys_code_bp`, skipping
+every hole, and sets `mem_heap_limit` to the end of the last one. So the code heap never covers
+ACPI tables, ACPI NVS memory, UEFI runtime memory or the boot RAM disk. (TempleOS gave all of
+16 MiB up to the BIOS total to the code heap; on a 2 GiB VirtualBox VM that is past the start of
+the ACPI tables at the top of RAM, and heap allocations overwrote the FADT and DSDT. Fixed in
+Starved Rock 1.0.0.) With more than 2 GiB, each E820 type 1 range above the limit goes to the
+data pool. The first range becomes the pool itself
 (`BlkPoolInit`), and Adam's `data_heap` is switched to a new `CHeapCtrl` on it. Later ranges are
-added with `BlkPoolAdd`. Finally it sets `RLf_FULL_HEAPS`. The code pool part assumes RAM is
-contiguous from 16 MiB to the limit.
+added with `BlkPoolAdd`. Finally it sets `RLf_FULL_HEAPS`. Only type 1 ranges ever go into a pool.
 
 ### Allocating pags
 
@@ -342,7 +352,7 @@ space without touching page tables. `ArmMemInit` sets `mem_page_size` to 1 GiB a
 
 **Framebuffer.** On a Pi, the firmware puts the framebuffer in GiB 0, which is mapped as cacheable
 RAM. `ArmFbUncache` in
-[Arm64/Video.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Arm64/Video.TC)
+[Arm64/Video.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Arm64/Video.TC)
 cleans the cache over the framebuffer, then rewrites each of its 2 MiB L2 entries with MAIR
 index 2 (Normal non-cacheable). It clears each entry and flushes the TLB before writing the new
 one, the "break before make" order ARM requires. It only works in a GiB that is split into 2 MiB

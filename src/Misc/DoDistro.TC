@@ -25,7 +25,6 @@ U0 MakeMyISO(U8 *_out_iso_filename)
   CopyTree("/Anokos",	"/Distro/Anokos");
   CopyTree("/Apps",	"/Distro/Apps");
   CopyTree("/Compiler",	"/Distro/Compiler");
-  CopyTree("/Demo",	"/Distro/Demo");
   CopyTree("/Doc",	"/Distro/Doc");
   CopyTree("/Kernel",	"/Distro/Kernel");
   CopyTree("/Misc",	"/Distro/Misc");
@@ -46,4 +45,4 @@ U0 MakeMyISO(U8 *_out_iso_filename)
 
 MakeMyISO("/Tmp/MyDistro.ISO.C");
 
-// Study my account examples $LK,"Cfg Strs",A="FL:::/Demo/AcctExample/TOS/TOSCfg.TC,1"$, $LK,"Update Funs",A="FL:::/Demo/AcctExample/TOS/TOSDistro.TC,1"$.
+// Study my account examples Cfg Strs (Examples/AcctExample/TOS/TOSCfg.TC), Update Funs (Examples/AcctExample/TOS/TOSDistro.TC).

@@ -11,7 +11,8 @@ If you're new, read [How Anokos is put together](overview.md) first, then
 
 - [How Anokos is put together](overview.md): the design, the layers and where everything is.
 - [The TerryC language](language.md): what's different from C, including the traps.
-- [Building Anokos](build.md): how the OS compiles itself in a VM, and the fast test loop.
+- [Building Anokos](build.md): the build stages, terryc (the compiler in Python), the optional
+  VM build, and the fast test loop.
 
 ## The kernel
 
@@ -23,6 +24,13 @@ If you're new, read [How Anokos is put together](overview.md) first, then
 - [Exceptions and the debugger](exceptions.md): `try`/`catch`/`throw`, faults and `Dbg`.
 - [Input and output](io.md): `Print`, the KeyDev chain, the raw console, keyboard and mouse.
 - [Block devices and file systems](filesystem.md): drives, RedSea, FAT32 and the file API.
+- [Drivers and hardware detection](drivers.md): `src/Drivers`, PCI, ACPI and its namespace,
+  SMBIOS, the driver model, USB, SD and eMMC, I2C, machine profiles, power off and reboot.
+
+## Machines
+
+- [Dell Chromebook 3180](chromebook-3180.md): what works, firmware, booting from USB, the
+  keyboard, the eMMC and a test checklist.
 
 ## The compiler
 
@@ -32,6 +40,7 @@ If you're new, read [How Anokos is put together](overview.md) first, then
 ## The system
 
 - [The Anokos terminal](terminal.md): the full-screen terminal and line editor.
+- [The desktop](desktop.md): the Gfx 2D library, the window system and the xfdesktop-style desktop.
 - [The ARM64 port](arm64.md): how the same kernel runs on ARM64 and the Raspberry Pi.
 
 ## Other documents
@@ -40,7 +49,7 @@ If you're new, read [How Anokos is put together](overview.md) first, then
   [BUILDING](https://github.com/LandonDevAnokos/Anokos/blob/main/BUILDING.md),
   [ROADMAP](https://github.com/LandonDevAnokos/Anokos/blob/main/ROADMAP.md) and
   [ARM64 status](https://github.com/LandonDevAnokos/Anokos/blob/main/ARM64.md) in the repository.
-- `src/Doc/`: the original TempleOS documentation, in DolDoc. Much of it still applies; where it
+- `src/Doc/`: the documentation inherited from TempleOS, in DolDoc. Much of it still applies; where it
   and the code disagree, the code is right.
 
 ## Writing these pages

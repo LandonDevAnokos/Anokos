@@ -95,7 +95,7 @@ I64 FlushMsgs(CTask *task=NULL)
 I64 GetMsg(I64 *_arg1=NULL,I64 *_arg2=NULL,I64 mask=~1,CTask *task=NULL)
 {//Wait for a message of type specified by a one in the mask.
 //Throw-out all messages not in mask.
-  //Returns $LK,"msg_code",A="MN:MSG_CMD"$. See $LK,"::/Demo/MsgLoop.TC"$.
+  //Returns $LK,"msg_code",A="MN:MSG_CMD"$. See Examples/MsgLoop.TC.
   I64 res;
   if (!task) task=Fs;
   LBtr(&task->task_flags,TASKf_IDLE);

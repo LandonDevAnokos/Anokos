@@ -1,0 +1,10 @@
+//Declarations for kernel code that registers drivers but is compiled
+//before $LK,"DrvModel",A="FI:::/Drivers/DrvModel.TC"$ (the kernel's other early declarations are in KExts.TC).
+//JIT code gets these from $LK,"DrvC.TH",A="FI:::/Drivers/DrvC.TH"$.
+
+extern CDrvr *DrvrNew(U8 *name,U8 *desc,I64 type,
+	Bool (*fp_init)(CHwDev *hd),I64 flags=0,I64 prio=0);
+#ifndef ARCH_ARM64
+extern U0 DrvrMatchAdd(CDrvr *d,I64 kind,I64 val=0,I64 mask=0,U8 *id=NULL);
+extern CPCIDev *PciAddrFind(I64 addr);
+#endif

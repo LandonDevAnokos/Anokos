@@ -1,8 +1,11 @@
 # Building Anokos
 
-TerryC can only be compiled by its own compiler, which runs inside the OS. So the build runs the
-OS in a virtual machine and gets the results back over the VM's serial port. This page explains
-the stages, the host tools and the fast edit-build-test loop. The commands are also in
+TerryC is compiled by its own compiler, which exists twice: inside the OS (`src/Compiler/`) and
+as terryc, its port to Python (`tools/terryc/`), which produces the same bytes. By default the
+build uses terryc and needs no virtual machine. The older path, running the OS in a virtual
+machine and getting the results back over the VM's serial port, is still there as an option and
+is what the self-check and the ARM64 stage use. This page explains the stages, the host tools
+and the fast edit-build-test loop. The commands are also in
 [BUILDING.md](https://github.com/LandonDevAnokos/Anokos/blob/main/BUILDING.md).
 
 ## What gets built
@@ -24,18 +27,32 @@ compiling anything.
 ## Stages
 
 ```
-  stage 1  stock TempleOS ISO + src/Kernel, src/Compiler   --VM-->  Kernel.BIN.C,
-           (as .HC/.HH)                                             Compiler.BIN (serial)
-  stage 2  src/ + new binaries                    --build_iso.py-->  build/Anokos.ISO
-  stage 3  Anokos.ISO + Arm64Build.TC                       --VM-->  kernel8.img (serial)
+  stage 1  src/Compiler, src/Kernel, src/Drivers  --terryc-->  Kernel.BIN.C, Compiler.BIN
+           (--compiler vm: stock TempleOS ISO + the same sources as .HC/.HH  --VM-->  serial)
+  stage 2  src/ + new binaries, src/Boot  --terryc, mkefi.py, build_iso.py-->  build/Anokos.ISO
+                                                                    (and .img, same bytes)
+  stage 3  src/Kernel/KernelArm64.PRJ                       --terryc-->  kernel8.img
+           (--compiler vm: Anokos.ISO + Arm64Build.TC  --VM-->  serial)
 ```
 
-**Stage 1** (`python tools/anokos_build.py kernel`). The Anokos compiler doesn't exist yet when
-you start from nothing, so stage 1 uses the stock TempleOS compiler from the reference ISO in
+**Stage 1** (`python tools/anokos_build.py kernel`). By default `stage1_python()` in
+`tools/anokos_build.py` runs `tools/terryc/terryc.py` on `src/Compiler/Compiler.PRJ` and
+`src/Kernel/Kernel.PRJ` and writes the binaries and MAP files to `build/kernel/` (about 8 s).
+`run_terryc()` runs independent projects at the same time, each in its own Python process:
+the compiler and the kernel, plus the boot loaders for `all` and the ARM64 kernel for
+`selfcheck`. A single project can't be split, because TerryC compiles it as one stream and runs
+its `#exe` blocks as it reaches them. `-j N` sets how many compiles run at once (default: the
+number of CPU cores; `-j 1` runs them one at a time). Each project's output is written to
+`build/terryc-logs/` and printed when it finishes.
+`python tools/terryc/verify.py` compiles both and compares them with the binaries checked into
+`src/`.
+
+With `--compiler vm` stage 1 runs in a VM instead. The Anokos compiler doesn't exist yet when
+you start from nothing, so this path uses the stock TempleOS compiler from the reference ISO in
 `TempleOS/`. `stage1()` in `tools/anokos_build.py`:
 
-1. copies the stock TempleOS tree, and `src/Kernel` and `src/Compiler` under the old `.HC`/`.HH`
-   names into `AnokosSrc/`;
+1. copies the stock TempleOS tree, and `src/Kernel`, `src/Compiler` and `src/Drivers` under the
+   old `.HC`/`.HH` names into `AnokosSrc/`;
 2. adds `tools/stage1/AnokosBuild.HC` and a `HomeSys.HC` that runs it at start-up;
 3. builds an ISO with `tools/build_iso.py` and boots it headless;
 4. `AnokosBuild.HC` compiles the compiler and the kernel, prints `@@ERRORS n`, then sends each
@@ -44,17 +61,25 @@ you start from nothing, so stage 1 uses the stock TempleOS compiler from the ref
 
 With `--update-src` the binaries and `.MAP` files are also copied into `src/`.
 
-**Stage 2** (`python tools/anokos_build.py iso`). `stage2()` copies `src/`, drops in the binaries
-from `build/kernel/` (or uses the ones in `src/`), and writes `build/Anokos.ISO` with
-`tools/build_iso.py`. That tool writes a RedSea file system (see [File systems](filesystem.md))
-and takes the boot sector and El Torito boot catalog from the reference ISO. Text files go in as
-`.Z` files with a "stored" compression header, which the kernel reads like any other `.Z`.
+**Stage 2** (`python tools/anokos_build.py iso` or `image`). `stage2()` copies `src/`, drops in
+the binaries from `build/kernel/` (or uses the ones in `src/`), and builds the boot loaders in
+`src/Boot` (`boot_loaders()`): terryc compiles `BootDisk.PRJ` (MBR and BIOS stage 2) and
+`BootEFI.PRJ` (the UEFI loader) into `build/boot/`, and `tools/mkefi.py` wraps `BootEFI.BIN` in a
+PE32+ application, `build/boot/BOOTX64.EFI`. These are build products, not checked in. Then
+`tools/build_iso.py` writes `build/Anokos.ISO`: a RedSea file system (see
+[File systems](filesystem.md)) with 4 MiB free, the ISO descriptors and CD stage 1 taken from the
+reference ISO, its own El Torito catalog (BIOS and EFI entries), the MBR and BootDisk stage 2 in
+the ISO system area, and a FAT16 EFI system partition with `BOOTX64.EFI` at the end. `image`
+also writes the same bytes to `build/Anokos.img`. The layout and the boot paths are in
+[Booting](boot.md#booting-from-a-disk-usb-drive-or-uefi). Text files go in as `.Z` files with a
+"stored" compression header, which the kernel reads like any other `.Z`.
 
-`all` runs stage 1 then stage 2.
+`all` runs stage 1 then `image`.
 
-**Stage 3** (`python tools/anokos_build.py arm64`). The ARM64 kernel is compiled by Anokos
-itself. `arm64_hook()` copies `tools/stage3/Arm64Build.TC` into the ISO and adds an `#include` of
-it to `HomeSys.TC`. When Anokos boots, it runs
+**Stage 3** (`python tools/anokos_build.py arm64`). By default `arm64_python()` compiles
+`src/Kernel/KernelArm64.PRJ` with terryc into `build/arm64/kernel8.img` (about 4 s). With
+`--compiler vm` the ARM64 kernel is compiled in Anokos itself, in QEMU: `arm64_hook()` copies `tools/stage3/Arm64Build.TC` into the ISO and adds an `#include` of it to
+`HomeSys.TC`. When Anokos boots, it runs
 
 ```c
 Cmp("::/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8");
@@ -64,27 +89,40 @@ and sends `Kernel8.IMG` back over the serial port. `Arm64Build.TC` also adds a K
 copies all screen output to the serial log, so compile errors end up in
 `build/arm64_serial.log`.
 
+**Self-check** (`python tools/anokos_build.py selfcheck`). Checks that the compiler inside
+Anokos and terryc, its Python port, produce the same bytes. It builds the compiler and kernel
+with terryc, boots an ISO with them and `tools/stage1/SelfCheck.TC`, and there the new in-OS
+compiler compiles `Compiler.PRJ`, `Kernel.PRJ` and `KernelArm64.PRJ` again. The binaries come
+back over the serial port to `build/selfcheck/` and must equal terryc's byte for byte (MAP
+files too), with only the compile timestamp `SYS_COMPILE_TIME` masked. Both compilers zero
+every buffer they copy into a module, so the output doesn't depend on what the heap held.
+
 ## Host tools
 
 | Tool | Job |
 | --- | --- |
-| `tools/anokos_build.py` | the stages above, plus `run` (boot the ISO, take a screenshot) and `run-arm64` |
-| `tools/qemu_util.py` | finds QEMU, starts it with a monitor socket, screenshots |
-| `tools/build_iso.py` | writes a RedSea ISO from a directory tree |
+| `tools/anokos_build.py` | the stages above, `selfcheck`, plus `image`, `run` (boot the ISO or the disk image with BIOS or UEFI, take a screenshot) and `run-arm64` |
+| `tools/terryc/` | terryc, the TerryC compiler in Python (x86-64 and ARM64); `verify.py` compares its output with `src/` |
+| `tools/qemu_util.py` | finds QEMU, starts it with a monitor socket (a localhost TCP socket on Windows), screenshots |
+| `tools/build_iso.py` | writes the hybrid image: a RedSea ISO from a directory tree, plus MBR, El Torito EFI entry and EFI system partition |
+| `tools/mkefi.py` | wraps a TerryC BIN module (the UEFI loader) in a PE32+ EFI application |
 | `tools/build_qemu.sh` | builds QEMU into `build/qemu/` (for macOS 14, which Homebrew no longer supports) |
 | `tools/redsea_extract.py` | reads RedSea ISOs; used to extract `src/` from the official TempleOS ISO |
 | `tools/codemap.py` | regenerates the website's Code City data from `src/` |
 
-The VM is QEMU (`--vm-backend qemu`) or, on x86 hosts, VirtualBox (`--vm-backend vbox`). QEMU runs
-an i440FX PC with an IDE CD drive and standard VGA. The tools wait for markers in the serial log
-rather than for fixed times, so a stage ends as soon as the VM is done.
+The VM is QEMU (`--vm-backend qemu`, on Windows, Linux and macOS hosts) or, on x86 hosts,
+VirtualBox (`--vm-backend vbox`). QEMU runs an i440FX PC with an IDE CD drive and standard VGA.
+`run --firmware efi` boots it with UEFI (OVMF in QEMU; `--ovmf FILE` if it isn't found), and
+`run --medium img --disk-ctl sata|ide|usb` boots `build/Anokos.img` from a hard disk or USB
+drive instead of the ISO. The tools wait for markers in the serial log rather than for fixed
+times, so a stage ends as soon as the VM is done.
 
 ## The edit-build-test loop
 
 For kernel or compiler work:
 
 ```sh
-python tools/anokos_build.py kernel --vm-backend qemu     # about 10 s
+python tools/anokos_build.py kernel                       # terryc, about 15 s
 python tools/anokos_build.py all --update-src --headless  # rebuild, update src/, make the ISO
 python tools/anokos_build.py run --headless               # boot it, screenshot build/run.png
 ```
@@ -92,7 +130,7 @@ python tools/anokos_build.py run --headless               # boot it, screenshot 
 For ARM64 work, rebuild the compiler with `kernel` only if you changed the compiler, then:
 
 ```sh
-python tools/anokos_build.py arm64                        # about 6 s
+python tools/anokos_build.py arm64                        # about 4 s
 python tools/anokos_build.py run-arm64 --board virt --headless --keys 'Ver\r'
 ```
 
@@ -101,10 +139,14 @@ keyboard), and saves `build/arm64/run_<board>.png`. Boards: `virt`, `rpi3`, `rpi
 
 ## Reading errors
 
-- Stage 1: `build/stage1_serial.log` has the full compiler output. The tool stops with an error if
-  `@@ERRORS` isn't 0.
-- Stage 3: `build/arm64_serial.log`. A failed compile ends in the debugger (the tool stops when it
-  sees "TempleOS Debugger"); the first real error is a few lines after `@@ARM64 START`.
+- Stage 1 with terryc: errors are printed on the console and the tool stops (`-v` on
+  `terryc.py` shows all compiler output).
+- Stage 1 with `--compiler vm`: `build/stage1_serial.log` has the full compiler output. The tool
+  stops with an error if `@@ERRORS` isn't 0.
+- terryc in parallel: each project's full output is in `build/terryc-logs/<project>.log`.
+- Stage 3 with terryc: errors are printed on the console. With `--compiler vm`:
+  `build/arm64_serial.log`. A failed compile ends in the debugger (the tool stops when it sees
+  "Anokos Debugger"); the first real error is a few lines after `@@ARM64 START`.
 - Warnings such as `ParenWarning` are common in the original TempleOS sources and harmless.
 
 ## Source files are bytes, not text

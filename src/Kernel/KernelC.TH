@@ -12,6 +12,7 @@ public extern U8 *rev_bits_table,*set_bits_table;
 #help_index "Boot"
 #help_file "::/Doc/Boot"
 public extern U0 Reboot();
+public extern U0 BootInfoRep(); //Anokos: firmware, boot device, RAM disk, ACPI
 
 #help_index "Call"
 public argpop extern I64 CallStkGrow(I64 stk_size_threshold,I64 stk_size,
@@ -226,7 +227,6 @@ public extern U0 RawDm(I64 mS=100,U8 *addr,I64 cnt=0x80);
 extern U0 RawDr(CTask *task=NULL);
 public extern U0 RawPrint(I64 mS=100,U8 *fmt,...);
 public extern U0 RawPutChar(I64 ch);
-public extern U0 VGAFlush();
 
 #help_index "Debugging;Debugging/Debugger"
 public extern U0 Dbg(U8 *msg=NULL,I64 msg_num=0);
@@ -395,11 +395,6 @@ public extern U0 DskCacheInvalidate(CDrv *dv);
 public extern I64 MountIDEAuto();
 public extern CBlkDevGlbls blkdev;
 
-#help_index "Graphics/Color"
-extern U0 (*fp_set_std_palette)();
-public extern U8 *Color2Str(U8 *buf,CColorROPU32 c);
-public extern CColorROPU16 Str2ColorU16(U8 *st);
-public extern CColorROPU32 Str2ColorU32(U8 *st);
 
 #help_index "Hash"
 #help_file "::/Doc/Hash"
@@ -613,11 +608,9 @@ public extern U0 ProgressBarsRst(U8 *path=NULL);
 
 #help_index "Mouse"
 #help_file "::/Doc/Mouse"
-public extern U0 GridInit();
 public extern U0 MsSet(I64 x=I64_MAX,I64 y=I64_MAX,I64 z=I64_MAX,
 	I64 l=I64_MAX,I64 r=I64_MAX);
 public extern CMsStateGlbls ms;
-public extern CGridGlbls ms_grid;
 public extern CMsHardStateGlbls ms_hard;
 extern CMsHardStateGlbls ms_hard_last;
 extern CMsStateGlbls ms_last;
@@ -667,20 +660,6 @@ public extern U8 *IntEntryGet(I64 irq);
 public extern U8 *IntEntrySet(I64 irq,
 	U0 (*fp_new_hndlr)(),I64 type=IDTET_IRQ,I64 dpl=0);
 
-#help_index "ScrnCast;Cmd Line (Typically)"
-public extern Bool ScrnCast(Bool val=ON,Bool just_audio=FALSE,
-	U8 *print_fmt="B:/Tmp/%X.GR")
-public extern CScrnCastGlbls scrncast;
-
-#help_index "Snd"
-#help_file "::/Doc/Snd"
-public extern U0 Beep(I8 ona=62,Bool busy=FALSE);
-public extern I8 Freq2Ona(F64 freq);
-public extern Bool IsMute();
-public extern Bool Mute(Bool val);
-public extern F64 Ona2Freq(I64 ona);
-public extern U0 Snd(I8 ona=0);
-public extern U0 SndRst();
 
 #help_index "StdIn"
 #help_file "::/Doc/Streams"
@@ -707,7 +686,6 @@ public extern U0 UserCmdLine();
 public _extern _YIELD U0 Yield();
 public extern CTask *adam_task;
 public extern I64 sys_num_spawned_tasks;
-extern CTask *sys_winmgr_task,*sys_task_being_scrn_updated;
 
 #help_index "Task/Delay;Time/CPU Cycles"
 public extern U0 Busy(I64 ÊS); //Loosely timed
@@ -719,7 +697,6 @@ public extern U0 Sleep(I64 mS);
 public extern U0 SleepUntil(I64 wake_jiffy);
 
 #help_index "Task/Misc"
-extern U0 (*fp_update_ctrls)(CTask *task);
 public extern U0 TSSBusy(I64 tr,Bool val=OFF);
 public extern U0 TaskDerivedValsUpdate(CTask *task=NULL,Bool update_z_buf=TRUE);
 public extern U0 WinDerivedValsUpdate(CTask *task);
@@ -764,8 +741,5 @@ public extern I64 SysTimerRead();//18.33333*65536Hz (SYS_TIMER_FREQ)
 #help_index "Time/Seconds"
 public extern Bool Blink(F64 Hz=2.5);
 public extern F64 tS(); //From SysTimerFreq.
-
-#help_index "Windows"
-public extern Bool WinInside(I64 x,I64 y,CTask *task=NULL,I64 border=0);
 
 #help_index ""

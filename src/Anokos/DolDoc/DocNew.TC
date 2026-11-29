@@ -373,7 +373,6 @@ public CDoc *DocNew(U8 *filename=NULL,CTask *task=NULL)
   doc->find_replace->scan_fwd=TRUE;
   doc->find_replace->match_case=TRUE;
   doc->find_replace->pmt=TRUE;
-  doc->left_click_link=&EdLeftClickLink;
   doc->dollar_buf_size=84;
   doc->dollar_buf=MAlloc(doc->dollar_buf_size,task);
   doc->max_entries=I64_MAX;
@@ -382,4 +381,18 @@ public CDoc *DocNew(U8 *filename=NULL,CTask *task=NULL)
   DocRst(doc,FALSE);
   doc->doc_signature=DOC_SIGNATURE_VAL;
   return doc;
+}
+
+#help_index "DolDoc/Task;StdOut/Task"
+public CDoc *DocPut(CTask *task=NULL)
+{//The task's StdOut document, if it has one.
+//Under the Anokos terminal, tasks print to the terminal and have none.
+  CDoc *res;
+  if (!task) task=Fs;
+  if (Bt(&task->task_flags,TASKf_INPUT_FILTER_TASK))
+    task=task->parent_task;
+  if ((res=task->put_doc) && res->doc_signature==DOC_SIGNATURE_VAL)
+    return res;
+  else
+    return NULL;
 }

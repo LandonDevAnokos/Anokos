@@ -1,0 +1,349 @@
+//Wnd server: keyboard, mouse and the frame loop.
+//
+//While the window system runs, the server task is the system's input
+//pump (the full-screen terminal's pump pauses).  Each frame it reads
+//mouse packets and keys, moves the cursor, handles title bars and
+//shortcuts, sends events to window owners, closes the windows of dead
+//tasks and calls $LK,"GfxUpdate",A="MN:GfxUpdate"$().
+
+#help_index "Graphics/Windows"
+
+U8 *WndArrowTxt()
+{//Arrow pointer, 12x19, as a text image.
+  return
+	"X..........." "XX.........." "XoX........." "XooX........"
+	"XoooX......." "XooooX......" "XoooooX....." "XooooooX...."
+	"XoooooooX..." "XooooooooX.." "XoooooooooX." "XooooooXXXXX"
+	"XoooXooX...." "XooX.XooX..." "XoX..XooX..." "XX....XooX.."
+	"X.....XooX.." ".......XooX." "........XX..";
+}
+
+U0 WndMsSend(CWnd *w,I64 code,I64 x,I64 y)
+{//Mouse message to w's owner, in client coordinates.
+  if (w && w->flags&WNDF_MOUSE)
+    TaskMsg(w->task,0,code,WndMsgXY(x-w->x-w->cl_x,y-w->y-w->cl_y),w,0);
+}
+
+Bool WndPopupOpen()
+{
+  I64 i;
+  for (i=0;i<wnd.cnt;i++)
+    if (wnd.z[i]->flags&WNDF_POPUP)
+      return TRUE;
+  return FALSE;
+}
+
+U0 WndPopupsClose()
+{//Ask the owners of open popups (menus) to close them.
+  I64 i;
+  CWnd *w;
+  for (i=0;i<wnd.cnt;i++) {
+    w=wnd.z[i];
+    if (w->flags&WNDF_POPUP)
+      TaskMsg(w->task,0,WND_MSG_CLOSE,0,w,0);
+  }
+}
+
+U0 WndMsMoveFlush()
+{//Send the pending pointer motion: drag a window, or tell the owner.
+  CWnd *w;
+  if (!wnd.ms_pending)
+    return;
+  wnd.ms_pending=FALSE;
+  if (wnd.drag) {
+    WndMove(wnd.drag,wnd.ms_x-wnd.drag_dx,
+	  ClampI64(wnd.ms_y-wnd.drag_dy,0,gfx.h-wnd.title_h));
+    return;
+  }
+  w=wnd.grab;
+  if (!w)
+    w=WndAt(wnd.ms_x,wnd.ms_y);
+  if (wnd.hover && wnd.hover!=w) //Lets it clear a highlight
+    WndMsSend(wnd.hover,MSG_MS_MOVE,wnd.ms_x,wnd.ms_y);
+  wnd.hover=w;
+  WndMsSend(w,MSG_MS_MOVE,wnd.ms_x,wnd.ms_y);
+}
+
+U0 WndMsBttn(I64 b,Bool down)
+{//Button b (0 left, 1 right, 2 middle) went down or up.
+  CWnd *w;
+  I64 part,code;
+  WndMsMoveFlush;
+  wnd.bttn[b]=down;
+  if (down) {
+    w=WndAt(wnd.ms_x,wnd.ms_y);
+    if (WndPopupOpen && (!w || !(w->flags&WNDF_POPUP))) {
+      WndPopupsClose; //A click outside a menu only closes it
+      return;
+    }
+    if (!w)
+      return;
+    if (!(w->flags&WNDF_NOFOCUS)) {
+      WndRaise(w);
+      WndFocus(w);
+    }
+    part=WndPart(w,wnd.ms_x,wnd.ms_y);
+    if (b==0)
+      switch (part) {
+	case WHP_CLOSE:
+	  WndCloseReq(w);
+	  return;
+	case WHP_MIN:
+	  WndShow(w,FALSE);
+	  return;
+	case WHP_TITLE:
+	  wnd.drag=w;
+	  wnd.drag_dx=wnd.ms_x-w->x;
+	  wnd.drag_dy=wnd.ms_y-w->y;
+	  return;
+      }
+    if (part!=WHP_CLIENT)
+      return;
+    if (b==0) {
+      if (w==wnd.click_wnd && tS-wnd.click_t<ms.dbl_time &&
+	    AbsI64(wnd.ms_x-wnd.click_x)<=4 && AbsI64(wnd.ms_y-wnd.click_y)<=4) {
+	code=MSG_MS_L_D_DOWN;
+	wnd.click_t=0;
+      } else {
+	code=MSG_MS_L_DOWN;
+	wnd.click_t=tS;
+	wnd.click_x=wnd.ms_x;
+	wnd.click_y=wnd.ms_y;
+	wnd.click_wnd=w;
+      }
+    } else if (b==1)
+      code=MSG_MS_R_DOWN;
+    else
+      code=WND_MSG_M_DOWN;
+    if (!wnd.grab) {
+      wnd.grab=w;
+      wnd.grab_bttn=b;
+    }
+    WndMsSend(w,code,wnd.ms_x,wnd.ms_y);
+  } else {
+    if (b==0 && wnd.drag) {
+      wnd.drag=NULL;
+      return;
+    }
+    w=wnd.grab;
+    if (!w)
+      w=WndAt(wnd.ms_x,wnd.ms_y);
+    if (wnd.grab && wnd.grab_bttn==b)
+      wnd.grab=NULL;
+    if (b==0)
+      code=MSG_MS_L_UP;
+    else if (b==1)
+      code=MSG_MS_R_UP;
+    else
+      code=WND_MSG_M_UP;
+    WndMsSend(w,code,wnd.ms_x,wnd.ms_y);
+  }
+}
+
+public U0 WndMsInput(I64 dx,I64 dy,I64 dz,Bool l,Bool r,Bool m)
+{//One mouse report: motion in pixels and button states.  The server
+//calls this for each PS/2 packet; tests can call it to fake a mouse.
+  CWnd *w;
+  if (AbsI64(dx)>8) dx*=2; //Some acceleration
+  if (AbsI64(dy)>8) dy*=2;
+  if (dx || dy) {
+    wnd.ms_x=ClampI64(wnd.ms_x+dx,0,gfx.w-1);
+    wnd.ms_y=ClampI64(wnd.ms_y+dy,0,gfx.h-1);
+    GfxCursorMove(wnd.ms_x,wnd.ms_y);
+    wnd.ms_pending=TRUE;
+  }
+  if (l!=wnd.bttn[0]) WndMsBttn(0,l);
+  if (r!=wnd.bttn[1]) WndMsBttn(1,r);
+  if (m!=wnd.bttn[2]) WndMsBttn(2,m);
+  if (dz) {
+    WndMsMoveFlush;
+    if (w=WndAt(wnd.ms_x,wnd.ms_y))
+      if (w->flags&WNDF_MOUSE)
+	TaskMsg(w->task,0,WND_MSG_WHEEL,dz,w,0);
+  }
+}
+
+U0 WndMsPoll()
+{//Decode PS/2 packets one at a time, so quick clicks aren't lost.
+  U8 b[4];
+  I64 i,dx,dy,dz;
+  Bool l,r,m;
+  if (ms_hard.installed && !ms_hard.install_in_progress &&
+	ms_hard.pkt_size>=3)
+    while (FifoU8Cnt(ms_hard.fifo2)>=ms_hard.pkt_size) {
+      MemSet(b,0,4);
+      for (i=0;i<ms_hard.pkt_size;i++)
+	FifoU8Rem(ms_hard.fifo2,&b[i]);
+      dx=b[1];
+      if (b[0]&0x10) dx-=256;
+      dy=b[2];
+      if (b[0]&0x20) dy-=256;
+      dz=0;
+      if (ms_hard.pkt_size==4) {
+	dz=b[3]&7;
+	if (b[3]&8) dz-=8;
+      }
+      WndMsInput(dx,-dy,dz,(b[0]&1)!=0,(b[0]&2)!=0,(b[0]&4)!=0);
+    }
+//Keyboard, and mice the kernel polls itself.
+  KbdMsHndlr(FALSE,ms_hard.install_attempts>0);
+  dx=ms_hard.prescale.x-wnd.pre_x;
+  dy=ms_hard.prescale.y-wnd.pre_y;
+  dz=ms_hard.prescale.z-wnd.pre_z;
+  l=ms_hard.bttns[0]!=0;
+  r=ms_hard.bttns[1]!=0;
+  m=ms_hard.bttns[2]!=0;
+  if (dx || dy || dz || l!=wnd.k_bttn[0] || r!=wnd.k_bttn[1] ||
+	m!=wnd.k_bttn[2]) {
+    wnd.pre_x=ms_hard.prescale.x;
+    wnd.pre_y=ms_hard.prescale.y;
+    wnd.pre_z=ms_hard.prescale.z;
+    wnd.k_bttn[0]=l;
+    wnd.k_bttn[1]=r;
+    wnd.k_bttn[2]=m;
+    WndMsInput(dx,dy,dz,l,r,m);
+  }
+}
+
+U0 WndCycle()
+{//Alt+Tab: bring up the lowest normal window, so repeats go round.
+  I64 i;
+  CWnd *w;
+  for (i=0;i<wnd.cnt;i++) {
+    w=wnd.z[i];
+    if (!(w->flags&(WNDF_BOTTOM|WNDF_TOP|WNDF_POPUP|WNDF_NOLIST|
+	  WNDF_NOFOCUS)) && w!=wnd.focus) {
+      WndActivate(w);
+      return;
+    }
+  }
+}
+
+Bool WndShortcut(I64 sc)
+{//Keys the window system keeps for itself. TRUE if sc was one.
+  I64 k=sc&0xFF;
+  if (sc&SCF_ALT && !(sc&SCF_CTRL)) {
+    if (k==SC_TAB) {
+      WndCycle;
+      return TRUE;
+    }
+    if (k==SC_F4) {
+      if (wnd.focus && wnd.focus->flags&WNDF_DECOR)
+	WndCloseReq(wnd.focus);
+      return TRUE;
+    }
+  }
+  if (k==SC_GUI || sc&SCF_CTRL && k==SC_ESC) {
+    if (wnd.root)
+      TaskMsg(wnd.root->task,0,WND_MSG_CMD,WND_CMD_MENU,wnd.root,0);
+    return TRUE;
+  }
+  if (k==0xDD || sc&SCF_SHIFT && k==SC_F10) {//Menu key
+    if (wnd.focus)
+      TaskMsg(wnd.focus->task,0,WND_MSG_CMD,WND_CMD_CONTEXT,wnd.focus,0);
+    return TRUE;
+  }
+  return FALSE;
+}
+
+U0 WndKeys()
+{//Keys go to the task of the focus window.
+  I64 sc,ch;
+  CTask *task;
+  while (FifoI64Rem(kbd.scan_code_fifo,&sc)) {
+    ch=ScanCode2Char(sc);
+    if (sc&SCF_KEY_UP || !WndShortcut(sc)) {
+      if (wnd.focus)
+	task=wnd.focus->task;
+      else
+	task=sys_focus_task;
+      if (TaskValidate(task)) {
+	if (sc&SCF_KEY_UP)
+	  TaskMsg(task,0,MSG_KEY_UP,ch,sc,0);
+	else
+	  TaskMsg(task,0,MSG_KEY_DOWN,ch,sc,0);
+      }
+    }
+  }
+}
+
+U0 WndSrvTask(I64)
+{//The window server loop.
+  while (wnd.running) {
+    WndMsPoll;
+    WndMsMoveFlush;
+    WndKeys;
+    WndReap;
+    if (wnd.focus && TaskValidate(wnd.focus->task))
+      sys_focus_task=wnd.focus->task;
+    if (wnd.tick)
+      (*wnd.tick)();
+    if (IsDbgMode)
+      wnd.was_dbg=TRUE; //The debugger draws on the framebuffer
+    else {
+      if (wnd.was_dbg) {
+	wnd.was_dbg=FALSE;
+	GfxDirtyAll;
+	gfx.cur_moved=TRUE;
+      }
+      GfxUpdate;
+    }
+    Sleep(WND_FRAME_MS);
+  }
+  wnd.srv_task=NULL;
+}
+
+public Bool WndStart()
+{//Start Gfx and the window server. FALSE without a 32-bit framebuffer.
+  I64 s;
+  if (wnd.running)
+    return TRUE;
+  if (!GfxInit)
+    return FALSE;
+  MemSet(&wnd,0,sizeof(CWndGlbls));
+  s=gfx.ui_scale;
+  wnd.border=MaxI64(1,s);
+  wnd.title_h=FONT_HEIGHT*s+6*s+wnd.border;
+  wnd.bttn_sz=FONT_HEIGHT*s+2*s;
+  wnd.shadow=4*s;
+//Theme: Anokos purple.
+  wnd.bg	=0x241A33;
+  wnd.client_bg	=0xF7F4FA;
+  wnd.title_a0	=0x8256C2;
+  wnd.title_a1	=0x5B2C91;
+  wnd.title_i0	=0x8A8494;
+  wnd.title_i1	=0x6E6879;
+  wnd.border_a	=0x3E1D66;
+  wnd.border_i	=0x4A4552;
+  wnd.text_a	=0xFFFFFF;
+  wnd.text_i	=0xE6E2EC;
+  wnd.bttn_a	=0x6F42A8;
+  wnd.bttn_i	=0x7C7686;
+  wnd.ms_x=gfx.w/2;
+  wnd.ms_y=gfx.h/2;
+  wnd.pre_x=ms_hard.prescale.x;
+  wnd.pre_y=ms_hard.prescale.y;
+  wnd.pre_z=ms_hard.prescale.z;
+  wnd.k_bttn[0]=ms_hard.bttns[0]!=0;
+  wnd.k_bttn[1]=ms_hard.bttns[1]!=0;
+  wnd.k_bttn[2]=ms_hard.bttns[2]!=0;
+  gfx.compose=&WndCompose;
+  GfxCursorSet(GfxImgTxt(12,19,"XFF1A1024oFFFFFFFF",WndArrowTxt),0,0);
+  GfxCursorMove(wnd.ms_x,wnd.ms_y,ms_hard.installed);
+  wnd.running=TRUE;
+  wnd.srv_task=Spawn(&WndSrvTask,NULL,"Window Server");
+  return TRUE;
+}
+
+public U0 WndStop()
+{//Stop the server and close every window.
+  if (!wnd.running)
+    return;
+  wnd.running=FALSE;
+  while (TaskValidate(wnd.srv_task))
+    Sleep(WND_FRAME_MS);
+  while (wnd.cnt)
+    WndDel(wnd.z[wnd.cnt-1]);
+  GfxSurfDel(gfx.cursor);
+  GfxEnd;
+}

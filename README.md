@@ -13,10 +13,16 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-Anokos boots straight into a full-screen terminal at your display's native resolution. Everything,
-from the kernel and compiler to the apps and the command line, is written in **TerryC** (formerly
-HolyC) and compiled by the system itself. It runs on x86-64 today. An ARM64 port (QEMU and
-Raspberry Pi) is underway, see [ARM64.md](ARM64.md), and PowerPC is planned.
+Anokos boots straight into a full-screen terminal at your display's native resolution, with a
+desktop one command away (`Desktop;`). Everything, from the kernel and compiler to the apps and the
+command line, is written in **TerryC** (formerly HolyC) and compiled by the system itself. It runs
+on x86-64 PCs with a legacy BIOS or UEFI, from a CD, hard disk or USB drive. An ARM64 port boots
+to the terminal on QEMU and the emulated Raspberry Pi 3 and 4, see [ARM64.md](ARM64.md), and
+PowerPC is planned.
+
+**Latest release: Starved Rock 1.0.0.** It builds without a virtual machine, boots on BIOS and
+UEFI, adds PCI/ACPI hardware detection, USB, eMMC and touchpad drivers for the Dell Chromebook
+3180, and a first desktop. See the [release notes](releases/starved-rock-1.0.0-notes.md).
 
 > [!NOTE]
 > **AI notice:** All work on Anokos so far, including the code, build tools, documentation and
@@ -26,24 +32,35 @@ Raspberry Pi) is underway, see [ARM64.md](ARM64.md), and PowerPC is planned.
 
 ## Quick start
 
-You need Python 3 and [QEMU](https://www.qemu.org/) (or [VirtualBox](https://www.virtualbox.org/) on an
-x86-64 host).
+You need Python 3 to build, and [QEMU](https://www.qemu.org/) (or
+[VirtualBox](https://www.virtualbox.org/) on an x86-64 host) to boot it. Windows, Linux and macOS
+hosts all work.
 
 ```sh
-python tools/anokos_build.py all    # build the compiler, kernel and build/Anokos.ISO
+python tools/anokos_build.py all    # build the compiler, kernel, build/Anokos.ISO and build/Anokos.img (no VM needed)
 python tools/anokos_build.py run    # boot it in a virtual machine
+python tools/anokos_build.py run --firmware efi --medium img   # UEFI, from a disk
 
-python tools/anokos_build.py arm64      # compile the ARM64 kernel inside Anokos
-python tools/anokos_build.py run-arm64  # boot it in qemu-system-aarch64
+python tools/anokos_build.py arm64      # compile the ARM64 kernel
+python tools/anokos_build.py run-arm64  # boot it in qemu-system-aarch64 (--board virt, rpi3 or rpi4)
 ```
 
-See [BUILDING.md](BUILDING.md) for how the build works and how to boot on real hardware.
+The compiler is built by terryc, a port of the TerryC compiler to Python
+([tools/terryc](tools/terryc/README.md)) that produces the same binaries as the compiler inside
+Anokos.
+
+`build/Anokos.img` (the same bytes as the ISO) boots from a USB drive or hard disk with a legacy BIOS
+or UEFI. See [BUILDING.md](BUILDING.md) for writing it to a USB drive, how the build works and how to
+boot on real hardware.
 
 ## What's in the repository
 
-- [`src/`](src/): the operating system: `Kernel/`, `Compiler/`, the `Anokos/` system layer
-  (including the terminal), `Apps/`, `Demo/` and `Doc/`
-- [`tools/`](tools/): build tools
+- [`src/`](src/): the operating system: `Kernel/`, `Drivers/`, `Boot/` (BIOS and UEFI loaders),
+  `Compiler/`, the `Anokos/` system layer (including the terminal and the desktop), `Apps/` and
+  `Doc/`
+- [`Examples/`](Examples/): TerryC programming examples (formerly the OS's `/Demo` folder)
+- [`tools/`](tools/): build tools, including terryc
+- [`releases/`](releases/): release plans and release notes
 - [`docs/`](docs/): the website and Code City; [`docs/manual/`](docs/manual/) is the manual on
   how the kernel and OS work
 - [`TempleOS/`](TempleOS/): the original TempleOS ISO, kept unmodified
@@ -51,10 +68,10 @@ See [BUILDING.md](BUILDING.md) for how the build works and how to boot on real h
 ## Roadmap
 
 1. ~~TerryC language rename~~ (done)
-2. PCI and PCI Express support
+2. ~~PCI and PCI Express support~~ (done in Starved Rock 1.0.0, except MSI)
 3. Ring 3 (user mode)
-4. GPU and graphics support
-5. Multi-architecture support: ARM64 (Raspberry Pi) and ppc64 (Power Mac G5)
+4. GPU and graphics support (started: a 2D library and desktop on the framebuffer)
+5. Multi-architecture support: ARM64 (Raspberry Pi; boots to the terminal) and ppc64 (Power Mac G5)
 
 Details are in [ROADMAP.md](ROADMAP.md).
 

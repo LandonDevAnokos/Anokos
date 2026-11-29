@@ -1,7 +1,7 @@
 # Multicore
 
 Anokos uses the other cores of a PC in a master/slave way, as TempleOS did. Core 0 runs the
-system: windows, devices and the clock. The other cores run work that core 0 gives them, and the
+system: the terminal, devices and the clock. The other cores run work that core 0 gives them, and the
 scheduler never moves a task from one core to another. This page covers the per-core `CCPU`
 record, how the other cores are started, how work is sent to them, inter-processor interrupts,
 and locking. The ARM64 port runs on one core for now.
@@ -126,11 +126,15 @@ All of this is in `MultiProc.TC` and uses the job queues described in
   target core's Seth task, which calls `fp(data)`. If the queue was empty and the Seth task was
   waiting, it also sends `I_WAKE` to that core so a halted core wakes up. With `flags=0` the job
   is kept, and `JobResGet(job)` waits for it and returns the function's result.
-- `Spawn(fp,data,name,target_cpu)` with `target_cpu>=0` calls `SpawnQue`, which queues a
-  `JOBT_SPAWN_TASK`. The target's Seth task calls `Spawn` locally, so the new task lands in that
-  core's ring, and `SpawnQue` yields until it's done and returns the new `CTask`.
+- `Spawn(fp,data,name,target_cpu)` with `target_cpu>=0` and not the caller's own core calls
+  `SpawnQue`, which queues a `JOBT_SPAWN_TASK`. The target's Seth task calls `Spawn` locally, so
+  the new task lands in that core's ring, and `SpawnQue` yields until it's done and returns the
+  new `CTask`. When `target_cpu` is the caller's own core, `Spawn` makes the task directly, like
+  `target_cpu=-1`. Queueing it would wait on this core's Seth task, which never answers when it
+  is the caller: Adam during boot, or a Seth task running a job. TempleOS queued it anyway and
+  hung there. On ARM64, where Adam never serves jobs, it hung from every task.
 
-From [Demo/MultiCore/Lock.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Demo/MultiCore/Lock.TC):
+From [Examples/MultiCore/Lock.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/Examples/MultiCore/Lock.TC):
 
 ```c
 tmpm0=JobQue(&MPLockedInc,NULL,0,0);	//Run on core 0
@@ -140,7 +144,7 @@ JobResGet(tmpm1);
 ```
 
 `JobQue` throws `'MultCore'` if `target_cpu` isn't below `mp_cnt`. More examples are in
-`src/Demo/MultiCore/` (`LoadTest.TC`, `MPPrint.TC`, `Primes.TC` ...).
+`Examples/MultiCore/` (`LoadTest.TC`, `MPPrint.TC`, `Primes.TC` ...).
 
 ## Inter-processor interrupts
 
@@ -171,8 +175,6 @@ run the same `IRQ_TIMER` code and acknowledge their APIC instead of the PIC. See
 - **The Ctrl+Alt keys.** The scheduler's `HANDLE_SYSF_KEY_EVENT` does nothing on other cores.
 - **Interrupt setup.** `IntInit2` runs on core 0 only. The IDT is shared, so its handlers apply to
   every core.
-- **Windows.** According to `MultiCore.DD`, only tasks on core 0 can have windows, though other
-  cores can help render them.
 - **The debugger.** A fault or `Dbg` on another core doesn't open a debugger there. `Fault3` (and
   `IntDivZero`) fill in `dbg.mp_crash` with the core, task, address and message, set `mp_cnt=1`,
   send `I_MP_CRASH` to core 0 and halt. `IntMPCrash` on core 0 prints the report in raw mode and
@@ -206,7 +208,7 @@ waiters `Yield` instead of `PAUSE`, which lets other tasks on the same core run.
 
 **System semaphores.** `sys_semas[SEMA_SEMAS_NUM]` is an array of `CSema`, each a `Bool` padded
 to `DFT_CACHE_LINE_WIDTH` (128) bytes so that no two share a cache line. Each `SEMA_` index is
-either a lock or a system-wide flag: `SEMA_SYS_TIMER` and `SEMA_SND` are locks, while
+either a lock or a system-wide flag: `SEMA_SYS_TIMER` and `SEMA_DSK_CACHE` are locks, while
 `SEMA_SINGLE_USER` and `SEMA_DBG_MODE` are flags read with `Bt` and set with `LBEqu`.
 
 **The `lock` keyword.** `lock stmt` makes the compiler put a `LOCK` prefix on the
@@ -242,4 +244,4 @@ ARM64 runs on one core for now. `MultiProc.TC` has `#ifdef ARCH_ARM64` versions:
 - [KMisc.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KMisc.TC):
   `IntCore0TimerHndlr`.
 - [src/Doc/MultiCore.DD](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Doc/MultiCore.DD)
-  and `src/Demo/MultiCore/`.
+  and `Examples/MultiCore/`.

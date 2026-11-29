@@ -9,7 +9,14 @@ CDocEntry *DocPutS(CDoc *doc,U8 *st)
   Bool unlock;
   I64 ch,j;
   CDocEntry *doc_e=NULL,*res=NULL,*doc_ce;
-  if (!st || !doc && !(doc=DocPut) || doc->doc_signature!=DOC_SIGNATURE_VAL)
+  if (!st)
+    return NULL;
+  if (!doc && !(doc=DocPut)) {
+//No StdOut document (the Anokos terminal): print it.
+    PutS(st);
+    return NULL;
+  }
+  if (doc->doc_signature!=DOC_SIGNATURE_VAL)
     return NULL;
   unlock=DocLock(doc);
   if (doc->flags & DOCF_PLAIN_TEXT_TABS)
@@ -154,81 +161,6 @@ public CDocEntry *DocPrint(CDoc *doc=NULL,U8 *fmt,...)
   return res;
 }
 
-public U0 DocPrintPartial(CDoc *doc=NULL,U8 *fmt,...)
-{//Lets you print half a doc cmd, if you like.
-  U8 *buf,*st,*src,*dst,*ptr,*ptr2;
-  Bool unlock;
-  CDocEntry *doc_ce,*doc_ne;
-  I64 ch,i,j;
-  if (!doc && !(doc=DocPut))
-    return;
-  buf=StrPrintJoin(NULL,fmt,argc,argv);
-  ptr=buf;
-  if (doc->user_put_s && (*doc->user_put_s)(doc,doc->user_put_data,buf)) {
-    Free(buf);
-    return;
-  }
-  unlock=DocLock(doc);
-  if (doc->cur_entry->type_u8==DOCT_DATA)
-    while (ch=*ptr++)
-      DocPutKey(doc,ch,0);
-  else
-    while (ch=*ptr) {
-      if (!Bt(char_bmp_safe_dollar,ch) ||
-	    doc->flags & (DOCF_OVERSTRIKE|DOCF_IN_DOLLAR)) {
-	DocPutKey(doc,ch,0);
-	ptr++;
-      } else {
-	ptr2=ptr++;
-	while (TRUE) {
-	  ch=*ptr++;
-	  if (!Bt(char_bmp_safe_dollar,ch))
-	    break;
-	}
-	ptr--;
-	*ptr=0;
-	doc_ce=doc->cur_entry;
-	j=ptr-ptr2;
-	if (IsEditableText(doc_ce)) {
-	  dst=st=MAlloc(doc_ce->max_col+j+1,doc->mem_task);
-	  src=doc_ce->tag;
-	  i=doc->cur_col;
-	  doc->cur_col+=j;
-	  doc_ce->max_col+=j;
-	  while (i-->0)
-	    *dst++=*src++;
-	  while (j-->0)
-	    *dst++=*ptr2++;
-	  while (*dst++=*src++);
-	  Free(doc_ce->tag);
-	  doc_ce->tag=st;
-	} else {
-	  doc_ne=DocEntryNewTag(doc,doc_ce,ptr2);
-	  doc_ne->type=DOCT_TEXT|doc->settings_head.dft_text_attr<<8;
-	  doc_ne->de_flags=doldoc.dft_de_flags[DOCT_TEXT];
-	  QueIns(doc_ne,doc_ce->last);
-	  doc->cur_entry=doc_ne;
-	  doc->cur_col=StrLen(ptr2);
-	}
-	*ptr=ch;
-	DocRemSoftNewLines(doc,doc->cur_entry);
-      }
-    }
-  if (unlock)
-    DocUnlock(doc);
-  if (!(doc->flags&DOCF_DONT_SWAP_OUT))
-    Yield;
-  Free(buf);
-}
-
-Bool KDDocPutS(U8 *st)
-{
-  CDoc *doc;
-  if (doc=DocPut)
-    DocPrintPartial(doc,"%s",st);
-  return FALSE;
-}
-
 public U0 DocPrintAtomic(CDoc *doc=NULL,U8 *fmt,...)
 {//Prints multiple whole cmds all-at-once. Might need this when printing trees.
   U8 *buf;
@@ -310,10 +242,16 @@ public CDocEntry *DocPutLine(CDoc *doc=NULL,CDocEntry *doc_e)
 #help_index "Debugging/Dump;DolDoc/Cmd Line (Typically);"\
 	"Cmd Line (Typically);DolDoc/Output;StdOut/DolDoc"
 public U0 DocDm(U8 *buf,I64 cnt=0x80)
-{//Dump live chunk of mem showing addresses. Can be edited.
+{//Dump live chunk of mem showing addresses into the StdOut doc.
+//Without one (the terminal), a plain $LK,"Dm",A="MN:Dm"$().
   CDocEntry *doc_e;
   CDoc *doc=DocPut;
-  Bool unlock=DocLock(doc);
+  Bool unlock;
+  if (!doc) {
+    Dm(buf,cnt);
+    return;
+  }
+  unlock=DocLock(doc);
   doc_e=DocPrint(doc,"$$HX-Z,%d,16$$",cnt);
   doc_e->data=buf;
   doc->cur_entry=doc_e->next;
@@ -323,10 +261,16 @@ public U0 DocDm(U8 *buf,I64 cnt=0x80)
 }
 
 public U0 DocD(U8 *buf,I64 cnt=0x80)
-{//Dump live chunk of mem showing offsets. Can be edited.
+{//Dump live chunk of mem showing offsets into the StdOut doc.
+//Without one (the terminal), a plain $LK,"D",A="MN:D"$().
   CDocEntry *doc_e;
   CDoc *doc=DocPut;
-  Bool unlock=DocLock(doc);
+  Bool unlock;
+  if (!doc) {
+    D(buf,cnt);
+    return;
+  }
+  unlock=DocLock(doc);
   doc_e=DocPrint(doc,"$$HX,%d,16$$",cnt);
   doc_e->data=buf;
   doc->cur_entry=doc_e->next;

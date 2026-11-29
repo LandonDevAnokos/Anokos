@@ -1,0 +1,273 @@
+//Anokos BIOS boot loader for hard disks and USB drives.
+//tools/build_iso.py compiles $LK,"BootDisk.PRJ",A="FI:::/Boot/BootDisk.PRJ"$ with terryc: the first 512
+//bytes of the module become the MBR (it fills in the partition table)
+//and the rest is stage 2, from block 1. See $LK,"Boot.TH",A="FI:::/Boot/Boot.TH"$.
+//
+//Anokos has no USB, SATA or eMMC driver, so stage 2 uses the BIOS
+//(INT 0x13 AH=0x42) to read the system files into a RAM disk: image
+//blocks [0,ramdsk_blks), which hold the RedSea file system, 32 KiB at a
+//time into a buffer at 0x80000, copied above 16 MiB in unreal mode. Then it
+//reads the kernel to BOOT_RAM_BASE, writes the RAM disk's place into the
+//kernel's $LK,"CKernel",A="MN:CKernel"$ and jumps to it like $LK,"BootHD",A="FI:::/Anokos/Opt/Boot/BootHD.TC"$.
+//$LK,"KStart16",A="FL:::/Kernel/KStart16.TC,1"$ takes over and $LK,"BootRAMDskMount",A="MN:BootRAMDskMount"$ mounts the RAM disk.
+//
+//The assembler only does short conditional jumps in 16-bit code and
+//no far jumps, so far jumps are hand-coded and routines are kept small.
+
+asm {
+USE16
+BD_MBR::	//Module offset 0, at 0000:7C00 or 07C0:0000. DL=BIOS drive.
+	CLI
+	MOV	AX,BOOT_DISK_STAGE2_SEG
+	MOV	SS,AX
+	MOV	SP,0x6000
+	STI
+	CLD
+	CALL	BD_MBR_RIP
+BD_MBR_RIP:
+	POP	BX
+	SUB	BX,BD_MBR_RIP
+	SHR	BX,4
+	MOV	AX,CS
+	ADD	AX,BX
+	MOV	DS,AX
+	PUSH	AX
+	PUSH	U16 BD_MBR_GO
+	RETF		//Now CS:0000 is the MBR, like DS.
+
+BD_MBR_GO::
+	MOV	U8 [BD_MBR_DRV],DL
+	MOV	SI,BD_MBR_MSG
+	CALL	BD_MBR_PUTS
+	MOV	SI,BD_MBR_DAP
+	MOV	AH,0x42
+	MOV	DL,U8 [BD_MBR_DRV]
+	INT	0x13
+	JC	BD_MBR_FAIL
+	MOV	DL,U8 [BD_MBR_DRV]
+	DU8	0xEA;	//JMP BOOT_DISK_STAGE2_SEG:BD_STAGE2
+	DU16	BD_STAGE2,BOOT_DISK_STAGE2_SEG;
+
+BD_MBR_FAIL::
+	MOV	SI,BD_MBR_ERR
+	CALL	BD_MBR_PUTS
+@@05:	JMP	@@05
+
+BD_MBR_PUTS::
+@@05:	LODSB
+	TEST	AL,AL
+	JZ	@@10
+	MOV	AH,0xE
+	MOV	BX,7
+	INT	0x10
+	JMP	@@05
+@@10:	RET
+
+BD_MBR_DRV:	DU8	0;
+BD_MBR_DAP::	DU8	16,0;
+BD_MBR_DAP_CNT::DU16	1;	//Patched: stage 2 blocks
+		DU16	BD_STAGE2,BOOT_DISK_STAGE2_SEG;
+		DU32	BOOT_DESC_BLK,0;
+BD_MBR_MSG:	DU8	"Anokos",0;
+BD_MBR_ERR:	DU8	": disk read error",0;
+BD_MBR_END::
+#assert BD_MBR_END-BD_MBR<=440	//Then the partition table
+
+//************************************
+	ALIGN	512,0
+BD_STAGE2::	//Module offset 512, image block 1. Runs at 0x9000:0200, DL=drive.
+	JMP	I16 BD_S2_START
+	ALIGN	4,OC_NOP
+//$LK,"CBootDiskDesc",A="MN:CBootDiskDesc"$. build_iso.py fills it in.
+BD_DESC_SIGNATURE::	DU64	BOOT_DESC_SIGNATURE;
+BD_DESC_VERSION::	DU32	BOOT_DESC_VERSION;
+BD_KERNEL_BLK::		DU32	0;
+BD_KERNEL_BLKS::	DU32	0;
+BD_RAMDSK_BLKS::	DU32	0;
+BD_RAMDSK_ADDR::	DU32	BOOT_RAMDSK_MIN_ADDR;
+BD_DRV_OFFSET::		DU32	0;
+
+BD_DRV:		DU8	0;
+	ALIGN	4,0
+BD_LBA:		DU32	0;
+BD_DST:		DU32	0;
+BD_CNT:		DU32	0;
+BD_LEFT:	DU32	0;
+BD_DOTS:	DU32	0;
+BD_DAP:		DU8	16,0;
+BD_DAP_CNT:	DU16	0;
+BD_DAP_BUF:	DU16	0,BOOT_DISK_BOUNCE_SEG;
+BD_DAP_LBA:	DU32	0,0;
+	ALIGN	8,0
+BD_GDT:		DU64	0,0x00CF92000000FFFF; //Null, flat 4 GiB data (selector 8)
+BD_GDT_PTR:	DU16	15;
+		DU32	BD_GDT+BOOT_DISK_STAGE2_SEG*16;
+
+BD_MSG:		DU8	": loading the system",0;
+BD_NOT64_MSG:	DU8	"\n\rAnokos requires a 64-bit capable processor.",0;
+BD_ERR_MSG:	DU8	"\n\rAnokos: disk read error.",0;
+
+BD_PUTC::	//AL=char
+	MOV	AH,0xE
+	MOV	BX,7
+	INT	0x10
+	RET
+
+BD_PUTS::	//DS:SI=string
+@@05:	LODSB
+	TEST	AL,AL
+	JZ	@@10
+	CALL	BD_PUTC
+	JMP	@@05
+@@10:	RET
+
+BD_HALT::	//DS:SI=message
+	CALL	BD_PUTS
+@@05:	JMP	@@05
+
+BD_A20::
+	MOV	AX,0x2401
+	INT	0x15
+	IN	AL,0x92
+	OR	AL,2
+	AND	AL,0xFE	//Bit 0 resets the machine
+	OUT	0x92,AL
+	RET
+
+BD_PROGRESS::	//A dot per MiB
+	INC	U32 [BD_DOTS]
+	TEST	U8 [BD_DOTS],31
+	JNZ	@@05
+	MOV	AL,'.'
+	CALL	BD_PUTC
+@@05:	RET
+
+BD_READ::	//[BD_CNT] blocks from [BD_LBA] to the bounce buffer
+	MOV	CX,3	//Tries
+@@05:	PUSH	CX
+	MOV	AX,U16 [BD_CNT]
+	MOV	U16 [BD_DAP_CNT],AX
+	MOV	U16 [BD_DAP_BUF],0
+	MOV	U16 [BD_DAP_BUF+2],BOOT_DISK_BOUNCE_SEG
+	MOV	EAX,U32 [BD_LBA]
+	MOV	U32 [BD_DAP_LBA],EAX
+	MOV	U32 [BD_DAP_LBA+4],0
+	MOV	SI,BD_DAP
+	MOV	AH,0x42
+	MOV	DL,U8 [BD_DRV]
+	INT	0x13
+	POP	CX
+	JNC	@@10
+	PUSH	CX
+	XOR	AX,AX	//Reset the drive
+	MOV	DL,U8 [BD_DRV]
+	INT	0x13
+	POP	CX
+	LOOP	@@05
+	MOV	SI,BD_ERR_MSG
+	CALL	BD_HALT	//Doesn't return
+@@10:	RET
+
+BD_COPY::	//[BD_CNT] blocks from the bounce buffer to linear address [BD_DST]
+	MOV	ECX,U32 [BD_CNT]
+	SHL	ECX,BLK_SIZE_BITS-2
+	MOV	EDI,U32 [BD_DST]
+	MOV	ESI,BOOT_DISK_BOUNCE_SEG*16
+	CLI
+	PUSH	DS
+	PUSH	ES
+	LGDT	U32 [BD_GDT_PTR]	//Unreal mode: load DS and ES in protected
+	MOV_EAX_CR0			//mode with a 4 GiB limit, then go back.
+	OR	AL,1
+	MOV_CR0_EAX
+	MOV	BX,8
+	MOV	DS,BX
+	MOV	ES,BX
+	AND	AL,0xFE
+	MOV_CR0_EAX
+	XOR	BX,BX
+	MOV	DS,BX
+	MOV	ES,BX
+	DU8	0x67,0xF3,0x66,0xA5;	//REP MOVSD, 32-bit addresses: DS:ESI to ES:EDI
+	POP	ES
+	POP	DS
+	STI
+	RET
+
+BD_LOAD::	//[BD_LEFT] blocks from [BD_LBA] to linear address [BD_DST]
+@@05:	MOV	EAX,U32 [BD_LEFT]
+	TEST	EAX,EAX
+	JNZ	@@10
+	RET
+@@10:	CMP	EAX,BOOT_DISK_CHUNK_BLKS
+	JB	@@15
+	MOV	EAX,BOOT_DISK_CHUNK_BLKS
+@@15:	MOV	U32 [BD_CNT],EAX
+	CALL	BD_READ
+	CALL	BD_COPY
+	MOV	EAX,U32 [BD_CNT]
+	ADD	U32 [BD_LBA],EAX
+	SUB	U32 [BD_LEFT],EAX
+	SHL	EAX,BLK_SIZE_BITS
+	ADD	U32 [BD_DST],EAX
+	CALL	BD_PROGRESS
+	JMP	@@05
+
+BD_S2_START::
+	MOV	AX,CS
+	MOV	DS,AX
+	MOV	U8 [BD_DRV],DL
+	MOV	SI,BD_MSG
+	CALL	BD_PUTS
+
+	MOV	EAX,0x80000000	//64-bit CPU?
+	CPUID
+	CMP	EAX,0x80000001
+	JB	@@05
+	MOV	EAX,0x80000001
+	CPUID
+	BT	EDX,29
+	JC	@@10
+@@05:	MOV	SI,BD_NOT64_MSG
+	CALL	BD_HALT	//Doesn't return
+
+@@10:	CALL	BD_A20
+	MOV	U32 [BD_LBA],0	//RAM disk
+	MOV	EAX,U32 [BD_RAMDSK_ADDR]
+	MOV	U32 [BD_DST],EAX
+	MOV	EAX,U32 [BD_RAMDSK_BLKS]
+	MOV	U32 [BD_LEFT],EAX
+	CALL	BD_LOAD
+
+	MOV	EAX,U32 [BD_KERNEL_BLK]	//Kernel
+	MOV	U32 [BD_LBA],EAX
+	MOV	U32 [BD_DST],BOOT_RAM_BASE
+	MOV	EAX,U32 [BD_KERNEL_BLKS]
+	MOV	U32 [BD_LEFT],EAX
+	CALL	BD_LOAD
+
+	MOV	AX,BOOT_RAM_BASE/16	//Tell the kernel where the RAM disk is.
+	MOV	ES,AX
+	MOV	EAX,U32 [BD_RAMDSK_ADDR]
+	MOV	U32 ES:[CKernel.ramdsk_base],EAX
+	MOV	U32 ES:[CKernel.ramdsk_base+4],0
+	MOV	EAX,U32 [BD_RAMDSK_BLKS]
+	SHL	EAX,BLK_SIZE_BITS
+	MOV	U32 ES:[CKernel.ramdsk_size],EAX
+	MOV	U32 ES:[CKernel.ramdsk_size+4],0
+
+//Clear the upper halves of the registers: BIOS code KStart16 calls (the
+//VirtualBox VGA BIOS, for one) uses 32-bit registers as offsets.
+	XOR	ECX,ECX
+	XOR	EDX,EDX
+	XOR	ESI,ESI
+	XOR	EDI,EDI
+	XOR	EBP,EBP
+	MOV	DL,U8 [BD_DRV]
+	XOR	EBX,EBX
+	MOV	EAX,BOOT_SRC_HARDDRV
+	DU8	0xEA;	//JMP BOOT_RAM_BASE:0000
+	DU16	0,BOOT_RAM_BASE/16;
+//Continues in $LK,"KStart16",A="FL:::/Kernel/KStart16.TC,1"$.
+BD_END::
+}

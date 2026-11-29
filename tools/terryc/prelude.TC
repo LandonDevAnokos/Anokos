@@ -1,0 +1,62 @@
+//terryc prelude: what the Adam task's hash table has when the in-OS build
+//compiles Kernel.PRJ and Compiler.PRJ, as far as their #exe {} blocks use
+//it.  JIT-compiled after src/Kernel/KernelA.TH.  The functions are
+//implemented in Python (kernel.py); the declarations are copied from
+//KernelB.TH, KernelC.TH, CompilerB.TH and Anokos/AExts.TC, but bound with
+//_extern to export symbols _TC_<name> (made by kernel.init) so calls are
+//direct, as calls to the loaded kernel's functions are in Adam.
+
+public _intern IC_STRLEN I64 StrLen(U8 *st);
+public _intern IC_FS CTask *Fs();
+public _intern IC_GS CCPU *Gs();
+public _intern IC_BT Bool Bt(U8 *bit_field,I64 bit);
+public _intern IC_BTS Bool Bts(U8 *bit_field,I64 bit);
+public _intern IC_BTR Bool Btr(U8 *bit_field,I64 bit);
+public _intern IC_LBTS Bool LBts(U8 *bit_field,I64 bit);
+public _intern IC_LBTR Bool LBtr(U8 *bit_field,I64 bit);
+public _intern IC_TOUPPER U8 ToUpper(U8 ch);
+public _intern IC_SIGN_I64 I64 SignI64(I64 i);
+public _intern IC_ABS_I64 I64 AbsI64(I64 i);
+public _intern IC_MIN_I64 I64 MinI64(I64 n1,I64 n2);
+public _intern IC_MAX_I64 I64 MaxI64(I64 n1,I64 n2);
+public _intern IC_TO_I64 I64 ToI64(F64 d);
+public _intern IC_TO_F64 F64 ToF64(I64 i);
+public _intern IC_TO_BOOL Bool ToBool(I64 i);
+
+_extern _TC_Print U0 Print(U8 *fmt,...);
+_extern _TC_PutChars U0 PutChars(U64 ch);
+_extern _TC_StreamPrint U0 StreamPrint(U8 *fmt,...);
+_extern _TC_StreamDir U0 StreamDir();
+_extern _TC_StreamDoc U0 StreamDoc(CDoc *doc);
+_extern _TC_Option Bool Option(I64 num,Bool val);
+_extern _TC_GetOption Bool GetOption(I64 num);
+_extern _TC_Cd Bool Cd(U8 *dirname=NULL,Bool make_dirs=FALSE);
+_extern _TC_Now CDate Now();
+
+_extern _TC_MAlloc U8 *MAlloc(I64 size,CTask *mem_task=NULL);
+_extern _TC_CAlloc U8 *CAlloc(I64 size,CTask *mem_task=NULL);
+_extern _TC_Free U0 Free(U8 *addr);
+_extern _TC_StrNew U8 *StrNew(U8 *buf,CTask *mem_task=NULL);
+_extern _TC_MStrPrint U8 *MStrPrint(U8 *fmt,...);
+_extern _TC_StrPrint U8 *StrPrint(U8 *dst,U8 *fmt,...);
+_extern _TC_StrCmp I64 StrCmp(U8 *st1,U8 *st2);
+_extern _TC_StrCpy U8 *StrCpy(U8 *dst,U8 *src);
+_extern _TC_MemSet U8 *MemSet(U8 *dst,I64 val,I64 cnt);
+_extern _TC_MemCpy U8 *MemCpy(U8 *dst,U8 *src,I64 cnt);
+_extern _TC_LstMatch I64 LstMatch(U8 *needle, U8 *haystack_lst,I64 flags=0);
+_extern _TC_Str2I64 I64 Str2I64(U8 *st,I64 radix=10,U8 **_end_ptr=NULL);
+
+_extern _TC_Let2Let U8 Let2Let(U8 drv_let=0);
+_extern _TC_Drv2Let U8 Drv2Let(CDrv *dv=NULL);
+_extern _TC_GetChar I64 GetChar(I64 *_scan_code=NULL,Bool echo=TRUE,
+	Bool raw_cursor=FALSE);
+_extern _TC_GetS I64 GetS(U8 *buf,I64 size,Bool allow_ext=TRUE);
+_extern _TC_GetStr U8 *GetStr(U8 *msg=NULL,U8 *dft=NULL,I64 flags=0);
+_extern _TC_GetI64 I64 GetI64(U8 *msg=NULL,I64 dft=0,I64 lo=I64_MIN,I64 hi=I64_MAX);
+_extern _TC_Mount2 U8 Mount2(U8 boot_drv_let,CDoc *_doc,Bool _caller_is_prtdsk);
+
+_extern _TC_DocNew CDoc *DocNew(U8 *filename=NULL,CTask *task=NULL);
+_extern _TC_DocPrint CDocEntry *DocPrint(CDoc *doc=NULL,U8 *fmt,...);
+_extern _TC_DocDel U0 DocDel(CDoc *doc);
+
+public CBlkDevGlbls blkdev;

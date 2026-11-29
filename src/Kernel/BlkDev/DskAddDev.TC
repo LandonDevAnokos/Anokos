@@ -193,9 +193,14 @@ Bool GetBaseUnit(CBlkDev *bd)
     else
       StreamPrint("probe=TRUE;");
   };
+  if (sys_boot_ramdsk_base) {//Anokos: the boot loader brought the system
+//files in a RAM disk, there's no boot CD to look for. $LK,"BootRAMDskMount",A="MN:BootRAMDskMount"$
+    blkdev.dvd_boot_is_good=FALSE;
+    return FALSE;
+  }
   if (!probe || !BootDVDProbeAll(bd)) {
     "\nDon't worry.  This is not a product\n"
-	  "registration.	TempleOS just needs the\n"
+	  "registration.	Anokos just needs the\n"
 	  "I/O port numbers for the CD/DVD.\n"
 	  "\nRetry the ports above or check Windows\n"
 	  "system information under I/O ports for\n"

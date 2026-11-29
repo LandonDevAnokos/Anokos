@@ -45,7 +45,7 @@ Bool BlkRead(CDrv *dv,U8 *buf, I64 blk, I64 cnt)
     if (cnt>0) {
       switch (bd->type) {
 	case BDT_RAM:
-	  MemCpy(buf,bd->RAM_dsk+blk<<BLK_SIZE_BITS,cnt<<BLK_SIZE_BITS);
+	  RAMDskRBlks(bd,buf,blk,cnt);
 	  break;
 	case BDT_ISO_FILE_READ:
 	case BDT_ISO_FILE_WRITE:
@@ -54,6 +54,9 @@ Bool BlkRead(CDrv *dv,U8 *buf, I64 blk, I64 cnt)
 	case BDT_ATA:
 	case BDT_ATAPI:
 	  res=ATARBlks(dv,buf,blk,cnt);
+	  break;
+	case BDT_DRVR:
+	  res=(*bd->drvr_rblks)(bd,buf,blk,cnt);
 	  break;
       }
       bd->last_time=tS;
@@ -85,7 +88,7 @@ Bool BlkWrite(CDrv *dv,U8 *buf, I64 blk, I64 cnt)
     if (cnt>0) {
       switch (bd->type) {
 	case BDT_RAM:
-	  MemCpy(bd->RAM_dsk+blk<<BLK_SIZE_BITS,buf,cnt<<BLK_SIZE_BITS);
+	  RAMDskWBlks(bd,buf,blk,cnt);
 	  break;
 	case BDT_ISO_FILE_READ:
 	case BDT_ISO_FILE_WRITE:
@@ -94,6 +97,9 @@ Bool BlkWrite(CDrv *dv,U8 *buf, I64 blk, I64 cnt)
 	case BDT_ATA:
 	case BDT_ATAPI:
 	  res=ATAWBlks(dv,buf,blk,cnt);
+	  break;
+	case BDT_DRVR:
+	  res=(*bd->drvr_wblks)(bd,buf,blk,cnt);
 	  break;
       }
       bd->last_time=tS;

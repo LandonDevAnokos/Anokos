@@ -1,6 +1,6 @@
 $WW,1$$FG,5$$TX+CX,"DolDoc Widget Help"$$FG$
 
-$LK,"DolDoc",A="::/Doc/DolDocOverview.DD"$ is a TempleOS document type.
+$LK,"DolDoc",A="::/Doc/DolDocOverview.DD"$ is an Anokos document type.  This page lists the options of DolDoc entries, named as in TempleOS's widget dialog ($FG,2$<CTRL-l>$FG$ in its editor).  Anokos has no editor yet, so the options are written in the cmds by hand.  The flag and arg codes are in the $LK,"DolDoc Overview",A="FI:::/Doc/DolDocOverview.DD"$.
 
 $FG,2$"Expression"$FG$ a num or TerryC algebraic term with operators and TerryC syms can be entered.
 $FG,2$"Macro"$FG$ Most entries can behave like macro entries if you assign them macro strs.
@@ -10,11 +10,11 @@ $FG,5$Tag Text$FG$ is the text that will be displayed for the item.  For links, 
 $FG,5$Hide$FG$ means display nothing, making an entry invis.
 
 $FG,5$Left X$FG$ relative to the left margin.
-$FG,5$Center X$FG$ relative to the horizontal center of the window.
+$FG,5$Center X$FG$ relative to the horizontal center of the text area.
 $FG,5$Right X$FG$ relative to the right margin.
-$FG,5$Top Y$FG$ relative to the top of the window.
-$FG,5$Center Y$FG$ relative to the vertical center of the window.
-$FG$$FG,5$Bottom Y$FG$ relative to the bottom of the window.
+$FG,5$Top Y$FG$ relative to the top of the text area.
+$FG,5$Center Y$FG$ relative to the vertical center of the text area.
+$FG$$FG,5$Bottom Y$FG$ relative to the bottom of the text area.
 
 $FG,5$Blink$FG$ make the text blink.
 $FG,5$Invert$FG$ make the text inverted.
@@ -33,10 +33,10 @@ $FG,5$Quote$FG$ Make the res suitable for including in a program, in quotes, esp
 $FG,5$X Expression$FG$ For cursor movements, the horizontal value.
 $FG,5$Y Expression$FG$ For cursor movements, the vertical value.
 
-$FG,5$PopUp$FG$ For macro's, run the macro in a PopUp window.  Do this when making a macro to run a program, so it doesn't tie-up memory.
+$FG,5$PopUp$FG$ For macro's, run the macro in a PopUp task.  Do this when making a macro to run a program, so it doesn't tie-up memory.
 
-$FG,5$Escape$FG$ For macro's, send an $FG,2$<ESC>$FG$ char to exit before running the macro.  Without this, the macro runs in the wrong window, usually.
+$FG,5$Escape$FG$ For macro's, send an $FG,2$<ESC>$FG$ char to exit before running the macro.  Without this, the macro runs in the wrong text area, usually.
 
 $FG,5$Refresh Data$FG$  updates $FG,2$$$DA...$$$FG$ entry continuously.
 
-$FG,5$Html Link$FG$  stores a link which will be embedded if you generate a html version of a document with $LK,"::/Demo/ToHtmlToTXTDemo/ToHtml.TC"$.
+$FG,5$Html Link$FG$  stores a link which will be embedded if you generate a html version of a document with Examples/ToHtmlToTXTDemo/ToHtml.TC.

@@ -12,19 +12,22 @@ and only the x86-specific parts get ARM64 versions.
 | Compiler: ARM64 code generator (`src/Compiler/BackArm64.TC`) | Working: integer, pointer, F64 (incl. `Sin`/`Cos`/`Tan`/`ATan`/`` ` ``), switch, varargs, bit operations, in-function asm |
 | Compiler: ARM64 assembler for `asm {}` blocks (`src/Compiler/AsmArm64.TC`) | Working: integer, load/store, branches, system registers, barriers, exclusives, FP |
 | Compiler: ARM64 boot image output (`Cmp()` with `OPTf_ARM64`) | Working |
+| terryc (the Python port of the compiler) for ARM64 (`--arch arm64`) | Working: `selfcheck` reports `kernel8.img` identical to the in-OS compiler's |
 | Boot: Image header, EL3/EL2 to EL1, relocation, MMU, vectors (`Arm64/KStart.TC`) | Working on QEMU virt, raspi3b, raspi4b |
 | Memory: block pools, heaps, MAlloc/Free, RAM from the device tree or Pi mailbox | Working |
 | Tasks: Adam task, Spawn, Yield/Sleep, task exit, try/catch/throw | Working (one core) |
 | Interrupts: IRQ entry, GICv2 (virt, Pi 4/5), BCM2836 local intc (Pi 3), timer IRQ at 1000 Hz, idle WFI | Working |
+| Driver model: the board's devices and drivers (`src/Drivers/Arm64/Platform.TC`), shell command `DrvrRep` | Working (new in Starved Rock 1.0.0; boot-tested on virt, rpi3, rpi4) |
 | Framebuffer: ramfb (virt), VideoCore mailbox (Pi), kernel `vbe` console | Working |
 | Anokos terminal (`src/Anokos/Term.TC`) in the kernel, with built-in commands | Working |
 | Keyboard: the serial console, through the x86 PS/2 scan code path | Working |
-| Kernel files in the ARM64 build | All of `Kernel.PRJ` except PCIBIOS and the IDE driver (see the checklist), plus `Anokos/Term` |
+| Kernel files in the ARM64 build | All of `Kernel.PRJ` except the PCI, ACPI, SMBIOS, timer, power and IDE drivers (see the checklist), plus `Anokos/Term`. Drivers are in `src/Drivers`, the ARM64 ones in `src/Drivers/Arm64` |
 | Storage, virtio/USB input, more cores, faults into the debugger | Not started |
 | Compiler running *on* ARM64 (JIT) | Not started |
 
-The ARM64 kernel boots on QEMU's `virt` machine and on the emulated Raspberry Pi 3 and 4. It finds
-RAM, sets up the heaps and the Adam task, and runs its tests:
+The ARM64 kernel boots on QEMU's `virt` machine and on the emulated Raspberry Pi 3 and 4
+(`@@ARM64 BOOT OK` on all three in Starved Rock 1.0.0; not yet tried on a real Pi). It prints
+`Anokos ARM64 kernel Starved Rock 1.0.0` on the serial port, finds RAM, sets up the heaps and the Adam task, and runs its tests:
 - a code generator self test;
 - MAlloc/Free;
 - try/catch;
@@ -47,27 +50,30 @@ written to it. So you can use the ARM64 kernel from a terminal on the host.
 
 ## Building and running
 
-Everything is compiled by the Anokos compiler inside Anokos, as on x86-64. There's no C
-compiler or GNU assembler involved.
+Everything is compiled by the Anokos compiler, as on x86-64: inside Anokos, or on the host by
+terryc, its Python port, which produces the same `kernel8.img` byte for byte
+(`python tools/anokos_build.py selfcheck` checks this). There's no C compiler or GNU assembler
+involved.
 
 ```sh
 python tools/anokos_build.py kernel            # stage 1: build the compiler (with the ARM64 back end)
-python tools/anokos_build.py arm64             # stage 3: compile the ARM64 kernel inside Anokos
+python tools/anokos_build.py arm64             # stage 3: compile the ARM64 kernel (terryc)
 python tools/anokos_build.py run-arm64         # boot it on QEMU virt (add --board rpi3 or rpi4)
 ```
 
-`arm64` boots x86-64 Anokos in QEMU with `tools/stage3/Arm64Build.TC` added to its start-up.
-That runs
+`arm64` compiles `src/Kernel/KernelArm64.PRJ` with terryc in about 4 seconds. With
+`--compiler vm` it boots x86-64 Anokos in QEMU with `tools/stage3/Arm64Build.TC` added to its
+start-up instead. That runs
 
 ```
 Cmp("::/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8");
 ```
 
-and sends `Kernel8.IMG` back over the serial port as `build/arm64/kernel8.img`. Stage 3 takes
-about 6 seconds. `run-arm64` uses `qemu-system-aarch64 -kernel build/arm64/kernel8.img`. It
+and sends `Kernel8.IMG` back over the serial port as `build/arm64/kernel8.img` (about 20 seconds). `run-arm64` uses `qemu-system-aarch64 -kernel build/arm64/kernel8.img`. It
 waits for `@@ARM64 BOOT OK`, saves a screenshot as `build/arm64/run_<board>.png` and logs the serial
 output to `build/arm64/run_<board>_serial.log`. The serial port is the socket
-`build/arm64-<board>-serial.sock`:
+`build/arm64-<board>-serial.sock` (a localhost TCP port on Windows, where Python has no
+Unix-domain sockets):
 
 ```sh
 python tools/anokos_build.py run-arm64 --headless --keys 'Ver\rTasks\r'   # type, then screenshot
@@ -158,7 +164,7 @@ them unchanged.
 
 ### Framebuffer and terminal
 
-`src/Kernel/Arm64/Video.TC` does what VBE in `KStart16` and `SysGrInit` do on x86. It sets up a
+`src/Drivers/Arm64/Video.TC` does what VBE in `KStart16` and `SysGrInit` do on x86. It sets up a
 32-bit framebuffer and fills in the same `vbe` globals, so the kernel's raw console
 (`VbeRawPutChar`) and the Anokos terminal work unchanged.
 
@@ -191,7 +197,7 @@ and Meta (Esc then a key = Alt) work.
 ## Boards and the Raspberry Pi
 
 One image runs on every board. `KStart` picks a memory layout from where it was loaded and the
-CPU part number. `src/Kernel/Arm64/Board.TC` then fills in a `CArmBoard` with the UART, the
+CPU part number. `src/Drivers/Arm64/Board.TC` then fills in a `CArmBoard` with the UART, the
 peripheral window, the mailbox base and the reset/power-off method.
 
 | Board | Layout | UART | Display | Tested |
@@ -228,7 +234,7 @@ wrapped like this:
 
 ```
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/<file>"   //or a few lines inline
+#include "/Kernel/Arm64/<file>"   //or /Drivers/Arm64/<file> for a driver, or a few lines inline
 #else
 ...x86 asm or port I/O...
 #endif
@@ -250,11 +256,12 @@ ARM64 asm replacements keep the x86 labels, so the `_extern` declarations stay a
 | KExcept | try/catch asm | **Done:** `Arm64/KExcept` |
 | KTask | CallStkGrow asm, Spawn's start frame | **Done:** `CallStkGrow` doesn't grow the stack yet; tasks start via `ARM64_TASK_START` |
 | MultiProc | APIC, TSS, AP start-up | **Partly done:** single core; CPU structs, jobs and SpawnQue are shared |
-| KMisc, KDate, Display, KDbg | PIT, HPET, CMOS, VGA ports, CR2, `INT` | **Done:** generic timer for HPET, PL031 RTC (virt), serial `RawPutChar`, FAR_EL1, `ArmPanic` |
-| SerialDev/Keyboard, Mouse | 8042, PS/2 IRQs | **Done:** `Arm64/KbdCtrl`, `Arm64/Keyboard` (serial console as keyboard), `Arm64/MsHard`, `Arm64/Mouse`. Still to do: virtio-input, USB; Ctrl+Alt hot keys that need IRQ context |
-| BlkDev/DskATA, DskATAId | IDE | to do: `Arm64/Ata` has stand-ins; virtio-blk (virt), SD card (Pi) |
-| KInts | IDT, PIC, IRQ_TIMER | **Done:** `Arm64/KInts` and the IRQ path in `Arm64/KStart`. GICv2 or BCM2836 local intc; generic timer IRQ; `IntEntrySet` installs TerryC handlers. CPU faults still go to a crash report, not the debugger |
-| PCIBIOS | BIOS32 | to do: PCIe ECAM from the device tree (milestone 2) |
+| KMisc, KDate, Drivers/Video/Display, KDbg | PIT, HPET, CMOS, VGA ports, CR2, `INT` | **Done:** generic timer for HPET, PL031 RTC (virt, `Drivers/Arm64/RtcPL031`), serial `RawPutChar`, FAR_EL1, `ArmPanic` |
+| Drivers/Input/Keyboard, Mouse | 8042, PS/2 IRQs | **Done:** `Drivers/Arm64/KbdCtrl`, `Keyboard` (serial console as keyboard), `MsHard`, `Mouse`. Still to do: virtio-input, USB; Ctrl+Alt hot keys that need IRQ context |
+| Drivers/Storage/DskATA, DskATAId | IDE | to do: `Drivers/Arm64/Ata` has stand-ins; virtio-blk (virt), SD card (Pi) |
+| KInts | IDT, PIC, IRQ_TIMER | **Done:** `Arm64/KInts` and the IRQ path in `Arm64/KStart`. GICv2 or BCM2836 local intc (`Drivers/Arm64/IntCtrl`); generic timer IRQ; `IntEntrySet` installs TerryC handlers. CPU faults still go to a crash report, not the debugger |
+| Drivers/Bus/PCIBIOS, PCI | BIOS32, ports 0xCF8/0xCFC | to do: PCIe ECAM from the device tree (milestone 2); the ECAM code in `PCI.TC` can be reused |
+| Drivers/Firmware (ACPI, SMBIOS, HwDetect), Timer/Timers, Power | x86 firmware tables, PIT, ports | not in the ARM64 build; the board table (`Drivers/Arm64/Board`) plays their part |
 | KMain | VBE, PIT, devices | **Partly done:** `Arm64/KMain`, `Arm64/Video` (framebuffer); drives to do |
 | Anokos/Term (not kernel on x86) | `UserTaskCont` needs the compiler | **Done:** in the ARM64 kernel; built-in commands (`ArmShell`); output also on serial |
 | All other files | none | shared, in the ARM64 build |

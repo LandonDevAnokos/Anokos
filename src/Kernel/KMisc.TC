@@ -183,117 +183,6 @@ U0 Sleep(I64 mS)
     SleepUntil(cnts.jiffies+mS*JIFFY_FREQ/1000);
 }
 
-F64 Ona2Freq(I8 ona)
-{//Ona to freq. Ona=60 is 440.0Hz.
-  if (!ona)
-    return 0;
-  else
-    return 440.0/32*2.0`(ona/12.0);
-}
-
-I8 Freq2Ona(F64 freq)
-{//Freq to Ona. 440.0Hz is Ona=60.
-  if (freq>0)
-    return ClampI64(12*Log2(32.0/440.0*freq),1,I8_MAX);
-  else
-    return 0;
-}
-
-U0 Snd(I8 ona=0)
-{//Play ona, a piano key num. 0 means rest.
-  I64 period;
-  CSndData *d;
-  if (!Bt(&sys_semas[SEMA_MUTE],0) &&
-	!LBts(&sys_semas[SEMA_SND],0)) { //Mutex. Just throw-out if in use
-    if (!ona) {
-      scrncast.ona=ona;
-#ifndef ARCH_ARM64 //No PC speaker on ARM64 boards
-      OutU8(0x61,InU8(0x61)&~3);
-#endif
-    } else if (ona!=scrncast.ona) {
-      scrncast.ona=ona;
-      period=ClampI64(SYS_TIMER_FREQ/Ona2Freq(ona),1,U16_MAX);
-#ifndef ARCH_ARM64
-      OutU8(0x43,0xB6);
-      OutU8(0x42,period);
-      OutU8(0x42,period.u8[1]);
-      OutU8(0x61,3|InU8(0x61));
-#endif
-    }
-    if (!IsDbgMode && scrncast.record) {
-      d=ACAlloc(sizeof(CSndData));
-      d->ona=ona;
-      d->tS=tS;
-      QueIns(d,scrncast.snd_head.last);
-    }
-    LBtr(&sys_semas[SEMA_SND],0);
-  }
-}
-
-Bool ScrnCast(Bool val=ON,Bool just_audio=FALSE,U8 *print_fmt="B:/Tmp/%X.GR")
-{//WinMgr saves GR files to a dir.
-  Bool old_val;
-  scrncast.just_audio=just_audio;
-  if (val) {
-    if (!(old_val=LBtr(&scrncast.record,0))) {
-      Free(scrncast.print_fmt);
-      scrncast.print_fmt=AStrNew(print_fmt);
-      scrncast.t0_now=Now;
-      scrncast.snd_head.tS=scrncast.t0_tS=tS;
-      scrncast.snd_head.ona=scrncast.ona;
-      LBts(&scrncast.record,0);
-    }
-  } else
-    old_val=LBtr(&scrncast.record,0);
-  Snd;
-  return old_val;
-}
-
-U0 SndRst()
-{//Fix stuck sound.
-  if (Bt(&sys_semas[SEMA_SND],0)) {
-    Sleep(1);
-    if (Bt(&sys_semas[SEMA_SND],0)) {
-      Sleep(1);
-      LBtr(&sys_semas[SEMA_SND],0);
-    }
-  }
-  Snd;
-}
-
-U0 Beep(I8 ona=62,Bool busy=FALSE)
-{//Make beep at given ona freq.
-  Snd(ona);
-  if (busy)
-    Busy(500000);
-  else
-    Sleep(500);
-  Snd;
-  if (busy)
-    Busy(200000);
-  else
-    Sleep(200);
-}
-
-Bool Mute(Bool val)
-{//Turn-off sound.
-  Bool res;
-  if (val) {
-    PUSHFD
-    CLI
-    Snd;
-    res=LBts(&sys_semas[SEMA_MUTE],0);
-    POPFD
-  } else
-    res=LBtr(&sys_semas[SEMA_MUTE],0);
-  return res;
-}
-
-Bool IsMute()
-{//Return is-mute flag.
-  return Bt(&sys_semas[SEMA_MUTE],0);
-}
-
 Bool Silent(Bool val=ON)
 {//Turn-off StdOut console text. (Not sound.)
   return LBEqu(&Fs->display_flags,DISPLAYf_SILENT,val);
@@ -315,14 +204,12 @@ Bool IsSysDbg()
 }
 
 Bool Raw(Bool val)
-{//Set to direct scrn, BLACK & WHITE, non-windowed output mode.
-  if (!val)
-    VGAFlush;
+{//Set to raw console output mode (straight to the screen, no terminal).
   return !LBEqu(&Fs->display_flags,DISPLAYf_NOT_RAW,!val);
 }
 
 Bool IsRaw()
-{//Are we in BLACK & WHITE raw scrn mode?
+{//Are we in raw console output mode?
   return !Bt(&Fs->display_flags,DISPLAYf_NOT_RAW);
 }
 
@@ -348,6 +235,6 @@ Bool IsDbgMode()
 
 U0 ProgressBarsRst(U8 *path=NULL)
 {//Reset all progress bars to zero.
-  CallExtStr("ProgressBarsRegTf",path);
+  no_warn path;
   MemSet(sys_progresses,0,sizeof(sys_progresses));
 }

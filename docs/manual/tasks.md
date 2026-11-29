@@ -26,8 +26,10 @@ I/O, so a switch is cheap.
 
 `CTask` is defined in
 [KernelA.TH](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KernelA.TH)
-(search for `public class CTask`). It's large because it also carries window, document and
-debugger state. The fields the scheduler and task code use:
+(search for `public class CTask`). It's large because it also carries document and
+debugger state. (The TempleOS window fields, such as `draw_it`, scroll bars, controls and menus,
+were removed in Starved Rock 1.0.0; `win_left` to `win_bottom` stay, as the text area DolDoc lays
+documents out to.) The fields the scheduler and task code use:
 
 | Field | Meaning |
 | --- | --- |
@@ -79,13 +81,14 @@ Each core has a circular, doubly linked list of its runnable tasks, through `nex
 `last_task`. The head is the core's Seth task (`Gs->seth_task`). On core 0 the Seth task is the
 Adam task, `adam_task`, the first task, created at boot. The comment at the top of
 [Sched.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Sched.TC) adds that on
-core 0 the ring order is also the window stacking order. A ring on core 0 might look like this:
+core 0 the ring order was also the window stacking order in TempleOS. A ring on core 0 might look
+like this:
 
 ```
         Gs->seth_task
              |
              v
-   +----> [ Adam ] --> [ WinMgr ] --> [ Terminal ] --> [ task X ] --+
+   +----> [ Adam ] --> [ Term Pump ] --> [ Terminal ] --> [ task X ] -+
    |                                                                |
    +---------------------------- next_task -------------------------+
 ```
@@ -187,8 +190,8 @@ CTask *Spawn(U0 (*fp_start_addr)(U8 *data),U8 *data=NULL,U8 *task_name=NULL,
 
 What it does:
 
-1. If `target_cpu>=0`, hand the job to that core with `SpawnQue` (see [Multicore](multicore.md))
-   and return what it made.
+1. If `target_cpu>=0` and it is another core, hand the job to that core with `SpawnQue` (see
+   [Multicore](multicore.md)) and return what it made. The caller's own core is done directly.
 2. `CAlloc` the `CTask` from Adam's code heap and set `task_signature`.
 3. Default the parent to `Gs->seth_task`. Copy `gs` from the parent.
 4. Make the task's own heaps with `HeapCtrlInit` on the system block pools.
@@ -221,7 +224,7 @@ symbols (through `hash_table->next`), and when a parent ends, its children are k
   `TASKf_KILL_TASK` and jumps into the scheduler (`TaskEndNow`). If it's called in the debugger on the focus task, it sets
   `TASKf_KILL_AFTER_DBG` and resumes instead.
 - `Kill(task)` sets `TASKf_KILL_TASK` on another task and, by default, yields until it's gone. It
-  refuses to kill the window manager or any Seth task. `Kill(task,,TRUE)` only breaks the task.
+  refuses to kill any Seth task. `Kill(task,,TRUE)` only breaks the task.
 
 The scheduler calls `TaskEnd` (with interrupts off) when it meets a task with `TASKf_KILL_TASK`.
 `TaskEnd` runs on the dying task's `Fs` and returns the task to run next:
@@ -239,9 +242,11 @@ The scheduler calls `TaskEnd` (with interrupts off) when it meets a task with `T
 `TaskKillDying` frees tasks that have been dead long enough: `TaskDel` frees both heaps with
 `HeapCtrlDel` (which returns every block the task ever allocated) and then the `CTask`. The delay
 exists so a stale pointer to a just-dead task still finds a record with a cleared signature,
-rather than memory already reused. The window manager calls `TaskKillDying` on core 0
-([WinMgr.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/WinMgr.TC)) and
-`CoreAPSethTask` calls it on the other cores.
+rather than memory already reused. The terminal's pump task calls `TaskKillDying` on core 0
+([Term.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/Term.TC)) and
+`CoreAPSethTask` calls it on the other cores. (In TempleOS the window manager did it on core 0.
+Before Starved Rock 1.0.0 nothing did under the Anokos terminal, so dead tasks on core 0 were
+never freed.)
 
 ## Adam, servant tasks and jobs
 
@@ -265,7 +270,7 @@ the master's `next_done` queue; `JobResScan` and `JobResGet` collect it.
 A servant task loops in `SrvTaskCont` (in `KTask.TC`): run all waiting jobs (`JobsHndlr`), set
 `TASKf_IDLE` and `TASKf_AWAITING_MSG`, `Yield`. Because of `TASKf_AWAITING_MSG`, an idle servant
 costs nothing until a job arrives. Adam ends its boot in `KMain` by calling `SrvTaskCont`, so
-Adam is a servant: `Adam("...")` makes it run code, and `AdamLog`/`AdamErr` print in its window.
+Adam is a servant: `Adam("...")` makes it run code, and `AdamLog`/`AdamErr` print for it.
 `PopUp` spawns a temporary servant (`SrvCmdLine`), runs code in it and kills it.
 
 A user task (`User()`, which spawns `UserCmdLine`) runs `UserTaskCont` instead: read a line,

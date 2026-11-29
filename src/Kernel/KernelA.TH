@@ -1,11 +1,10 @@
-// Main TempleOS header
+// Main Anokos header
 
 #help_index ""
 extern class CAOT;
 extern class CAOTHeapGlbl;
 extern class CAOTImportExport;
 extern class CCPU;
-extern class CDC;
 extern class CDirContext;
 extern class CDoc;
 extern class CFile;
@@ -62,7 +61,7 @@ extern class CTask;
 whole if no member is specified,
 similar to bit fields.
 
-See $LK,"EndianI64",A="MN:EndianI64"$() and $LK,"::/Demo/SubIntAccess.TC"$.
+See $LK,"EndianI64",A="MN:EndianI64"$() and Examples/SubIntAccess.TC.
 */
 U16i union U16
 {
@@ -263,7 +262,7 @@ public class CMathODE
 	h,h_min,h_max;
 
   //This is not precise, just a ballpark.
-  //TempleOS CMathODE's are for video games
+  //Anokos CMathODE's are for video games
   //not science.  It bails if it takes
   //too long.
   F64	min_tolerance,max_tolerance;
@@ -351,8 +350,8 @@ class CGDT
   CGDTEntry boot_ds;
   CGDTEntry boot_cs;
   CGDTEntry cs32;
-  CGDTEntry cs64;	//The $LK,"Charter",A="FI:::/Doc/Charter.DD"$ says just ring-0.
-  CGDTEntry cs64_ring3;	//$LK,"Ring3",A="FI:::/Demo/Lectures/Ring3.TC"$, in case you want to play around.
+  CGDTEntry cs64;	//Ring-0 only.
+  CGDTEntry cs64_ring3;	//Ring3 (Examples/Lectures/Ring3.TC), in case you want to play around.
   CGDTEntry ds;
   CGDTEntry ds_ring3;
   CGDTEntry tr[MP_PROCESSORS_NUM];
@@ -427,6 +426,21 @@ class CPatchTableAbsAddr
 #define IET_MAIN		25
 
 #help_index "Boot"
+class CVbeBootInfo
+{//Filled-in by the boot code: $LK,"VBE_SET_MODE",A="MN:VBE_SET_MODE"$ in real mode, or
+//the UEFI loader $LK,"BootEFI",A="FI:::/Boot/BootEFI.TC"$ from the GOP framebuffer.
+//See $LK,"SYS_VBE_INFO",A="FF:::/Kernel/KStart16.TC,SYS_VBE_INFO"$.
+  U16	mode,width,height,pitch,bpp,
+	pref_width,pref_height,pad;
+  U32	fb;
+  U32	pad2;
+};
+
+//Anokos: firmware that started the boot loader. $LK,"sys_boot_firmware",A="MN:sys_boot_firmware"$
+#define BOOT_FW_NULL		0
+#define BOOT_FW_BIOS		1
+#define BOOT_FW_UEFI		2
+
 class CKernel
 {//Must match $LK,"OSStartUp",A="FF:::/Kernel/KStart16.TC,MEM_BOOT_BASE"$
   CBinFile h;
@@ -446,11 +460,22 @@ class CKernel
   U16	sys_pci_busses;
   ;$$=($$+15)&-16;
   CGDT	sys_gdt;
+
+//Anokos: boot information. Filled in by KStart16 and the BIOS loaders,
+//or by the UEFI loader, which also jumps to boot_entry64. Copied by
+//$LK,"BootRAM",A="MN:BootRAM"$, like everything after start.
+  CVbeBootInfo sys_vbe_info;
+  U64	ramdsk_base,	//RAM disk with the system files, 0 if none
+	ramdsk_size,
+	acpi_rsdp,	//ACPI RSDP, 0 if not known yet
+	smbios_entry;	//SMBIOS entry point, 0 if not known yet
+  U32	boot_firmware,	//$LK,"BOOT_FW_BIOS",A="MN:BOOT_FW_BIOS"$ or $LK,"BOOT_FW_UEFI",A="MN:BOOT_FW_UEFI"$
+	boot_entry64;	//Offset of $LK,"CORE0_64BIT_INIT",A="MN:CORE0_64BIT_INIT"$ from start of code
 };
 
 //Run-Levels
 #define RLf_16BIT		0
-#define RLf_VGA			1
+//1 was RLf_VGA, the TempleOS 640x480 16-color mode.
 #define RLf_32BIT		2
 #define RLf_PATCHED		3
 #define RLf_16MEG_SYS_CODE_BP	4
@@ -463,7 +488,7 @@ class CKernel
 #define RLf_MP			11
 #define RLf_COMPILER		12
 #define RLf_DOC			13
-#define RLf_WINMGR		14
+//14 was RLf_WINMGR, the TempleOS window manager.
 #define RLf_REGISTRY		15
 #define RLf_HOME		16
 #define RLf_AUTO_COMPLETE	17
@@ -473,20 +498,18 @@ class CKernel
 #define RLf_VBE			21 //Anokos: VBE linear framebuffer is up
 
 #define RLF_16BIT		0x000001
-#define RLF_VGA			0x000002
 #define RLF_32BIT		0x000004
 #define RLF_PATCHED		0x000008
 #define RLF_16MEG_SYS_CODE_BP	0x000010
 #define RLF_64BIT		0x000020
 #define RLF_16MEG_ADAM_HEAP_CTRL 0x000040
-#define RLF_FULL_HEAPS		0x000050
+#define RLF_FULL_HEAPS		0x000080
 #define RLF_RAW			0x000100
 #define RLF_INTERRUPTS		0x000200
 #define RLF_BLKDEV		0x000400
 #define RLF_MP			0x000800
 #define RLF_COMPILER		0x001000
 #define RLF_DOC			0x002000
-#define RLF_WINMGR		0x004000
 #define RLF_REGISTRY		0x008000
 #define RLF_HOME		0x010000
 #define RLF_AUTO_COMPLETE	0x020000
@@ -594,12 +617,10 @@ class CRAXRBCRCXRDX
 
 //Asm callable function pointers.
 //They work with $LK,"CallExtNum",A="MN:CallExtNum"$() when calling from TerryC.
-#define EXT_WIN_TO_TOP		0
-#define EXT_WIN_FOCUS		1
-#define EXT_HEAPLOG_MALLOC	2
-#define EXT_HEAPLOG_FREE	3
-#define EXT_DBG_RESUME		4
-#define EXT_EXTS_NUM		5
+#define EXT_HEAPLOG_MALLOC	0
+#define EXT_HEAPLOG_FREE	1
+#define EXT_DBG_RESUME		2
+#define EXT_EXTS_NUM		3
 
 #help_index "Processor"
 #define DFT_CACHE_LINE_WIDTH	128
@@ -614,19 +635,17 @@ class CSema
 #define SEMA_SYS_TIMER		2
 #define SEMA_SYS_DATE		3
 #define SEMA_DBG_MODE		4
-#define SEMA_SND		5
+//5 was SEMA_SND
 #define SEMA_HEAPLOG_ACTIVE	6
 #define SEMA_HEAPLOG_LOCK	7
-#define SEMA_REFRESH_IN_PROGRESS 8
-#define SEMA_FLUSH_VGA_IMAGE	9
+//8 was SEMA_REFRESH_IN_PROGRESS, 9 SEMA_FLUSH_VGA_IMAGE
 #define SEMA_SINGLE_USER	10
 #define SEMA_DSK_CACHE		11
 #define SEMA_FAR_CALL32		12
 #define SEMA_DEV_MEM		13
-#define SEMA_VGA		14
-#define SEMA_UPDATE_WIN_Z_BUF	15
+//14 was SEMA_VGA, 15 SEMA_UPDATE_WIN_Z_BUF
 #define SEMA_TT			16
-#define SEMA_MUTE		17
+//17 was SEMA_MUTE
 #define SEMA_JUST_PUMP_MSGS	18
 #define SEMA_TMBEAT		19
 #define SEMA_FIX		20
@@ -720,6 +739,10 @@ public class CHashTable
 #define HTG_ALL 		-1
 
 #define KERNEL_MODULE_NAME	"/Kernel/Kernel"
+
+//The Anokos release. $LK,"sys_os_version",A="MN:sys_os_version"$ is the same number as an F64.
+#define OS_RELEASE_NAME	"Starved Rock"
+#define OS_RELEASE	"1.0.0"
 
 class CDbgInfo
 {
@@ -1393,7 +1416,6 @@ public class CDoc //Linked Text File header
   I64	(*left_click_link)(CDoc *doc,CDocEntry *doc_e);
   I64	(*right_click_link)(CDoc *doc,CDocEntry *doc_e);
 
-  //See $LK,"::/Apps/Psalmody/JukeBox.TC"$
   U8	*user_put_data; //Passed to user_put_key() and user_put_s()
   Bool	(*user_put_key)(CDoc *doc,U8 *data,I64 ch,I64 sc);
   Bool	(*user_put_s)(CDoc *doc,U8 *data,U8 *st);
@@ -1468,29 +1490,6 @@ tries to do something.
 #define WIf_FOCUS_TASK_BORDER	24
 #define WIf_FOCUS_TASK_GRAB_SCROLL 25
 
-class CWinMgrTimingGlbls
-{
-  I64	last_total_jiffies,
-	last_idle_pt_hits[MP_PROCESSORS_NUM],
-	last_swap_cnter[MP_PROCESSORS_NUM];
-  F64	last_calc_idle_time,calc_idle_delta_time;
-  I64	calc_idle_cnt;
-};
-
-#define WINMGR_FPS	(30000.0/1001)
-#define WINMGR_PERIOD	(1001/30000.0)
-
-public class CWinMgrGlbls
-{
-  I64	updates;
-  F64	ode_time,
-	last_ode_time,
-	fps,		//You can read but not write this. You have no control.
-	ideal_refresh_tS,
-	last_refresh_tS;
-  CWinMgrTimingGlbls *t;
-  Bool	show_menu,grab_scroll,grab_scroll_closed;
-};
 
 #help_index "AutoComplete"
 #define ACf_INIT_IN_PROGRESS	0
@@ -2255,13 +2254,23 @@ class CUAsmGlbls
 };
 
 #help_index "Devices;PCI"
-class CPCIDev
-{
+#define PCI_BARS_NUM	6
+public class CPCIDev
+{//One PCI function, found by $LK,"PciInit",A="MN:PciInit"$(). List: dev.pci_head.
   CPCIDev *next,*last;
   U16	vendor,dev_id;
-  U8	bus,dev,fun,pad,
-	sub_code,base_code,pad[6],
+  U8	bus,dev,fun,hdr_type,
+	sub_code,base_code,prog_if,rev,
+	int_line,int_pin,	//IRQ line (0xFF none) and pin (1=INTA)
+	sec_bus,sub_bus,	//Bridges: buses behind it
+	cap_msi,cap_msix,cap_pcie,cap_pm, //Capability offsets, 0=none
 	*vendor_str,*dev_id_str;
+  U16	sub_vendor,sub_dev_id,cmd,status;
+  U8	bar_type[PCI_BARS_NUM],pad[2]; //$LK,"PCIBT_IO",A="MN:PCIBT_IO"$...
+  U64	bar[PCI_BARS_NUM],	//Physical address or port
+	bar_size[PCI_BARS_NUM];
+  CPCIDev *parent;	//Bridge it is behind, NULL on the root bus
+  U8	*hw_dev;	//Its $LK,"CHwDev",A="MN:CHwDev"$
 };
 
 #help_index "Devices;File/System;PCI"
@@ -2271,7 +2280,6 @@ public class CATARep
   I64	num,type,base0,base1,unit,irq;
 };
 
-//See $LK,"::/Doc/Credits.DD"$.
 #define ATA_NOP			0x00
 #define ATA_DEV_RST		0x08
 #define ATA_PACKET		0xA0
@@ -2303,7 +2311,7 @@ public class CATARep
 #define ATAR1_CTRL	2
 
 #help_index "File/FileNames"
-//TerryC sources are .TC/.TH. TempleOS .HC/.HH files are still accepted.
+//TerryC sources are .TC/.TH. Anokos .HC/.HH files are still accepted.
 #define FILEMASK_JIT	"*.TC*;*.TH*;*.HC*;*.HH*"
 #define FILEMASK_AOT	"*.TC*;*.TH*;*.HC*;*.HH*;*.PRJ*"
 #define FILEMASK_SRC	"*.TC*;*.TH*;*.HC*;*.HH*;*.IN*;*.PRJ*"
@@ -2522,7 +2530,7 @@ class CISOPriDesc
 #define MT_DVD		2
 
 #help_index "File/Low Level;File/Program Routines"
-//CDirEntry flags (Used by $LK,"FileMgr",A="MN:FileMgr"$())
+//CDirEntry flags
 #define CDIR_FILENAME_LEN	38 //Must include terminator zero
 public class CDirEntry
 {
@@ -2611,7 +2619,8 @@ public class CDirEntry
 #define BDT_ISO_FILE_READ	3
 #define BDT_ISO_FILE_WRITE	4
 #define BDT_ATAPI		5
-#define BDT_TYPES_NUM		6
+#define BDT_DRVR		6 //A driver in ::/Drivers reads and writes: USB, eMMC
+#define BDT_TYPES_NUM		7
 
 #define BDF_REMOVABLE		0x001
 #define BDF_INITIALIZED		0x002
@@ -2656,6 +2665,10 @@ public class CBlkDev
   CTask *owning_task;
   F64	last_time;
   U32	max_reads,max_writes;
+//$LK,"BDT_DRVR",A="MN:BDT_DRVR"$: the driver's functions. blk is from the start of the device.
+  U8	*drvr_data;
+  Bool	(*drvr_rblks)(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt);
+  Bool	(*drvr_wblks)(CBlkDev *bd,U8 *buf,I64 blk,I64 cnt);
 };
 
 //Drive locked_flags
@@ -2767,7 +2780,7 @@ public class CDirContext
 #define FF_CONTIGUOUS		16
 #define FF_USE_OLD_DATETIME	32
 
-public class CFile //See $LK,"::/Demo/Dsk/DataBase.TC"$.
+public class CFile //See Examples/Dsk/DataBase.TC.
 {
   I64	flags;
   CDirEntry de;
@@ -2891,33 +2904,8 @@ public class CDevGlbls
   CPCIDev pci_head;
 };
 
-#help_index "Graphics/Color;Graphics/Device Contexts"
-//Raster operations
-#define ROPB_EQU			0x00
-#define ROPB_XOR			0x01
-#define ROPB_COLLISION			0x02
-#define ROPB_MONO			0x03
-#define ROPBF_HALF_RANGE_COLOR		0x10
-#define ROPBF_TWO_SIDED			0x20
-#define ROPBF_DITHER			0x40
-#define ROPBF_PROBABILITY_DITHER	0x80
-
-#define ROP_EQU				(ROPB_EQU<<8)
-#define ROP_XOR				(ROPB_XOR<<8)
-#define ROP_COLLISION			(ROPB_COLLISION<<8)
-#define ROP_MONO			(ROPB_MONO<<8)
-
-//These are just for $LK,"ROPF_PROBABILITY_DITHER",A="MN:ROPF_PROBABILITY_DITHER"$
-//See $LK,"DCLighting",A="MN:DCLighting"$().
-#define ROPF_HALF_RANGE_COLOR		0x1000
-#define ROPF_TWO_SIDED			0x2000
-
-//These always go in the c1.rop of a CColorROPU32
-#define ROPF_DITHER			0x40000000
-#define ROPF_PROBABILITY_DITHER		0x80000000
-
-#help_index "Graphics/Color"
-#define TRANSPARENT		0xFF
+#help_index "DolDoc/Color"
+//Text colors, used for DolDoc color cmds and attributes.
 #define BLACK			0
 #define BLUE			1
 #define GREEN			2
@@ -2936,28 +2924,7 @@ public class CDevGlbls
 #define WHITE			15
 
 #define COLORS_NUM		16
-#define COLOR_INVALID		16
-#define COLOR_MONO		0xFF
 
-public U16 class CColorROPU16 //Don't use this, use CColorROPU32
-{
-  U8	color,rop;
-};
-public U32 class CColorROPU32
-{
-  CColorROPU16 c0,c1;
-};
-#define COLORROP_COLORS_MASK	0x00FF00FF
-#define COLORROP_NO_ROP0_MASK	0xFFFF00FF
-#define COLORROP_BITS		16
-public U32 class CBGR24
-{
-  U8	b,g,r,pad;
-};
-public I64 class CBGR48
-{
-  U16	b,g,r,pad;
-};
 
 #help_index "Keyboard Devices;Char/Input;StdIn"
 #define KBD_PORT	0x60
@@ -3024,93 +2991,7 @@ public class CMsStateGlbls
 	right_down_sent;//Private
 };
 
-public class CGridGlbls
-{
-  Bool	snap	format "$$CB,\"Snap Grid\"$$\n",
-	show	format "$$CB,\"Show Grid\"$$\n",
-	coord	format "$$CB,\"Show Coordinates\"$$\n";
-  U8	pad[5];
-  F64	x	format "$$DA-TRM,A=\"XSpacing:%6.3f\"$$\n",
-	y	format "$$DA-TRM,A=\"YSpacing:%6.3f\"$$\n",
-	z	format "$$DA-TRM,A=\"ZSpacing:%6.3f\"$$\n",
-	x_offset format "$$DA-TRM,A=\"XOffset:%6.3f\"$$\n",
-	y_offset format "$$DA-TRM,A=\"YOffset:%6.3f\"$$\n",
-	z_offset format "$$DA-TRM,A=\"ZOffset:%6.3f\"$$\n",
-	x_speed	format "$$DA-TRM,A=\"XSpeed:%6.3f\"$$\n",
-	y_speed	format "$$DA-TRM,A=\"YSpeed:%6.3f\"$$\n",
-	z_speed	format "$$DA-TRM,A=\"ZSpeed:%6.3f\"$$\n";
-};
 
-#help_index "Ctrls"
-#define CTRLT_GENERIC		0
-#define CTRLT_WIN_HSCROLL	1 //unique
-#define CTRLT_WIN_VSCROLL	2 //unique
-#define CTRLT_VIEWING_ANGLES	3 //unique
-
-#define CTRLF_SHOW		1
-#define CTRLF_BORDER		2
-#define CTRLF_CAPTURE_LEFT_MS	4
-#define CTRLF_CAPTURE_RIGHT_MS	8
-#define CTRLF_CLICKED		16
-
-#define WSSf_SET_TO_POS		0
-
-public class CWinScroll
-{
-  I64	min,pos,max;
-  U32	flags;
-  U8	color,pad[3];
-};
-
-public class CViewAngles
-{
-  I64	sx,sy,sz;
-  F64	ax,ay,az;
-  CColorROPU32 cx,cy,cz,cbd,cbg,cfg;
-};
-
-public class CCtrl
-{
-  CCtrl *next,*last;
-  CTask *win_task;
-  I64	type,flags;
-
-  //win pix coordinates
-  I64	left,right,top,bottom;
-
-  //scrn pix coordinates (derived)
-  I64	scrn_left,scrn_right,scrn_top,scrn_bottom;
-
-  U8	*state;
-
-  //called on resize
-  U0	(*update_derived_vals)(CCtrl *c);
-  U0	(*draw_it)(CDC *dc,CCtrl *c);
-
-  Bool	(*inside_ctrl)(CCtrl *c,I64 x,I64 y); //For nonbox shapes
-  U0	(*left_click)(CCtrl *c,I64 x,I64 y,Bool down);
-  U0	(*right_click)(CCtrl *c,I64 x,I64 y,Bool down);
-  U0	(*wheel_chg)(CCtrl *c,I64 delta);
-};
-
-#help_index "Menus"
-public class CMenuEntry
-{
-  CMenuEntry *next;
-  CMenuEntry *sub;
-  U8	name[32];
-  I64	msg_code,arg1,arg2;
-  Bool	checked,dir,pad[6];
-};
-
-public class CMenu
-{
-  CMenu *next;
-  CMenuEntry *sub;
-  CTask *task;
-  I64	flags;
-  U8	attr,pad[7];
-};
 
 #help_index "Task"
 class CBpt
@@ -3177,7 +3058,7 @@ class CJobCtrl
 };
 
 #help_index "Messages"
-//See $LK,"::/Demo/MsgLoop.TC"$
+//See Examples/MsgLoop.TC
 #define MSG_NULL		0
 #define MSG_CMD			1
 #define MSG_KEY_DOWN		2  //($LK,"ASCII",A="MN:CH_CTRLA"$,$LK,"scan code",A="FI:::/Doc/CharOverview.DD"$) Press <CTRL-SHIFT-L>
@@ -3200,31 +3081,20 @@ class CJobCtrl
 #define MSG_MS_R_D_DOWN_UP	-11 //Down & Up
 
 #help_index "Task/Settings"
-#define TSF_SAME_SONG	1
 public class CTaskSettings
-{
+{//See $LK,"SettingsPush",A="MN:SettingsPush"$().
   CTaskSettings *next;
   U8	*cur_dir;
   I64	left,right,top,bottom;
-  U0	(*draw_it)(CTask *task,CDC *dc);
   U0	(*task_end_cb)();
-  CTask *song_task,*animate_task;
   I64	scroll_x,scroll_y,scroll_z;
-  CBGR48 palette[COLORS_NUM];
   U32	win_inhibit;
-  U8	text_attr,title_src,
-	border_attr,border_src,
+  U8	text_attr,pad[3],
 	task_title[STR_LEN];
-  Bool	border,hide_cursor,highlight_cursor,scroll,autocomplete,pad[3];
 #assert !($$&7)
 };
 
 #help_index "Task"
-//CTask.border_src
-#define BDS_CONST		0
-#define BDS_CUR_DRV		1
-#define BDS_ED_FILENAME_DRV	2
-
 //CTask.title_src
 #define TTS_CONST		0
 #define TTS_LOCKED_CONST	1 //This is not strictly enforced
@@ -3240,7 +3110,7 @@ public class CTaskSettings
 #define TASKf_CMD_LINE_PMT	4
 #define TASKf_INPUT_FILTER_TASK	5
 #define TASKf_FILTER_INPUT	6
-#define TASKf_HAS_SONG		7
+//7 was TASKf_HAS_SONG
 #define TASKf_DISABLE_BPTS	8
 #define TASKf_AWAITING_MSG	9
 #define TASKf_BREAK_LOCKED	10
@@ -3251,12 +3121,9 @@ public class CTaskSettings
 #define TASKf_NONTIMER_RAND	14
 
 //CTask.display_flags
-#define DISPLAYf_SHOW			0
+//0 was DISPLAYf_SHOW, 3-5 were window manager flags.
 #define DISPLAYf_NOT_RAW		1
 #define DISPLAYf_SILENT			2
-#define DISPLAYf_NO_BORDER		3
-#define DISPLAYf_WIN_ON_TOP		4
-#define DISPLAYf_CHILDREN_NOT_ON_TOP	5
 
 #define TASK_SIGNATURE_VAL		'TskS'
 #define TASK_NAME_LEN			32
@@ -3285,8 +3152,8 @@ public class CTask //The Fs segment reg points to current CTask.
 
   CHeapCtrl *code_heap,*data_heap;
 
-  CDoc	*put_doc,*display_doc, //When double buffering, these two differ.
-	*border_doc;
+  CDoc	*put_doc; //StdOut document, if the task has one
+//Text area, in chars.  DolDoc lays documents out to this width.
   I64	win_left,win_right,win_top,win_bottom;
 
   CDrv	*cur_dv;
@@ -3300,8 +3167,6 @@ public class CTask //The Fs segment reg points to current CTask.
 
   //These are derived from left,top,right,bottom
   I64	win_width,win_height,
-	pix_left,pix_right,pix_width, //These are in pixs, not characters
-	pix_top,pix_bottom,pix_height,
 	scroll_x,scroll_y,scroll_z;
 
   //These must be in this order
@@ -3312,15 +3177,9 @@ public class CTask //The Fs segment reg points to current CTask.
   CFPU	*fpu_mmx;
   I64	swap_cnter;
 
-  U0	(*draw_it)(CTask *task,CDC *dc);
-
   U8	task_title[STR_LEN],
 	task_name[TASK_NAME_LEN],
-	wallpaper_data[STR_LEN],
-
-	title_src,border_src,
-	text_attr,border_attr;
-  U16	win_z_num,pad;
+	title_src,text_attr,pad[6];
 
   CTaskStk *stk;
 
@@ -3335,8 +3194,6 @@ public class CTask //The Fs segment reg points to current CTask.
   I64	answer;
   F64	answer_time;
   CBpt	*bpt_lst;
-  CCtrl	*next_ctrl,*last_ctrl;
-  CMenu	*cur_menu;
   CTaskSettings *next_settings;
   CMathODE *next_ode,*last_ode;
   F64	last_ode_time;
@@ -3347,13 +3204,11 @@ public class CTask //The Fs segment reg points to current CTask.
   CHashFun *last_fun;
 
   U0	(*task_end_cb)();
-  CTask *song_task,*animate_task;
   I64	rand_seed,
 	task_num,
 	fault_num,fault_err_code;
   CTask *popup_task,
 	*dbg_task;
-  CWinScroll horz_scroll,vert_scroll;
 
   I64	user_data;
 #assert !($$&7)
@@ -3503,7 +3358,7 @@ public class CSysFixedArea
 #define SCF_NO_SHIFT	(1<<SCf_NO_SHIFT)
 #define SCF_KEY_DESC	(1<<SCf_KEY_DESC)
 
-//TempleOS places a 1 in bit 7 for
+//Anokos places a 1 in bit 7 for
 //keys with an E0 prefix.
 //See $LK,"::/Doc/CharOverview.DD"$ and $LK,"KbdHndlr",A="MN:KbdHndlr"$().
 #define SC_ESC		0x01
@@ -3552,12 +3407,10 @@ public class CSysFixedArea
 
 public class CTextGlbls
 {
-  I64	raw_col,raw_flags;
-  U8	*raw_scrn_image;
-  I64	rows,cols;		//Use TEXT_ROWS,TEXT_COLS
+  I64	raw_col,raw_flags;	//Raw console cursor (cell num) and flags
+  I64	rows,cols;		//Raw console grid: framebuffer or VGA text
   U64	*font,*aux_font;
-  U8	*vga_alias,*vga_text_alias;
-  U8	border_chars[16];
+  U8	*vga_text_alias;	//80x25 VGA text mode memory
 };
 
 #help_index "Graphics/VBE"
@@ -3569,13 +3422,7 @@ public class CTextGlbls
 #define VBE_DFT_MAX_WIDTH	1920	//Used when the monitor has no EDID
 #define VBE_DFT_MAX_HEIGHT	1080
 
-class CVbeBootInfo
-{//Filled-in by real-mode boot code. See $LK,"SYS_VBE_INFO",A="FF:::/Kernel/KStart16.TC,SYS_VBE_INFO"$.
-  U16	mode,width,height,pitch,bpp,
-	pref_width,pref_height,pad;
-  U32	fb;
-  U32	pad2;
-};
+//$LK,"CVbeBootInfo",A="MN:CVbeBootInfo"$ is with $LK,"CKernel",A="MN:CKernel"$.
 
 public class CVbeGlbls
 {//Anokos framebuffer console state.
@@ -3583,8 +3430,7 @@ public class CVbeGlbls
   I64	fb_phys,width,height,pitch,bpp,mode,
 	pref_width,pref_height,	//From monitor EDID, zero if unknown
 	scale,			//Font scale factor
-	cols,rows,		//Text grid in chars
-	raw_col;		//Raw (debug/boot) output position
+	cols,rows;		//Text grid in chars (also text.cols,rows)
   U32	fg,bg;			//Raw output colors, 0xRRGGBB
 };
 
@@ -3592,115 +3438,10 @@ public class CVbeGlbls
 #define FONT_WIDTH	8
 #define FONT_HEIGHT	8
 
-#help_index "Graphics"
-#define GR_WIDTH	640
-#define GR_HEIGHT	480
-
-//z-vals less than zero are in front of scrn and not drawn.
-//we want to shift all Z-vals into a drawable range.
-//GR_Z_ALL is set to half of the Z-range which is an I32.
-#define GR_Z_ALL	(I32_MAX/2)
-
-#help_index "Graphics/Device Contexts"
-//Low 8 bits reserved for flags that go into saved bitmaps
-#define DCF_COMPRESSED		1
-#define DCF_PALETTE		2
-#define DCF_NO_TRANSPARENTS	4 //Can be used to optimized $LK,"GrBlot",A="MN:GrBlot"$().
-
-#define DCF_TRANSFORMATION	0x100
-
-//See $LK,"DCSymmetrySet",A="MN:DCSymmetrySet"$() or $LK,"DCSymmetry3Set",A="MN:DCSymmetry3Set"$()
-#define DCF_SYMMETRY		0x200
-
-//Must be used with DCF_SYMMETRY set also.
-#define DCF_JUST_MIRROR		0x400
-
-#define DCF_LOCATE_NEAREST	0x800
-#define DCF_DONT_DRAW		0x1000
-#define DCF_ALIAS		0x2000
-#define DCF_SCRN_BITMAP		0x4000
-#define DCF_FILL_NOT_COLOR	0x8000
-#define DCF_RECORD_EXTENTS	0x10000
-#define DCF_ON_TOP		0x20000
-
-//$LK,"DCSave",A="MN:DCSave"$() flags.
-#define DCSF_COMPRESSED		1
-#define DCSF_PALETTE_GET	2
-
-#define DCS_SIGNATURE_VAL	'DvCS'
-
-class CGrSym
-{
-  I32	sx,sy,sz,pad;
-//Normal of symmetry plane
-  I64	snx,sny,snz;
-};
-
-public class CDC
-{
-  U0	start;
-  CDate cdt;
-  I32	x0,y0,
-	width,width_internal,
-	height,
-	flags;
-  U0	end;
-  CBGR48 palette[COLORS_NUM];
-
-  //public (Change directly)
-  CColorROPU32 color,
-	bkcolor, //Set for use with $LK,"ROP_COLLISION",A="MN:ROP_COLLISION"$
-	color2; //Internally used for $LK,"GrFloodFill",A="MN:GrFloodFill"$()
-  CD3I32 ls; //Light source (should be normalized to 65536).
-
-  //dither_probability_u16 is basically a U16.
-  //It is activated by $LK,"ROPF_PROBABILITY_DITHER",A="MN:ROPF_PROBABILITY_DITHER"$.
-  //0x0000 =100% color.c0
-  //0x8000 =50%  color.c0   50% color.c1
-  //0x10000=100% color.c1
-  //See $LK,"::/Demo/Graphics/SunMoon.TC"$ and	$LK,"::/Demo/Graphics/Shading.TC"$.
-  U64 dither_probability_u16;
-
-  CDC *brush;
-
-  //Set with $LK,"DCMat4x4Set",A="MN:DCMat4x4Set"$().  $LK,"Free",A="MN:Free"$() before setting.
-  I64	*r, //rotation matrix of quads decimal in lo
-	r_norm; //shifted 32 bits.  Used for scaling thick
-
-  //public (Change directly)
-  I32	x,y,z,
-	thick;
-
-  //Can be changed from the default $LK,"DCTransform",A="MN:DCTransform"$()
-  U0	(*transform)(CDC *dc,I64 *x,I64 *y,I64 *z);
-
-  //Can be changed from the default $LK,"DCLighting",A="MN:DCLighting"$()
-  U0	(*lighting)(CDC *dc,CD3I32 *p1,CD3I32 *p2,
-	CD3I32 *p3,CColorROPU32 color);
-
-  //Set by $LK,"DCSymmetrySet",A="MN:DCSymmetrySet"$() or $LK,"DCSymmetry3Set",A="MN:DCSymmetry3Set"$()
-  CGrSym sym;
-
-  I32	cur_x,cur_y,cur_z,pad;
-  I64	collision_cnt;
-
-  I64	nearest_dist,
-	min_x,max_x,min_y,max_y; //Set by $LK,"DCF_RECORD_EXTENTS",A="MN:DCF_RECORD_EXTENTS"$ (scrn coordinates)
-
-  U32	dc_signature,pad;
-  CTask	*mem_task,*win_task;
-  CDC	*alias;
-  U8	*body;
-
-  //Set by $LK,"DCDepthBufAlloc",A="MN:DCDepthBufAlloc"$()
-  I32	*depth_buf;
-  I64	db_z; //private
-#assert !($$&7)
-};
 
 #help_index "Devices"
 //VGA Memory
-#define VGAM_GRAPHICS	0xA0000
+#define VGAM_GRAPHICS	0xA0000 //Also the end of low RAM, see ChkPtr()
 #define VGAM_TEXT	0xB8000
 
 //VGA I/O ports
@@ -3717,9 +3458,6 @@ public class CDC
 #define VGAP_CRTC_INDEX		0x03D4
 #define VGAP_CRTC_DATA		0x03D5
 #define VGAP_INPUT_STAT		0x03DA
-
-//VGA Registers
-#define VGAR_MAP_MASK		0x02
 
 #help_index "Compression/Piece by Piece"
 #define ARC_BITS_MAX	12
@@ -3810,31 +3548,6 @@ class CKeyDevGlbls
 	*hndlr;
 };
 
-#help_index "Snd"
-#help_index "ScrnCast;Snd/AU Files"
-public class CAUData
-{//Fmt of AU files
-  CDate	cdt;
-  I8	ona;
-};
-
-class CSndData
-{//Fmt recorded in mem
-  CSndData *next,*last;
-  F64	tS;
-  I8	ona;
-};
-
-public class CScrnCastGlbls
-{
-  CSndData snd_head;
-  CDate	t0_now;
-  F64	t0_tS;
-  U8	*print_fmt;
-  CDC	*dc,*dc2_alias;
-  Bool	record,just_audio;
-  I8	ona;
-};
 
 #help_index "Debugging/FunSeg"
 #define FUN_SEG_CACHE_SIZE	256
@@ -3882,18 +3595,18 @@ public class CDbgGlbls
 #define BOOT_SRC_HARDDRV	3
 #define BOOT_SRC_DVD		4
 
+//Anokos: a boot loader that reads the system files into a RAM disk
+//(USB, SATA or eMMC disks and UEFI, which Anokos has no drivers for yet)
+//puts it at or above this address. KMain mounts it as this drive.
+#define BOOT_RAMDSK_MIN_ADDR	0x1000000
+#define BOOT_RAMDSK_DRV_LET	'A'
+
 // $LK,"In",A="MN:In"$("") StdIn for call to $LK,"BootHDIns",A="MN:BootHDIns"$().
 #define STD_DISTRO_DVD_CFG	"TB\nScale2Mem(2048,0x40000)\nT\n\n\n\n"
 
 #help_index "Registry"
 //Registry sys_msg_flags. $LK,"RegOneTimePopUp",A="MN:RegOneTimePopUp"$()
-#define ARf_FLOODFILL			0
-#define ARf_CSPRITE_INS_CLIP		1
-#define ARf_PLANAR_SYMMETRY		2
-#define ARf_PSALMODY_JUKEBOX		3
-#define ARf_MESH_ED			4
-#define ARf_CSPRITE_PTS_RECTANGLES	5
-#define ARf_MANAGE_SLIDER		6
+//(The TempleOS flags were all for graphics tools, removed in Anokos.)
 
 #help_index "Misc/Progress Bars"
 #define PROGRESS_BARS_NUM	4

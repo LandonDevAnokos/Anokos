@@ -1,6 +1,10 @@
 # How Anokos is put together
 
-Anokos is a small, single-user operating system descended from TempleOS. This page is the map:
+Anokos is a small, single-user operating system descended from TempleOS. The current release is
+Starved Rock 1.0.0: the banner and `Ver;` print `Anokos Starved Rock 1.0.0`, from
+`OS_RELEASE_NAME` and `OS_RELEASE` in
+[KernelA.TH](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KernelA.TH)
+(`sys_os_version` holds the same number as an F64, 1.000). This page is the map:
 the big design decisions, the layers the system is built from, and where each part lives in
 `src/`. The other pages go into each part in detail.
 
@@ -10,8 +14,11 @@ Everything runs in one address space, at the highest privilege level, with memor
 mapped (a virtual address is the physical address). There are no processes, no user mode and no
 system calls: a "task" is a thread with its own stack, heap and symbol table, and any code can call
 any kernel function directly. Almost all of the system is written in TerryC (the language TempleOS
-called HolyC) and compiled by the system's own compiler. Only the kernel and the compiler are
-compiled ahead of time; everything else is compiled just-in-time when the system boots.
+called HolyC) and compiled by the system's own compiler. Only the kernel, the compiler and the
+boot loaders are compiled ahead of time; everything else is compiled just-in-time when the system
+boots. The same compiler also exists as terryc, a Python port in
+[tools/terryc](https://github.com/LandonDevAnokos/Anokos/blob/main/tools/terryc/README.md) that
+builds Anokos on Windows, Linux or macOS without a virtual machine and produces the same bytes.
 
 This trades protection for simplicity. A bug can overwrite anything, but there is very little
 machinery between a program and the hardware, and the whole system fits in one person's head.
@@ -22,35 +29,49 @@ machinery between a program and the hardware, and the whole system fits in one p
   +--------------------------------------------------------------+
   |  Home (~/)       start-up files: HomeSys, HomeKeyPlugIns     |  JIT at boot
   +--------------------------------------------------------------+
-  |  Anokos layer    src/Anokos: DolDoc, windows, graphics,      |  JIT at boot
-  |  ("Adam")        file manager, the Anokos terminal ...       |  (StartOS.TC)
+  |  Anokos layer    src/Anokos: DolDoc, the Anokos terminal,    |  JIT at boot
+  |  ("Adam")        the desktop, utilities, debugger tools ...  |  (StartOS.TC)
   +--------------------------------------------------------------+
   |  Compiler        src/Compiler -> Compiler.BIN                |  AOT, loaded by
   |                  lexer, parser, optimizer, x86-64/ARM64 code |  the kernel
   +--------------------------------------------------------------+
-  |  Kernel          src/Kernel -> Kernel.BIN.C                  |  AOT, loaded by
-  |                  boot, memory, tasks, interrupts, drives ... |  the boot loader
+  |  Kernel          src/Kernel + src/Drivers -> Kernel.BIN.C    |  AOT, loaded by
+  |                  boot, memory, tasks, interrupts, drivers... |  the boot loader
   +--------------------------------------------------------------+
-  |  Hardware        x86-64 PC (BIOS), or ARM64: QEMU virt, Pi   |
+  |  Boot loaders    src/Boot: BIOS disk/USB, UEFI; CDs with     |  AOT, run by
+  |                  BIOS: src/Anokos/Opt/Boot/BootDVD           |  the firmware
+  +--------------------------------------------------------------+
+  |  Hardware        x86-64 PC (BIOS or UEFI), or ARM64: QEMU    |
+  |                  virt, Raspberry Pi                          |
   +--------------------------------------------------------------+
 ```
 
-- **Kernel** (`src/Kernel`). Boot code, memory, tasks and the scheduler, interrupts, keyboard and
-  mouse, the text/framebuffer console, block devices and file systems, hash tables (symbol
-  tables), the binary loader and a small debugger. It's compiled to `Kernel.BIN.C`, which the boot
+- **Kernel** (`src/Kernel`). Boot code, memory, tasks and the scheduler, interrupts, the key and
+  message layer, block devices, drives and the file API, hash tables (symbol tables), the binary
+  loader and a small debugger.
+- **Drivers** (`src/Drivers`), compiled into the kernel: disks and CD/DVD, RedSea and FAT32,
+  keyboard and mouse, PCI/PCIe, xHCI USB (keyboards, mice, drives), SDHCI eMMC and SD cards, I2C
+  touchpads, the raw console (framebuffer or VGA text mode), timers, power off and reboot, the
+  ARM64 board drivers, ACPI (with an AML namespace reader) and SMBIOS, the driver model that
+  matches drivers to the devices found at boot, and machine profiles such as the Dell Chromebook
+  3180. See [Drivers](drivers.md). It's compiled to `Kernel.BIN.C`, which the boot
   loader puts in memory. See [Booting](boot.md).
 - **Compiler** (`src/Compiler`). The TerryC compiler and assembler. The kernel loads
   `Compiler.BIN` during boot, after which source code can be compiled and run. See
   [The compiler](compiler.md).
 - **Anokos layer** (`src/Anokos`, called "Adam" in TempleOS). Everything else a user sees:
-  DolDoc (the document format used for text, help and source files), the window manager,
-  graphics, menus, the file manager, autocomplete, and the Anokos terminal. `src/StartOS.TC` runs
+  DolDoc (the document format used for text, help and source files), file and disk utilities,
+  the registry, autocomplete word lists, debugger reports, the Anokos terminal and the desktop
+  (`src/Anokos/Gfx`, `Wnd`, `Desktop`; started with `Desktop;`, see [The desktop](desktop.md)).
+  TempleOS's graphics library, window manager, editor and sound engine were removed in Starved
+  Rock 1.0.0. There is no sound and no text editor yet. `src/StartOS.TC` runs
   at boot in the Adam task and compiles this layer from source with `#include
   "/Anokos/MakeAnokos"`.
 - **Home** (`~` in paths, `/Home` on the boot drive). Start-up files included by
   `src/MakeHome.TC`: localization, key plug-ins, wrappers and `HomeSys`. A copy in `/Home`
   overrides the default in the root directory (`src/HomeSys.TC` and friends).
-- **Apps and demos** (`src/Apps`, `src/Demo`). Compiled when you run them.
+- **Apps** (`src/Apps`). Compiled when you run them. Programming examples that used to ship as
+  `/Demo` are now in the repository's `Examples/` folder and aren't part of the OS.
 
 ## Tasks, Adam and the symbol tables
 
@@ -75,14 +96,13 @@ safe to use; for example, output goes to the raw console until a document system
 | Flag | Set when |
 | --- | --- |
 | `RLf_16MEG_ADAM_HEAP_CTRL` | Adam's heap works (very early) |
-| `RLf_VBE` | a VBE framebuffer was set up (the Anokos terminal needs it) |
+| `RLf_VBE` | a VBE framebuffer was set up (without it the screen is in 80x25 VGA text mode) |
 | `RLf_RAW` | the raw console can print |
 | `RLf_INTERRUPTS` | interrupts are on |
 | `RLf_BLKDEV` | drives are mounted |
 | `RLf_MP` | the other CPU cores are running |
 | `RLf_COMPILER` | the compiler is loaded |
 | `RLf_DOC` | DolDoc is loaded (from `MakeAnokos`) |
-| `RLf_WINMGR` | the window manager runs (only without a framebuffer) |
 | `RLf_REGISTRY` | the registry is read |
 | `RLf_HOME` | Home files are next |
 | `RLf_ADAM_SERVER` | boot is finished; Adam serves jobs |
@@ -94,6 +114,7 @@ The full list is in `src/Kernel/KernelA.TH` (search for `RLf_`).
 | Path | What |
 | --- | --- |
 | `src/0000Boot/0000Kernel.BIN.C` | the compiled kernel the boot loader loads |
+| `src/Boot/` | the BIOS disk loader (`BootDisk`) and the UEFI loader (`BootEFI`), see [Booting](boot.md) |
 | `src/Kernel/Kernel.PRJ` | the x86-64 kernel's file list, in compile order |
 | `src/Kernel/KernelArm64.PRJ` | the ARM64 kernel's file list (same files plus `Arm64/`) |
 | `src/Kernel/KernelA.TH`, `KernelB.TH`, `KernelC.TH` | kernel headers: classes, constants, declarations |
@@ -102,15 +123,19 @@ The full list is in `src/Kernel/KernelA.TH` (search for `RLf_`).
 | `src/Kernel/Sched.TC`, `KTask.TC`, `Job.TC`, `MultiProc.TC` | tasks, scheduling, jobs, cores |
 | `src/Kernel/KInts.TC` | interrupts and the timer, see [Interrupts](interrupts.md) |
 | `src/Kernel/KExcept.TC`, `KDbg.TC` | try/catch and the debugger, see [Exceptions](exceptions.md) |
-| `src/Kernel/KeyDev.TC`, `Display.TC`, `SerialDev/` | output and input, see [Input and output](io.md) |
-| `src/Kernel/BlkDev/` | drives, RedSea and FAT32, see [File systems](filesystem.md) |
+| `src/Kernel/KeyDev.TC`, `SerialDev/` | output and input, see [Input and output](io.md) |
+| `src/Kernel/BlkDev/` | block devices, drives and the file API, see [File systems](filesystem.md) |
+| `src/Drivers/` | every driver, PCI, ACPI, SMBIOS, the driver model, machine profiles, see [Drivers](drivers.md) |
+| `src/Drivers/Arm64/` | the ARM64 board drivers (UART, interrupt controllers, framebuffer, clock) |
 | `src/Kernel/KHashA.TC`, `KHashB.TC`, `KLoad.TC` | symbol tables and the loader |
 | `src/Kernel/Arm64/` | ARM64 versions of the x86-specific parts, see [ARM64](arm64.md) |
 | `src/Compiler/` | the compiler, see [The compiler](compiler.md) |
 | `src/Anokos/` | the Anokos layer; `Term.TC` is [the terminal](terminal.md) |
+| `src/Anokos/Gfx/`, `Wnd/`, `Desktop/` | 2D graphics, windows and [the desktop](desktop.md) |
 | `src/StartOS.TC` | runs at boot after the kernel |
-| `src/Doc/` | the original TempleOS documentation, in DolDoc |
+| `src/Doc/` | the help documents, in DolDoc (inherited from TempleOS, updated for Anokos) |
 | `tools/` | host-side build tools (Python), see [Building](build.md) |
+| `tools/terryc/` | terryc, the TerryC compiler in Python |
 
 ## Things that surprise newcomers
 
@@ -119,7 +144,7 @@ The full list is in `src/Kernel/KernelA.TH` (search for `RLf_`).
 - **Source is the interface.** Programs are kept as source and compiled when run; the command line
   is the compiler (on x86-64, every line you type is TerryC).
 - **Files are documents.** Source files are DolDoc: a literal `$` is written `$$`, and some files
-  carry binary sprite data after the text. See [The TerryC language](language.md).
+  carry binary sprite data after the text (kept as data; Anokos doesn't draw sprites). See [The TerryC language](language.md).
 - **Mostly cooperative.** Tasks give up the CPU by calling `Yield`, `Sleep` or a blocking
   function. See [Tasks and scheduling](tasks.md) for exactly when the timer switches tasks.
 - **Two architectures, one tree.** The ARM64 port converts the same kernel source. x86-only parts

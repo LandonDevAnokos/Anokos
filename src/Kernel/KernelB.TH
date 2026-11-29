@@ -39,6 +39,12 @@ _extern SYS_BOOT_BLK U32 sys_boot_blk;
 _extern SYS_BOOT_PATCH_TABLE_BASE U32 sys_boot_patch_table_base;
 _extern SYS_BOOT_SRC U32 sys_boot_src;
 _extern SYS_RUN_LEVEL U32 sys_run_level;
+//Anokos: what the boot loader found. See $LK,"CKernel",A="MN:CKernel"$.
+public _extern SYS_BOOT_FIRMWARE U32 sys_boot_firmware; //BOOT_FW_BIOS or BOOT_FW_UEFI
+public _extern SYS_BOOT_RAMDSK_BASE U8 *sys_boot_ramdsk_base; //System RAM disk, or 0
+public _extern SYS_BOOT_RAMDSK_SIZE I64 sys_boot_ramdsk_size;
+_extern SYS_BOOT_ACPI_RSDP U8 *sys_boot_acpi_rsdp; //From UEFI. KMain hands it to sys_acpi_rsdp
+_extern SYS_BOOT_SMBIOS U8 *sys_boot_smbios; //From UEFI. KMain hands it to sys_smbios_ep
 
 #help_index "Call"
 public _extern _CALL I64 Call(U8 *machine_code); //Call addr with no args.
@@ -251,7 +257,7 @@ public _extern SYS_PCI_BUSES U16 sys_pci_busses; //Number of PCI buses.
 public _extern SYS_VBE_INFO CVbeBootInfo sys_vbe_info; //Anokos: set by real-mode boot
 
 #help_index "Processor"
-public _intern IC_CARRY I64 Carry(); //See $LK,"::/Demo/Carry.TC"$
+public _intern IC_CARRY I64 Carry(); //See Examples/Carry.TC
 public _intern IC_GET_RAX I64 GetRAX(); //Get RAX register value.
 public _intern IC_GET_RBP U8 *GetRBP(); //Get RBP register value.
 public _intern IC_GET_RFLAGS I64 GetRFlags(); //Get RFlags register value.

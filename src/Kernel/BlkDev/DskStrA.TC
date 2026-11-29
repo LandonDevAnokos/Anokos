@@ -298,7 +298,7 @@ returns default.
 ("/Kernel/KHashA.TC.Z",NULL,NULL)	returns "D:/Kernel"
 ("/Kernel",NULL,"PRJ.Z")		returns "D:/Kernel/Kernel.PRJ.Z"
 ("/Kernel/BlkDev",NULL,"PRJ.Z")		returns "D:/Kernel/Kernel.PRJ.Z"
-("/Apps/Psalmody","Load","TC.Z")	returns "D:/Apps/Psalmody/Load.TC.Z"
+("/Anokos/Desktop","Desktop","TC.Z")	returns "D:/Anokos/Desktop/Desktop.TC.Z"
 */
   U8 *st=DirNameAbs(dirname),*st2,*st3,*res,*dft=NULL,*ext;
   if (_extension && *_extension) {

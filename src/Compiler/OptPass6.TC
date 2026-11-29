@@ -156,7 +156,7 @@ U0 OptPass6(CCmpCtrl *cc)
 	}
       }
       if (tmpi->ic_flags & ICF_PUSH_RES)
-	tmpi->res.type==MDF_STK+tmpi->res.type.raw_type;
+	tmpi->res.type=MDF_STK+tmpi->res.type.raw_type;
       if (old_tmpil2!=tmpil2) {
 	if (tmpil2->ic_code>IC_NOP2)
 	  OptPass6Lag(cc,ps,tmpil2,&stk_ptr,reg_stk_size,&clobbered_reg_mask);

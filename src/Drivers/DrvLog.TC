@@ -1,0 +1,38 @@
+//Driver log (x86). New drivers report progress and failures with
+//$LK,"DrvrLog",A="MN:DrvrLog"$(). It goes to COM1 when drvr_log_ser is TRUE, which is how a
+//driver that hangs a machine can still be followed (a serial cable, or a
+//VM's serial port in a file). Set it with DrvrLogSer(ON) or in the kernel.
+
+#help_index "Drivers"
+
+public Bool drvr_log_ser=FALSE;
+
+U0 DrvrLogPutC(U8 ch)
+{
+  I64 i;
+  for (i=0;i<100000 && !(InU8(0x3FD)&0x20);i++)
+    PortNop;
+  OutU8(0x3F8,ch);
+}
+
+public U0 DrvrLog(U8 *fmt,...)
+{//Print to COM1 if drvr_log_ser is on. Polls the UART, no interrupts.
+  U8 *buf,*p;
+  if (!drvr_log_ser)
+    return;
+  buf=StrPrintJoin(NULL,fmt,argc,argv);
+  for (p=buf;*p;p++) {
+    if (*p=='\n')
+      DrvrLogPutC('\r');
+    DrvrLogPutC(*p);
+  }
+  Free(buf);
+}
+
+public Bool DrvrLogSer(Bool val=ON)
+{//Send the driver log to COM1 (115200 is not set; the port keeps the
+//firmware's speed, a VM doesn't care).
+  Bool old=drvr_log_ser;
+  drvr_log_ser=val;
+  return old;
+}

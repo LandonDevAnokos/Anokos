@@ -11,7 +11,7 @@ U32 char_bmp_filename[8]=
 
 public class CDirEntry //64-byte fixed-size
 {
-  U16 attr;	//See $LK,"RS_ATTR_DIR",A="MN:RS_ATTR_DIR"$.  I would like to change these.
+  U16 attr;	//See $LK,"RS_ATTR_DIR",A="MN:RS_ATTR_DIR"$.
   U8 name[CDIR_FILENAME_LEN]; //See $LK,"char_bmp_filename",A="MN:char_bmp_filename"$, $LK,"FileNameChk",A="MN:FileNameChk"$
   I64 clus; (blk) //One sector per clus.
   I64 size;	//In bytes
@@ -31,7 +31,7 @@ public class CRedSeaBoot //RedSea is type FAT32 in partition table to fool BIOS.
   U16 signature2;	//0xAA55
 };
 $HL,0$
-See $LK,"::/Kernel/BlkDev/FileSysRedSea.TC"$ and $LK,"::/Anokos/Opt/Boot/DskISORedSea.TC"$.
+See $LK,"::/Drivers/FileSys/FileSysRedSea.TC"$ and $LK,"::/Anokos/Opt/Boot/DskISORedSea.TC"$.
 
 Files with names ending in .Z are compressed.  See $LK,"::/Kernel/Compress.TC"$.
 

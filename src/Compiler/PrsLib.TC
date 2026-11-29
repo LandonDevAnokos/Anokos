@@ -168,7 +168,7 @@ I64 COCFloatConstFind(CCmpCtrl *cc,F64 d)
   while (cm!=&cc->coc.coc_next_misc) {
     if (cm->type==CMT_FLOAT_CONSTS) {
       for (i=0;i<cm->num_consts;i++)
-	if (cm->float_consts[i]==d)
+	if (cm->float_consts[i](I64)==d(I64)) //Same bits: -0.0 isn't 0.0
 	  return cm->addr+i*sizeof(F64);
       if (cm->num_consts<CM_CONSTS_NUM)  {
 	cm->float_consts[cm->num_consts++]=d;
@@ -287,7 +287,7 @@ U8 *COCCompile(CCmpCtrl *cc,I64 *_code_size,CDbgInfo **_dbg,I64 *_type,
     COCHeaderPut(cc,7,FALSE);
     A64Pass(cc,reg_offsets,NULL,NULL);	//Places labels
     code_size=A64Pass(cc,reg_offsets,NULL,NULL);
-    res=MAlloc(code_size);
+    res=CAlloc((code_size+7)&~7); //Copied into the module in U64s.
     COCHeaderPut(cc,10,FALSE);
     if (A64Pass(cc,reg_offsets,res,_dbg)!=code_size)
       LexExcept(cc,"ARM64 code size changed between passes at ");
@@ -314,7 +314,7 @@ U8 *COCCompile(CCmpCtrl *cc,I64 *_code_size,CDbgInfo **_dbg,I64 *_type,
   } while (code_size<last_code_size);
 
   if (cc->flags&CCF_AOT_COMPILE)
-    res=MAlloc(code_size);
+    res=CAlloc((code_size+7)&~7); //Copied into the module in U64s.
   else {
     res=MAlloc(code_size,Fs->code_heap);
     if (cc->htc.fun)

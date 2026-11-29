@@ -8,7 +8,7 @@ CTSS *TSSNew(I64)
 asm {
 	ALIGN	16,OC_NOP
 USE16
-//See $LK,"TempleOS MultiCore",A="FI:::/Doc/MultiCore.DD"$.
+//See $LK,"Anokos MultiCore",A="FI:::/Doc/MultiCore.DD"$.
 
 //This code gets copied to $LK,"MP_VECT_ADDR",A="MN:MP_VECT_ADDR"$.
 //See $LK,"MemCpy(MP_VECT_ADDR",A="FF:::/Kernel/MultiProc.TC,MemCpy(mp:2"$.
@@ -76,7 +76,7 @@ USE64
 }
 
 U0 TSSBusy(I64 tr,Bool val=OFF)
-{//See $LK,"::/Demo/Lectures/Ring3.TC"$.
+{//See Examples/Lectures/Ring3.TC.
   LBEqu((&sys_gdt)(U8 *)+tr+4,9,val);
 }
 
@@ -260,7 +260,7 @@ CJob *JobQue(I64 (*fp_addr)(U8 *data),U8 *data=NULL,
        I64 job_code=JOBT_CALL,U8 *aux_str=NULL,I64 aux1=0,I64 aux2=0)
 {//Queue multicore jobs, handled by Seth tasks.
 //Set flags to zero if you wish to get the res.
-  //See $LK,"::/Demo/MultiCore/Lock.TC"$
+  //See Examples/MultiCore/Lock.TC
   CJobCtrl *ctrl;
   CJob *tmpc;
   CTask *seth;

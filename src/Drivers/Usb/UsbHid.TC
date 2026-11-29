@@ -1,0 +1,141 @@
+//USB HID: keyboards (boot protocol) and pointers. A keyboard's keys go to
+//the PS/2 keyboard path as set 1 scan codes, so typing works the same.
+//Mice, tablets and touchpads use the report protocol, read with the
+//report descriptor parser in $LK,"Hid",A="FI:::/Drivers/Input/Hid.TC"$; a mouse whose descriptor
+//can't be used falls back to the boot protocol. The USB task polls them.
+
+#help_index "Drivers/USB"
+
+#define UHK_KBD		1
+#define UHK_PTR		2	//Report protocol pointer
+#define UHK_BOOT_MS	3	//Boot protocol mouse
+
+class CUsbHid
+{
+  CUsbDev *ud;
+  CUsbIf *ifc;
+  CUsbEp *ep;
+  I64	kind,leds,errs,reports;
+  CHidKbd kbd;
+  CHidPtr ptr;
+};
+
+CUsbEp *UsbIfEpIn(CUsbDev *ud,CUsbIf *ifc,I64 attr)
+{//The interface's first IN endpoint of this type.
+  I64 i;
+  CUsbEp *ep;
+  for (i=2;i<32;i++)
+    if ((ep=ud->dci_ep[i]) && ep->addr&0x80 && ep->attr==attr &&
+	  ep->if_num==ifc->num)
+      return ep;
+  return NULL;
+}
+
+Bool UsbHidAttach(CUsbDev *ud,CUsbIf *ifc)
+{//After SET_CONFIGURATION. FALSE: not a device we can use.
+  CUsbHid *h=ACAlloc(sizeof(CUsbHid));
+  U8 *rd;
+  I64 n,rd_len;
+  h->ud=ud;
+  h->ifc=ifc;
+  if (!(h->ep=UsbIfEpIn(ud,ifc,3))) {
+    ud->err="HID without an interrupt IN endpoint";
+    goto ha_fail;
+  }
+  h->ep->buf=UsbDmaAlloc(64,64);
+  if (ifc->sub==1 && ifc->proto==1) {
+    h->kind=UHK_KBD;
+    XhciCtrl(ud,0x21,0x0B,0,ifc->num,0); //SET_PROTOCOL boot
+    XhciCtrl(ud,0x21,0x0A,0,ifc->num,0); //SET_IDLE: only on change
+    h->leds=-1;
+    ifc->drvr="usb-kbd";
+  } else {
+    rd_len=ifc->rd_len; //From the HID descriptor
+    if (!rd_len)
+      rd_len=256;
+    rd_len=MinI64(rd_len,4096);
+    rd=MAlloc(rd_len);
+    n=XhciCtrl(ud,0x81,6,0x2200,ifc->num,rd_len,rd);
+    if (n>0 && HidPtrParse(&h->ptr,rd,n)) {
+      h->kind=UHK_PTR;
+      if (ifc->sub==1)
+	XhciCtrl(ud,0x21,0x0B,1,ifc->num,0); //SET_PROTOCOL report
+      ifc->drvr="usb-pointer";
+    } else if (ifc->sub==1 && ifc->proto==2) {
+      h->kind=UHK_BOOT_MS;
+      XhciCtrl(ud,0x21,0x0B,0,ifc->num,0);
+      ifc->drvr="usb-mouse";
+    }
+    Free(rd);
+    if (!h->kind) {
+      ud->err="HID device that is neither a keyboard nor a pointer";
+      goto ha_fail;
+    }
+    XhciCtrl(ud,0x21,0x0A,0,ifc->num,0);
+  }
+  ifc->data=h;
+  XhciXferStart(ud,h->ep,MinI64(h->ep->mps,64));
+  return TRUE;
+ha_fail:
+  Free(h);
+  return FALSE;
+}
+
+U0 UsbHidPoll(CUsbHid *h)
+{//From the USB task: handle a finished report and ask for the next one.
+  CUsbDev *ud=h->ud;
+  CUsbEp *ep=h->ep;
+  I64 len,leds;
+  if (ud->gone)
+    return;
+  if (h->kind==UHK_KBD) {
+    HidKbdTick(&h->kbd);
+    if ((leds=HidLedsWanted)!=h->leds) {
+      h->leds=leds;
+      XhciCtrl(ud,0x21,0x09,0x0200,h->ifc->num,1,&leds,0.5); //SET_REPORT
+    }
+  }
+  if (ep->busy || !ep->done)
+    return;
+  if (ep->cc==XCC_SUCCESS || ep->cc==XCC_SHORT) {
+    len=ep->len-ep->residual;
+    h->reports++;
+    switch (h->kind) {
+      case UHK_KBD:
+	if (len>=8)
+	  HidKbdReport(&h->kbd,ep->buf);
+	break;
+      case UHK_PTR:
+	HidPtrReport(&h->ptr,ep->buf,len);
+	break;
+      case UHK_BOOT_MS:
+	if (len>=3) {
+	  if (len>=4)
+	    HidMsFeed(ep->buf[1](I8),ep->buf[2](I8),-ep->buf[3](I8),ep->buf[0]);
+	  else
+	    HidMsFeed(ep->buf[1](I8),ep->buf[2](I8),0,ep->buf[0]);
+	}
+	break;
+    }
+  } else {
+    if (++h->errs>100) {
+      ud->err="Too many HID transfer errors";
+      ep->done=FALSE;
+      return;
+    }
+    XhciEpRepair(ud,ep,FALSE);
+    if (ep->cc==XCC_STALL)
+      UsbClearHalt(ud,ep);
+  }
+  XhciXferStart(ud,ep,MinI64(ep->mps,64));
+}
+
+U0 UsbHidRep(CUsbHid *h)
+{
+  "    %d reports, %d errors",h->reports,h->errs;
+  if (h->kind==UHK_PTR) {
+    '\n';
+    HidPtrRep(&h->ptr);
+  } else
+    '\n';
+}

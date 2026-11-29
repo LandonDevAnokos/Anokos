@@ -47,28 +47,43 @@ U0 DeathWait(CTask **_task,Bool send_exit=FALSE)
 
 Bool Kill(CTask *task,Bool wait=TRUE,Bool just_break=FALSE)
 {//Terminate other task.
-  I64 i;
+  I64 i,timeout;
+  CTask *old_focus;
+  Bool self_focus;
   if (TaskValidate(task)) {
     if (just_break) {
-      if (task!=Fs)
+//TempleOS had these two cases the wrong way round: Kill(task,,TRUE)
+//broke the calling task and never the one asked for.
+      if (task==Fs)
 	Break;
-      else {//TODO wait
+      else {
+//The scheduler on core 0 breaks the focus task, as for <CTRL-ALT-c>:
+//point the focus at task until it has done that, then give it back.
+//It skips tasks with WIf_SELF_FOCUS (most spawned tasks), so clear that
+//for the moment.
+	self_focus=LBtr(&task->win_inhibit,WIf_SELF_FOCUS);
+	old_focus=sys_focus_task;
 	sys_focus_task=task;
 	LBts(sys_ctrl_alt_flags,CTRL_ALT_C);
+	timeout=cnts.jiffies+JIFFY_FREQ;
+	while (Bt(sys_ctrl_alt_flags,CTRL_ALT_C) && cnts.jiffies<timeout)
+	  Yield;
+	if (sys_focus_task==task && TaskValidate(old_focus))
+	  sys_focus_task=old_focus;
+	if (self_focus && TaskValidate(task))
+	  LBts(&task->win_inhibit,WIf_SELF_FOCUS);
 	return TRUE;
       }
     } else {
-      if (task!=sys_winmgr_task) {
-	for (i=0;i<mp_cnt;i++)
-	  if (task==cpu_structs[i].seth_task)
-	    return FALSE;
-	LBts(&task->task_flags,TASKf_KILL_TASK);
-	if (wait) {
-	  do Yield;
-	  while (TaskValidate(task) && Bt(&task->task_flags,TASKf_KILL_TASK));
-	}
-	return TRUE;
+      for (i=0;i<mp_cnt;i++)
+	if (task==cpu_structs[i].seth_task)
+	  return FALSE;
+      LBts(&task->task_flags,TASKf_KILL_TASK);
+      if (wait) {
+	do Yield;
+	while (TaskValidate(task) && Bt(&task->task_flags,TASKf_KILL_TASK));
       }
+      return TRUE;
     }
   }
   return FALSE;
@@ -115,7 +130,7 @@ argpop _extern _ARM_CALL_STK_GROW I64 CallStkGrow(I64 stk_size_threshold,
 argpop I64 CallStkGrow(I64 stk_size_threshold,I64 stk_size,
 			/*argpop*/I64 (*fp_addr)(...),...)
 {//Grow stk in call with any fixed num of args.
-//See $LK,"::/Demo/StkGrow.TC"$.
+//See Examples/StkGrow.TC.
   CTaskStk *tmps,*tmps2,**_stk;
   I64 res,*rsp,*rsp2,*old_stk;
 
@@ -211,7 +226,6 @@ I64 TaskInit(CTask *task,I64 stk_size)
   JobCtrlInit(&task->srv_ctrl);
   QueInit(&task->next_cc);
   QueInit(&task->next_except);
-  QueInit(&task->next_ctrl);
   QueInit(&task->next_ode);
 
   task->fpu_mmx=MAllocAligned(sizeof(CFPU),0x10,task);
@@ -226,8 +240,6 @@ I64 TaskInit(CTask *task,I64 stk_size)
   task->rsp=(&tmps->stk_base)(U8 *)+tmps->stk_size;
 
   task->text_attr	=WHITE<<4+BLUE;
-  task->border_src	=BDS_CONST;
-  task->border_attr	=DrvTextAttrGet(':');
   task->title_src	=TTS_CONST;
   task->win_left	=1;
   task->win_right	=text.cols-2;
@@ -246,7 +258,7 @@ I64 TaskInit(CTask *task,I64 stk_size)
 }
 
 CTask *Spawn(U0 (*fp_start_addr)(U8 *data),U8 *data=NULL,U8 *task_name=NULL,
-	I64 target_cpu=-1,	//-1 for current CPU. See $LK,"multi-core",A="FI:::/Demo/MultiCore/LoadTest.TC"$.
+	I64 target_cpu=-1,	//-1 for current CPU. See multi-core (Examples/MultiCore/LoadTest.TC).
 	CTask *parent=NULL,	//NULL means adam
 	I64 stk_size=0,		//0=default
 	I64 flags=1<<JOBf_ADD_TO_QUE)
@@ -254,9 +266,11 @@ CTask *Spawn(U0 (*fp_start_addr)(U8 *data),U8 *data=NULL,U8 *task_name=NULL,
 //Alloc $LK,"CTask",A="MN:CTask"$ structure from code heap so addr will be short.
   //Could be alloced off of data heap.
   CTask *task;
-  if (target_cpu>=0)
+  if (target_cpu>=0 && target_cpu!=Gs->num)
     return SpawnQue(fp_start_addr,data,task_name,target_cpu,
 	  parent,stk_size,flags);
+//A task for this core is made here, not queued: $LK,"SpawnQue",A="MN:SpawnQue"$ waits for
+  //this core's Seth task, which never answers when it is the caller (Adam at boot).
   task=CAlloc(sizeof(CTask),adam_task->code_heap);
   task->task_signature=TASK_SIGNATURE_VAL;
   if (!task_name) task_name="Unnamed Task";
@@ -303,10 +317,7 @@ U0 TaskDerivedValsUpdate(CTask *task=NULL,Bool update_z_buf=TRUE)
   while (LBts(&task->task_flags,TASKf_TASK_LOCK))
     PAUSE
   WinDerivedValsUpdate(task);
-  if (fp_update_ctrls)
-    (*fp_update_ctrls)(task);
-  if (update_z_buf && Bt(&task->display_flags,DISPLAYf_SHOW))
-    LBts(&sys_semas[SEMA_UPDATE_WIN_Z_BUF],0);
+  no_warn update_z_buf;
   LBtr(&task->task_flags,TASKf_TASK_LOCK);
   POPFD
 }
@@ -428,8 +439,6 @@ U0 UserCmdLine(I64 dummy=0)
   no_warn dummy;
   Fs->win_inhibit=WIG_USER_TASK_DFT;
   CallExtStr("UserStartUp");
-  if (!LBts(&Fs->display_flags,DISPLAYf_SHOW))
-    Dbg;
   UserTaskCont;
 }
 
@@ -457,10 +466,6 @@ U0 TaskDel(CTask *task)
 I64 TaskEnd()
 {//Called with irq's off.
   CTask *task=Fs,*tmpt,*tmpt1;
-  if (task==sys_task_being_scrn_updated) {
-    LBts(&task->task_flags,TASKf_KILL_TASK);
-    return task->next_task;
-  }
   if (task->task_end_cb) {
     task->wake_jiffy=0;
     LBtr(&task->task_flags,TASKf_KILL_TASK);
@@ -487,9 +492,6 @@ I64 TaskEnd()
     } while (tmpt!=tmpt1);
     return task->next_task;
   }
-  if (LBtr(&task->display_flags,DISPLAYf_SHOW))
-    LBts(&sys_semas[SEMA_UPDATE_WIN_Z_BUF],0);
-
   while (LBts(&task->task_flags,TASKf_TASK_LOCK))
     PAUSE
   while (LBts(&task->srv_ctrl.flags,JOBCf_LOCKED))
@@ -498,15 +500,10 @@ I64 TaskEnd()
   JobQueDel(&task->srv_ctrl.next_waiting);
   JobQueDel(&task->srv_ctrl.next_done);
 
-  if (IsRaw)
-    VGAFlush;
-
   if (sys_focus_task==task) {
     if (!Gs->num)
       SingleUser(OFF);
     sys_focus_task=NULL;
-    if (fp_set_std_palette)
-      (*fp_set_std_palette)();
   }
 
   //QueRem
@@ -539,7 +536,7 @@ I64 TaskEnd()
 
 U0 TaskKillDying()
 {//Delay freeing to prevent asking for trouble with quick reincarnations.
-//What if the user is doing this: $LK,"DoTreeCheckers",A="FF:::/Misc/OSTestSuite.TC,DoTreeCheckers"$.
+//What if the user is doing this: a tree walk over every task while tasks are dying.
   CTaskDying *task,*task1;
   if (Gs->kill_jiffy<cnts.jiffies) {//Avoid doing as many lock operations.
     while (LBts(&Gs->cpu_flags,CPUf_DYING_TASK_QUE))

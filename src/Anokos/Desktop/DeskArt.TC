@@ -1,0 +1,180 @@
+//Desktop artwork: icons (16x16 text images) and wallpapers.
+
+#help_index "Desktop"
+
+U8 *DeskArtPal(I64 k)
+{//Palette of icon k (DIK_*), see $LK,"GfxImgTxt",A="MN:GfxImgTxt"$().
+  switch (k) {
+    case DIK_TERM: return "KFF2A2233gFFBEB6CAdFF1E1628wFFC9A8F0sFF8E8699hFFE4DEEA";
+    case DIK_HOME: return "KFF3E1D66rFF7A4CBFRFF9C6ADEwFFF6F0FCbFF9FD3F5dFF5B2C91";
+    case DIK_ROOT: return "KFF2A2233gFFC7C0D2hFFEDE8F3dFF8E8699LFF6FE08AlFF9C6ADE";
+    case DIK_DIR: return "KFF3E1D66fFF7A4CBFFFF9C6ADEhFFC3A3F0";
+    case DIK_TEXT: return "KFF4A4552wFFFFFFFFgFFD8D2E0lFFA39CB0cFF8256C2oFFE09A30";
+    case DIK_CODE: return "KFF4A4552wFFFFFFFFgFFD8D2E0lFFA39CB0cFF8256C2oFFE09A30";
+    case DIK_IMG: return "KFF4A4552wFFFFFFFFsFF9FD3F5mFF7A4CBFMFF5B2C91yFFF2C14E";
+    case DIK_FILE: return "KFF4A4552wFFFFFFFFgFFD8D2E0lFFA39CB0cFF8256C2oFFE09A30";
+    case DIK_LOGO: return "sB0B59AE0KFF3E1D66cFF8B3A1ACFFB0522AyFFF2B33DwFFF6F0FCpFF7A4CBF";
+  }
+  return "";
+}
+
+U8 *DeskArtPix(I64 k)
+{//16x16 pixels of icon k, row by row.
+  switch (k) {
+    case DIK_TERM: return
+	"................" ".KKKKKKKKKKKKKK." ".KhhhhhhhhhhhhK." ".KhddddddddddgK."
+	".KhdwddddddddgK." ".KhddwdddddddgK." ".KhdddwddddddgK." ".KhddwdddddddgK."
+	".KhdwddwwwwddgK." ".KhddddddddddgK." ".KggggggggggggK." ".KKKKKKKKKKKKKK."
+	"......KssK......" "....KKKKKKKK...." "....KssssssK...." "....KKKKKKKK....";
+    case DIK_HOME: return
+	"................" ".......KK......." "......KRrK......" ".....KRRrrK....."
+	"....KRRRrrrK...." "...KRRRRrrrrK..." "..KRRRRRrrrrrK.." ".KKKKKKKKKKKKKK."
+	"...KwwwwwwwwK..." "...KwbbwwwwwK..." "...KwbbwKKKwK..." "...KwwwwKddKK..."
+	"...KwwwwKddKK..." "...KwwwwKddKK..." "...KKKKKKKKKK..." "................";
+    case DIK_ROOT: return
+	"................" "................" "................" "................"
+	"..KKKKKKKKKKKK.." ".KhhhhhhhhhhhhK." ".KggggggggggggK." ".KggggggggggggK."
+	".KlllllllllllK.." ".KggggggggggggK." ".KggggggggdLdgK." ".KggggggggggggK."
+	"..KKKKKKKKKKKK.." "................" "................" "................";
+    case DIK_DIR: return
+	"................" "................" ".KKKKK.........." ".KfffK.........."
+	".KffffKKKKKKKKK." ".KhhhhhhhhhhhhK." ".KFFFFFFFFFFFFK." ".KFFFFFFFFFFFFK."
+	".KFFFFFFFFFFFFK." ".KFFFFFFFFFFFFK." ".KFFFFFFFFFFFFK." ".KFFFFFFFFFFFFK."
+	".KFFFFFFFFFFFFK." ".KKKKKKKKKKKKKK." "................" "................";
+    case DIK_TEXT: return
+	"..KKKKKKKK......" "..KwwwwwwKK....." "..KwwwwwwKgK...." "..KwwwwwwKggK..."
+	"..KwwwwwwKKKKK.." "..KwllllwwwwwK.." "..KwwwwwwwwwwK.." "..KwllllllllwK.."
+	"..KwwwwwwwwwwK.." "..KwlllllllwwK.." "..KwwwwwwwwwwK.." "..KwllllllllwK.."
+	"..KwwwwwwwwwwK.." "..KwlllllwwwwK.." "..KwwwwwwwwwwK.." "..KKKKKKKKKKKK..";
+    case DIK_CODE: return
+	"..KKKKKKKK......" "..KwwwwwwKK....." "..KwwwwwwKgK...." "..KwwwwwwKggK..."
+	"..KwwwwwwKKKKK.." "..KwcccwwwwwwK.." "..KwwwoooowwwK.." "..KwwwooowwwwK.."
+	"..KwcwwwwwwwwK.." "..KwwwcccccwwK.." "..KwwwccowwwwK.." "..KwcwwwwwwwwK.."
+	"..KwwwoooooowK.." "..KwcccwwwwwwK.." "..KwwwwwwwwwwK.." "..KKKKKKKKKKKK..";
+    case DIK_IMG: return
+	"................" "................" ".KKKKKKKKKKKKKK." ".KwwwwwwwwwwwwK."
+	".KwssssssssssyK." ".KwsssssssssssK." ".KwssssssssssyK." ".KwsssssmsssssK."
+	".KwssssmmmssssK." ".KwsssmmmMmsssK." ".KwssmmmMMMmssK." ".KwsmmmMMMMMmsK."
+	".KwwwwwwwwwwwwK." ".KKKKKKKKKKKKKK." "................" "................";
+    case DIK_FILE: return
+	"..KKKKKKKK......" "..KwwwwwwKK....." "..KwwwwwwKgK...." "..KwwwwwwKggK..."
+	"..KwwwwwwKKKKK.." "..KwwwwwwwwwwK.." "..KwwwwwwwwwwK.." "..KwwggggggwwK.."
+	"..KwwgllllgwwK.." "..KwwgllllgwwK.." "..KwwgllllgwwK.." "..KwwggggggwwK.."
+	"..KwwwwwwwwwwK.." "..KwwwwwwwwwwK.." "..KwwwwwwwwwwK.." "..KKKKKKKKKKKK..";
+    case DIK_LOGO: return
+	"....s...s...s..." "...s...s...s...." "....s...s...s..." "...s...s...s...."
+	"................" ".KKKKKKKKKKKKKK." ".KcCycCcyCcCycK." ".KwwwwwwwwwwwwK."
+	"..KwwwwwwwwwwK.." "..KppppppppppK.." "..KwwwwwwwwwwK.." "...KwwwwwwwwK..."
+	"....KwwwwwwK...." ".....KKKKKK....." "................" "................";
+  }
+  return "";
+}
+
+U0 DeskWallMake()
+{//Draw the wallpaper surface for desk_cfg.wall.
+  CDeskWallDef d;
+  CGfxSurf *img,*big;
+  I64 x,y,w=gfx.w,h=gfx.h,gx,gy,r,r2,dy2,dd,a,s;
+  U32 *p;
+  DeskWallDef(desk_cfg.wall,&d);
+  desk.label_fg=d.label_fg;
+  desk.label_sh=d.label_sh;
+  if (!desk.wall)
+    desk.wall=GfxSurfNew(w,h);
+  if (d.kind==DWK_IMAGE) {
+    if (img=GfxImgLoad("~/Wallpaper.GFX")) {
+      big=GfxScale(img,w,h);
+      GfxBlit(desk.wall,0,0,big);
+      GfxSurfDel(big);
+      GfxSurfDel(img);
+      return;
+    }
+    d.kind=DWK_GLOW;
+  }
+  if (d.kind==DWK_SOLID) {
+    GfxClear(desk.wall,d.c0);
+    return;
+  }
+  GfxGradV(desk.wall,0,0,w,h,d.c0,d.c1);
+  if (d.kind==DWK_GLOW) {//Soft light from the lower right
+    gx=w*3/4;
+    gy=h*4/5;
+    r=h*3/4;
+    r2=r*r;
+    for (y=0;y<h;y++) {
+      dy2=(y-gy)*(y-gy);
+      if (dy2<r2) {
+	p=desk.wall->px+y*desk.wall->stride;
+	for (x=0;x<w;x++) {
+	  dd=(x-gx)*(x-gx)+dy2;
+	  if (dd<r2) {
+	    a=(r2-dd)*256/r2;
+	    p[x]=GfxMix(p[x],d.glow,a*a/256*120/256);
+	  }
+	}
+      }
+    }
+  }
+//The name, large and faint, in the corner.
+  s=MaxI64(2,h/160);
+  GfxText(desk.wall,w-6*FONT_WIDTH*s-6*s,h-FONT_HEIGHT*s-5*s,"Anokos",
+	d.glow,s,48);
+}
+
+CGfxSurf *DeskArtImg(I64 k,I64 size)
+{//Icon k (DIK_*) at size x size pixels.
+  CGfxSurf *s=GfxImgTxt(16,16,DeskArtPal(k),DeskArtPix(k)),*res;
+  if (size==16)
+    return s;
+  res=GfxScale(s,size,size);
+  GfxSurfDel(s);
+  return res;
+}
+
+U0 DeskArtInit()
+{//Make the icon surfaces.
+  I64 k;
+  for (k=0;k<DIK_CNT;k++) {
+    desk.img[k]=DeskArtImg(k,desk.icon_sz);
+    desk.sm[k]=DeskArtImg(k,16*gfx.sm_scale);
+  }
+}
+
+U0 DeskArtFree()
+{
+  I64 k;
+  for (k=0;k<DIK_CNT;k++) {
+    GfxSurfDel(desk.img[k]);
+    GfxSurfDel(desk.sm[k]);
+    desk.img[k]=desk.sm[k]=NULL;
+  }
+  GfxSurfDel(desk.wall);
+  desk.wall=NULL;
+}
+
+I64 DeskFileKind(U8 *name,Bool is_dir=FALSE)
+{//DIK_* for a file name.
+  U8 buf[DESK_LABEL_LEN],*ext;
+  I64 n;
+  if (is_dir)
+    return DIK_DIR;
+  StrCpy(buf,"");
+  n=StrLen(name);
+  if (n>=DESK_LABEL_LEN)
+    return DIK_FILE;
+  StrCpy(buf,name);
+  if (n>2 && !StrCmp(buf+n-2,".Z"))
+    buf[n-2]=0;
+  if (!(ext=StrLastOcc(buf,".")))
+    return DIK_FILE;
+  ext++;
+  if (!StrICmp(ext,"TC") || !StrICmp(ext,"HC") || !StrICmp(ext,"TH") ||
+	!StrICmp(ext,"HH") || !StrICmp(ext,"PRJ"))
+    return DIK_CODE;
+  if (!StrICmp(ext,"DD") || !StrICmp(ext,"TXT") || !StrICmp(ext,"MD") ||
+	!StrICmp(ext,"IN") || !StrICmp(ext,"CFG") || !StrICmp(ext,"LOG"))
+    return DIK_TEXT;
+  if (!StrICmp(ext,"GFX"))
+    return DIK_IMG;
+  return DIK_FILE;
+}

@@ -4,10 +4,14 @@
 
 - Python 3
 - [QEMU](https://www.qemu.org/) (`qemu-system-x86_64`, and `qemu-system-aarch64` for ARM64) or,
-  on x86 hosts, [VirtualBox](https://www.virtualbox.org/). These compile the kernel and test-boot it.
+  on x86 hosts, [VirtualBox](https://www.virtualbox.org/). These test-boot Anokos, compile the
+  ARM64 kernel and run `selfcheck`.
 
-The build tools use VirtualBox on x86-64 hosts that have it, and QEMU everywhere else, including
-Apple Silicon Macs. Pick one with `--vm-backend qemu` or `--vm-backend vbox`. If your package
+Building the compiler, the kernel and the image needs only Python: terryc, the TerryC compiler
+ported to Python, does it without a virtual machine. QEMU and VirtualBox work on Windows, Linux
+and macOS hosts (on Windows the tools talk to QEMU over localhost TCP ports). The build tools use
+VirtualBox on x86-64 hosts that have it, and QEMU everywhere else, including Apple Silicon Macs.
+Pick one with `--vm-backend qemu` or `--vm-backend vbox`. If your package
 manager has no QEMU for your system (Homebrew on macOS 14, for example), `sh tools/build_qemu.sh`
 builds one into `build/qemu/`, which the tools look in first.
 
@@ -16,54 +20,124 @@ builds one into `build/qemu/`, which the tools look in first.
 Run these from the repository root:
 
 ```sh
-python tools/anokos_build.py all                # build the compiler and kernel, then build/Anokos.ISO
+python tools/anokos_build.py kernel             # compiler and kernel only, with terryc (~15 s)
+python tools/anokos_build.py all                # compiler, kernel, then build/Anokos.ISO and build/Anokos.img
 python tools/anokos_build.py all --update-src   # same, and copy the new binaries into src/
-python tools/anokos_build.py iso                # only rebuild the ISO from src/
+python tools/anokos_build.py iso                # only rebuild build/Anokos.ISO from src/
+python tools/anokos_build.py image              # rebuild build/Anokos.ISO and build/Anokos.img from src/
 python tools/anokos_build.py run                # boot build/Anokos.ISO in a VM and take a screenshot
-python tools/anokos_build.py arm64              # compile the ARM64 kernel inside Anokos
+python tools/anokos_build.py run --firmware efi --medium img   # boot the disk image with UEFI
+python tools/anokos_build.py run --keys 'Ver;\r'               # type a command, then screenshot
+python tools/anokos_build.py arm64              # compile the ARM64 kernel (terryc, about 4 s)
 python tools/anokos_build.py run-arm64          # boot it in qemu-system-aarch64 (--board virt/rpi3/rpi4)
+python tools/anokos_build.py selfcheck          # in-OS compiler vs. terryc, byte for byte (~2 min)
 ```
 
 Add `--headless` to `run` or `run-arm64` to run without a QEMU window. The ARM64 port is described
 in [ARM64.md](ARM64.md).
 
-`build/Anokos.ISO` boots on any x86-64 PC or VM with legacy BIOS boot, an IDE/ATAPI CD drive and
-at least 512 MB of memory. With VirtualBox the tools create a VM called `AnokosBuild` in
+With VirtualBox the tools create a VM called `AnokosBuild` (or the one `--vm` names) in
 `build/vm/`. With QEMU they run a PC (i440FX, IDE CD, standard VGA) and talk to it through a monitor
-socket in `build/`.
+socket in `build/` (a localhost TCP port on Windows).
+
+## Images: CD, USB drive, hard disk
+
+`build/Anokos.ISO` and `build/Anokos.img` are the same bytes: one hybrid image that boots four
+ways on any x86-64 PC with at least 512 MB of memory.
+
+| | Legacy BIOS | UEFI |
+| --- | --- | --- |
+| CD/DVD | El Torito BIOS entry; the system files are read from the CD drive (IDE/ATAPI driver) | El Torito EFI entry (`BOOTX64.EFI`); the system is loaded into a RAM disk |
+| USB drive, SATA/IDE/NVMe/eMMC disk | MBR loader; the system is loaded into a RAM disk | EFI system partition (`EFI/BOOT/BOOTX64.EFI`); the system is loaded into a RAM disk |
+
+Anokos has drivers for IDE/ATAPI, USB (xHCI) drives and eMMC/SD cards, but none for SATA in
+AHCI mode or NVMe. So that every boot works without a driver for the boot device, the disk and
+UEFI loaders read the whole system (about 30 MB) into memory with the firmware's own disk
+services, and Anokos uses it as its boot drive `A:`. Changes you make on `A:` are lost when you turn the machine off. See
+[Booting](docs/manual/boot.md#booting-from-a-disk-usb-drive-or-uefi).
+
+Write the image to a whole USB drive (not a partition). This erases the drive.
+
+- **Windows**: [Rufus](https://rufus.ie/) (pick the image; if it asks, choose "DD image" mode) or
+  [balenaEtcher](https://etcher.balena.io/).
+- **Linux**: find the drive with `lsblk`, then
+  `sudo dd if=build/Anokos.img of=/dev/sdX bs=4M conv=fsync status=progress`.
+- **macOS**: find the drive with `diskutil list`, then `diskutil unmountDisk /dev/diskN` and
+  `sudo dd if=build/Anokos.img of=/dev/rdiskN bs=4m`.
+
+Then boot from the drive with the machine's boot menu. On UEFI machines turn Secure Boot off: the
+loader isn't signed. Booting a hard disk works the same way: write the image to it, or attach it
+to a VM (VirtualBox: `VBoxManage convertfromraw build/Anokos.img Anokos.vdi --format VDI`; QEMU:
+`-drive file=build/Anokos.img,format=raw`).
+
+`run` tests the combinations: `--firmware bios|efi`, `--medium iso|img` and, for `img`,
+`--disk-ctl sata|ide|usb`. VirtualBox needs a VM per firmware type (for example
+`--vm AnokosBoot` and `--vm AnokosEfi`); it can't boot USB drives with its legacy BIOS. With QEMU,
+`efi` uses the OVMF firmware that comes with QEMU (or `--ovmf FILE`) and `usb` is a `qemu-xhci`
+`usb-storage` drive. `--keys 'Dir;\r'` types a command after `--wait` seconds and takes the
+screenshot `--wait2` seconds later.
 
 ## How the build works
 
-TerryC is only compiled by its own compiler, which runs inside the OS itself, so the compiler and
-kernel are bootstrapped in an x86-64 VM (QEMU or VirtualBox):
+TerryC's compiler runs inside the OS, and also as terryc, a port of it to Python
+([tools/terryc](tools/terryc/README.md)) that produces the same binaries on any host:
 
-1. **Stage 1** (`anokos_build.py kernel`): builds an ISO of stock TempleOS with `src/Compiler` and
-   `src/Kernel` added under TempleOS's `.HC`/`.HH` file names, boots it headless in VirtualBox,
-   compiles the compiler and the kernel there, and receives both binaries over the VM's serial port.
-   `build/stage1_serial.log` has the full compiler output. With `--update-src` the results are
+1. **Stage 1** (`anokos_build.py kernel`): compiles the compiler and the kernel, by default with
+   terryc (no VM; `python tools/terryc/verify.py` checks the output against `src/`). With
+   `--compiler vm` it builds an ISO of stock TempleOS with `src/Compiler`, `src/Kernel` and `src/Drivers` added
+   under TempleOS's `.HC`/`.HH` file names, boots it headless in VirtualBox or QEMU, compiles the
+   compiler and the kernel there, and receives both binaries over the VM's serial port
+   (`build/stage1_serial.log` has the full compiler output). With `--update-src` the results are
    copied into `src/0000Boot/`, `src/Compiler/` and `src/Kernel/`.
-2. **Stage 2** (`anokos_build.py iso`): writes `build/Anokos.ISO` from `src/` with the new
-   compiler and kernel.
+2. **Stage 2** (`anokos_build.py iso` or `image`): compiles the boot loaders in `src/Boot` with
+   terryc (`BootDisk.PRJ`, the MBR; `BootEFI.PRJ`, wrapped into `BOOTX64.EFI` by
+   `tools/mkefi.py`) and writes `build/Anokos.ISO` from `src/` with the new compiler and kernel.
+   `image` (and `all`) also writes `build/Anokos.img`.
 
-3. **Stage 3** (`anokos_build.py arm64`, optional): boots x86-64 Anokos with
-   `tools/stage3/Arm64Build.TC` added to its start-up. The Anokos compiler builds
-   `src/Kernel/KernelArm64.PRJ` with its ARM64 back end, and the image comes back over the serial
-   port as `build/arm64/kernel8.img`. See [ARM64.md](ARM64.md).
+3. **Stage 3** (`anokos_build.py arm64`, optional): terryc compiles
+   `src/Kernel/KernelArm64.PRJ` with its ARM64 back end into `build/arm64/kernel8.img`.
+   With `--compiler vm` it boots x86-64 Anokos in QEMU with `tools/stage3/Arm64Build.TC` added to
+   its start-up instead; the Anokos compiler builds the same image and sends it back over the
+   serial port. See [ARM64.md](ARM64.md).
 
-Everything outside `Kernel/` and `Compiler/` (the Anokos system layer and apps) is compiled
+terryc compiles independent projects at the same time, each in its own process: the compiler,
+the kernel and the boot loaders for `all`, plus the ARM64 kernel for `selfcheck`. A single project
+can't be split, because TerryC compiles it as one stream and runs its `#exe` blocks as it goes.
+`-j N` (`--jobs`) sets how many run at once; the default is the number of CPU cores, and `-j 1`
+compiles one project at a time. On a 16-core PC, `all` takes about 10 s instead of 15 s. Each
+project's output goes to `build/terryc-logs/` and is printed when it finishes.
+
+Everything outside `Kernel/`, `Drivers/` and `Compiler/` (the Anokos system layer and apps) is compiled
 just-in-time at boot, so changes there only need stage 2.
+
+### Checking the in-OS compiler against terryc
+
+`python tools/anokos_build.py selfcheck` checks that the compiler inside Anokos and terryc are
+still the same compiler. It compiles the compiler and the kernel with terryc (stage 1), builds an
+ISO with them plus `tools/stage1/SelfCheck.TC`, and boots it (VirtualBox or QEMU, as above; pick
+a VM with `--vm NAME`). In Anokos, the compiler that terryc just built compiles `src/Compiler`,
+`src/Kernel` and `src/Kernel/KernelArm64.PRJ` again, and sends the results over the serial port
+to `build/selfcheck/` (log: `build/selfcheck_serial.log`). The tool then requires them to equal
+terryc's output byte for byte: `Compiler.BIN`, `Kernel.BIN.C`, both MAP files and the ARM64
+`kernel8.img`, with only the compile timestamp (`SYS_COMPILE_TIME`) masked. Run it after every
+change to `src/Compiler/` or `tools/terryc/`; it takes about two minutes.
 
 ## The Anokos terminal
 
 At boot the kernel asks the video BIOS (VBE) for the monitor's native resolution (from its EDID)
 and picks the largest 32-bit linear-framebuffer mode that fits. Without EDID it uses the largest
-mode up to 1920x1080, and if there is no such mode it falls back to the old 640x480 TempleOS
-desktop.
+mode up to 1920x1080, and if there is no such mode the terminal runs in 80x25 VGA text mode. With
+UEFI the loader does the same with the GOP (Graphics Output Protocol) modes and the EDID the
+firmware reports.
 
-The terminal runs the TerryC command line: type statements such as `Dir;` or `Cd("/Demo");`.
-It supports line editing (arrows, Home/End, Delete), command history (Up/Down), `Cls;` or Ctrl+L
-to clear, and Ctrl+Alt+C to stop a running command. Programs that need the TempleOS window manager
-(the editor, graphics demos) don't work in the terminal yet.
+The banner shows the release, `Anokos Starved Rock 1.0.0`, and `Ver;` prints it with the boot
+method and display. The terminal runs the TerryC command line: type statements such as `Dir;` or
+`Cd("/Kernel");`. It supports line editing (arrows, Home/End, Delete), command history (Up/Down),
+`Cls;` or Ctrl+L to clear, and Ctrl+Alt+C to stop a running command. `Desktop;` starts the
+desktop (windows, a Terminal and a Files app; see [the desktop](docs/manual/desktop.md)).
+TempleOS's graphics, window manager, sound and text editor were removed in Starved Rock 1.0.0.
+There is no text editor or sound yet: `Man("Dir");` and `Ed("file")` print source lines instead
+of opening an editor.
 
 ## TerryC
 
