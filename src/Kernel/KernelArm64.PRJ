@@ -7,7 +7,7 @@
 //
 //Same files in the same order as $LK,"Kernel.PRJ",A="FI:::/Kernel/Kernel.PRJ"$. Shared files use
 //#ifdef ARCH_ARM64 for their x86-only parts, with the ARM64 versions in
-///Kernel/Arm64. See ARM64.md in the repository for the status.
+///Kernel/Arm64. See docs/ARM64-PORT.md in the repository for the status.
 
 #exe {
   Cd(__DIR__);;

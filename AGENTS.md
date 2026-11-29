@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for AI coding agents working on Anokos. Humans: see [CONTRIBUTING.md](CONTRIBUTING.md).
+Guidance for AI coding agents working on Anokos. Humans: see [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 
 Anokos is an operating system descended from TempleOS. The kernel, compiler, system layer and
 apps are all written in **TerryC** (TempleOS's HolyC, renamed) and compiled by Anokos's own
@@ -12,10 +12,10 @@ ARM64 (QEMU `virt`, Raspberry Pi 3/4; boots to the terminal, in progress).
 
 - [docs/manual/](docs/manual/README.md): how the kernel and OS work, page by page, with links
   to the source. Start with `overview.md` and `language.md`.
-- [BUILDING.md](BUILDING.md): build stages and commands.
-- [ARM64.md](ARM64.md): ARM64 port status, design and the per-file conversion checklist.
-- [ROADMAP.md](ROADMAP.md): milestones and what's planned next.
-- [releases/](releases/): the plan and release notes for each release.
+- [BUILDING.md](docs/BUILDING.md): build stages and commands.
+- [ARM64-PORT.md](docs/ARM64-PORT.md): ARM64 port status, design and the per-file conversion checklist.
+- [ROADMAP.md](docs/ROADMAP.md): milestones and what's planned next.
+- [docs/releases/](docs/releases/): the plan and release notes for each release.
 
 ## Repository layout
 
@@ -37,8 +37,8 @@ ARM64 (QEMU `virt`, Raspberry Pi 3/4; boots to the terminal, in progress).
 | `src/0000Boot/0000Kernel.BIN.C`, `src/Compiler/Compiler.BIN`, `*.MAP` | generated binaries, checked in |
 | `tools/` | host build tools (Python 3); `tools/terryc/` is the TerryC compiler in Python |
 | `Examples/` | TerryC programming examples, not part of the OS |
-| `releases/` | release plans and notes |
-| `docs/` | website (GitHub Pages from `main`): `manual/`, `code-map/` |
+| `docs/` | documentation and the website (GitHub Pages from `main`): `manual/`, `BUILDING.md`, `ROADMAP.md`, `ARM64-PORT.md`, `CREDITS.md`, `releases/` (plans and notes), `index.html`/`history.html`, `code-map/` |
+| `.github/` | `CONTRIBUTING.md`, issue and pull request templates |
 | `TempleOS/` | the pristine upstream ISO. **Never modify.** |
 
 ## Hard rules
@@ -145,11 +145,11 @@ These cause most bugs. Details are in `docs/manual/language.md`.
   the `PAGES` list in `docs/manual/index.html`. The renderer supports headings, paragraphs,
   lists (one nesting level), fenced code, inline code, bold, italic, links, tables, block quotes
   and rules. No HTML or images.
-- Keep `ARM64.md` (status table and checklist) current for ARM64 work.
+- Keep `docs/ARM64-PORT.md` (status table and checklist) current for ARM64 work.
 - Link source files with full GitHub URLs (`https://github.com/LandonDevAnokos/Anokos/blob/main/src/...`).
 - Write plainly: short sentences, no marketing tone.
 
 ## Pull requests
 
-Follow CONTRIBUTING.md: one logical change per PR, explain what and why, and say exactly how you
+Follow [CONTRIBUTING.md](.github/CONTRIBUTING.md): one logical change per PR, explain what and why, and say exactly how you
 tested it (which build stages, which boards, screenshots). Say that the work was done with AI.

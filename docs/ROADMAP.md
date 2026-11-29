@@ -91,7 +91,7 @@ give its files their own extensions.
 **Status: Done in Starved Rock 1.0.0, except MSI**
 
 Give Anokos a proper way to discover and configure hardware. See the
-[drivers manual page](docs/manual/drivers.md).
+[drivers manual page](manual/drivers.md).
 
 **Scope**
 
@@ -127,7 +127,7 @@ kernel is protected from them.
 **Done when** a misbehaving user program can crash only itself, and the system keeps running.
 
 **Starting point:** Terry left a working ring 3 example in
-[`Examples/Lectures/Ring3.TC`](Examples/Lectures/Ring3.TC). It switches to ring 3 using the
+[`Examples/Lectures/Ring3.TC`](../Examples/Lectures/Ring3.TC). It switches to ring 3 using the
 ring-3 code and data segments that already exist in the kernel's GDT (`GDT_CS64_RING3` and
 `GDT_DS_RING3` in `src/Kernel/KStart16.TC`) and each CPU's ring-3 task state segment, then
 returns to ring 0 through a general protection fault handler.
@@ -139,7 +139,7 @@ returns to ring 0 through a general protection fault handler.
 **Status: Started.** Starved Rock 1.0.0 removed the 16-color TempleOS graphics and added a 2D
 library on the boot framebuffer (`src/Anokos/Gfx`) with a backend boundary for a GPU driver, a
 window system and a desktop modeled on Xfce's xfdesktop (`Desktop;`). See the
-[desktop manual page](docs/manual/desktop.md).
+[desktop manual page](manual/desktop.md).
 
 Move beyond the boot-time framebuffer to real graphics hardware.
 
@@ -175,7 +175,7 @@ Run Anokos on more than x86-64.
 **Status:** the ARM64 port has started ahead of milestones 3 and 4. The ARM64 kernel boots to
 the Anokos terminal on QEMU `virt` and the emulated Raspberry Pi 3 and 4, and the in-OS compiler
 and terryc build the same `kernel8.img` byte for byte. Progress and the per-file plan are in
-[ARM64.md](ARM64.md).
+[ARM64-PORT.md](ARM64-PORT.md).
 
 **Scope**
 

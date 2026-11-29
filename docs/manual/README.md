@@ -46,9 +46,9 @@ If you're new, read [How Anokos is put together](overview.md) first, then
 ## Other documents
 
 - [README](https://github.com/LandonDevAnokos/Anokos/blob/main/README.md),
-  [BUILDING](https://github.com/LandonDevAnokos/Anokos/blob/main/BUILDING.md),
-  [ROADMAP](https://github.com/LandonDevAnokos/Anokos/blob/main/ROADMAP.md) and
-  [ARM64 status](https://github.com/LandonDevAnokos/Anokos/blob/main/ARM64.md) in the repository.
+  [BUILDING](https://github.com/LandonDevAnokos/Anokos/blob/main/docs/BUILDING.md),
+  [ROADMAP](https://github.com/LandonDevAnokos/Anokos/blob/main/docs/ROADMAP.md) and
+  [ARM64 status](https://github.com/LandonDevAnokos/Anokos/blob/main/docs/ARM64-PORT.md) in the repository.
 - `src/Doc/`: the documentation inherited from TempleOS, in DolDoc. Much of it still applies; where it
   and the code disagree, the code is right.
 
