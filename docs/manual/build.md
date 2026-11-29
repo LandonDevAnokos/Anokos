@@ -6,7 +6,7 @@ build uses terryc and needs no virtual machine. The older path, running the OS i
 machine and getting the results back over the VM's serial port, is still there as an option and
 is what the self-check and the ARM64 stage use. This page explains the stages, the host tools
 and the fast edit-build-test loop. The commands are also in
-[BUILDING.md](https://github.com/LandonDevAnokos/Anokos/blob/main/BUILDING.md).
+[BUILDING.md](https://github.com/LandonDevAnokos/Anokos/blob/main/docs/BUILDING.md).
 
 ## What gets built
 

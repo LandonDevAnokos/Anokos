@@ -14,13 +14,13 @@ history is on the [website](https://landondevanokos.github.io/Anokos/history.htm
 
 All of this work was done by an AI (a large language model) under the direction of the project's
 maintainer. Reviews, tests on real hardware and fixes from people are very welcome; see
-[CONTRIBUTING.md](../CONTRIBUTING.md).
+[CONTRIBUTING.md](../../.github/CONTRIBUTING.md).
 
 ## What's new
 
 ### Build Anokos without running Anokos
 
-- **terryc**, the TerryC compiler ported to Python ([tools/terryc](../tools/terryc/README.md)).
+- **terryc**, the TerryC compiler ported to Python ([tools/terryc](../../tools/terryc/README.md)).
   It has a DolDoc-aware lexer and preprocessor, the parser, the optimizer, the x86-64 and ARM64
   back ends and assemblers, the AOT writer, and an emulator for the TerryC that the kernel build
   runs at compile time (`#exe` blocks). It needs only Python 3.9 or later.
@@ -66,7 +66,7 @@ maintainer. Reviews, tests on real hardware and fixes from people are very welco
   (`I2cRep`).
 - A Chromebook machine profile and keyboard layer: the top row is F1-F10, Search is Caps Lock.
 - The Chromebook boots Anokos through MrChromebox's UEFI firmware. See the
-  [Chromebook 3180 manual page](../docs/manual/chromebook-3180.md).
+  [Chromebook 3180 manual page](../manual/chromebook-3180.md).
 
 ### A first desktop
 
@@ -84,14 +84,14 @@ maintainer. Reviews, tests on real hardware and fixes from people are very welco
 - The help documents in `src/Doc` were rewritten in neutral third person for Anokos, and pages and
   links for removed features were taken out.
 - Without a framebuffer the terminal runs in 80x25 VGA text mode.
-- New manual pages on [drivers](../docs/manual/drivers.md), [the desktop](../docs/manual/desktop.md)
-  and [the Chromebook 3180](../docs/manual/chromebook-3180.md), and an update history page on the
+- New manual pages on [drivers](../manual/drivers.md), [the desktop](../manual/desktop.md)
+  and [the Chromebook 3180](../manual/chromebook-3180.md), and an update history page on the
   website.
 
 ### ARM64
 
 - The ARM64 kernel boots to the Anokos terminal on QEMU `virt` and the emulated Raspberry Pi 3 and
-  4, with the board's devices in the driver model. See [ARM64.md](../ARM64.md).
+  4, with the board's devices in the driver model. See [ARM64-PORT.md](../ARM64-PORT.md).
 
 ## Removed
 
@@ -181,10 +181,10 @@ image" mode on Windows, `dd` on Linux and macOS), turn Secure Boot off and pick 
 boot menu. A 64-bit PC with at least 512 MB of memory is needed. At the prompt, `Ver;` prints the
 version, `HwRep;` the hardware and `Desktop;` starts the desktop.
 
-[BUILDING.md](../BUILDING.md) has the details, and the [manual](../docs/manual/README.md) explains
+[BUILDING.md](../BUILDING.md) has the details, and the [manual](../manual/README.md) explains
 how the system works.
 
 ## License
 
-Anokos is licensed under the [GNU General Public License v2.0 only](../LICENSE). It is derived
+Anokos is licensed under the [GNU General Public License v2.0 only](../../LICENSE). It is derived
 from TempleOS by Terry A. Davis, which he released into the public domain.

@@ -34,7 +34,7 @@ python tools/anokos_build.py selfcheck          # in-OS compiler vs. terryc, byt
 ```
 
 Add `--headless` to `run` or `run-arm64` to run without a QEMU window. The ARM64 port is described
-in [ARM64.md](ARM64.md).
+in [ARM64-PORT.md](ARM64-PORT.md).
 
 With VirtualBox the tools create a VM called `AnokosBuild` (or the one `--vm` names) in
 `build/vm/`. With QEMU they run a PC (i440FX, IDE CD, standard VGA) and talk to it through a monitor
@@ -54,7 +54,7 @@ Anokos has drivers for IDE/ATAPI, USB (xHCI) drives and eMMC/SD cards, but none 
 AHCI mode or NVMe. So that every boot works without a driver for the boot device, the disk and
 UEFI loaders read the whole system (about 30 MB) into memory with the firmware's own disk
 services, and Anokos uses it as its boot drive `A:`. Changes you make on `A:` are lost when you turn the machine off. See
-[Booting](docs/manual/boot.md#booting-from-a-disk-usb-drive-or-uefi).
+[Booting](manual/boot.md#booting-from-a-disk-usb-drive-or-uefi).
 
 Write the image to a whole USB drive (not a partition). This erases the drive.
 
@@ -80,7 +80,7 @@ screenshot `--wait2` seconds later.
 ## How the build works
 
 TerryC's compiler runs inside the OS, and also as terryc, a port of it to Python
-([tools/terryc](tools/terryc/README.md)) that produces the same binaries on any host:
+([tools/terryc](../tools/terryc/README.md)) that produces the same binaries on any host:
 
 1. **Stage 1** (`anokos_build.py kernel`): compiles the compiler and the kernel, by default with
    terryc (no VM; `python tools/terryc/verify.py` checks the output against `src/`). With
@@ -98,7 +98,7 @@ TerryC's compiler runs inside the OS, and also as terryc, a port of it to Python
    `src/Kernel/KernelArm64.PRJ` with its ARM64 back end into `build/arm64/kernel8.img`.
    With `--compiler vm` it boots x86-64 Anokos in QEMU with `tools/stage3/Arm64Build.TC` added to
    its start-up instead; the Anokos compiler builds the same image and sends it back over the
-   serial port. See [ARM64.md](ARM64.md).
+   serial port. See [ARM64-PORT.md](ARM64-PORT.md).
 
 terryc compiles independent projects at the same time, each in its own process: the compiler,
 the kernel and the boot loaders for `all`, plus the ARM64 kernel for `selfcheck`. A single project
@@ -134,7 +134,7 @@ The banner shows the release, `Anokos Starved Rock 1.0.0`, and `Ver;` prints it 
 method and display. The terminal runs the TerryC command line: type statements such as `Dir;` or
 `Cd("/Kernel");`. It supports line editing (arrows, Home/End, Delete), command history (Up/Down),
 `Cls;` or Ctrl+L to clear, and Ctrl+Alt+C to stop a running command. `Desktop;` starts the
-desktop (windows, a Terminal and a Files app; see [the desktop](docs/manual/desktop.md)).
+desktop (windows, a Terminal and a Files app; see [the desktop](manual/desktop.md)).
 TempleOS's graphics, window manager, sound and text editor were removed in Starved Rock 1.0.0.
 There is no text editor or sound yet: `Man("Dir");` and `Ed("file")` print source lines instead
 of opening an editor.
@@ -156,7 +156,7 @@ for everything: the kernel, the compiler, applications and the command line.
 
 `src/` was extracted **only** from the official `TempleOS.ISO` in `TempleOS/`; no code was taken
 from GitHub mirrors or websites. The ISO uses RedSea, TempleOS's own file system, so it was read
-with [`tools/redsea_extract.py`](tools/redsea_extract.py), a clean-room implementation of RedSea
+with [`tools/redsea_extract.py`](../tools/redsea_extract.py), a clean-room implementation of RedSea
 and TempleOS's LZW compression. Each expanded file was checked against the size in its compression
 header. The files were later renamed from `.HC`/`.HH` to `.TC`/`.TH`.
 
@@ -168,7 +168,7 @@ Reference ISO SHA-256: `5d0fc944e5d89c155c0fc17c148646715bc1db6fa5750c0b913772cf
 
 ## Website and Code City
 
-The website in [`docs/`](docs/) is served by GitHub Pages from the `main` branch. The Code City
+The website in [`docs/`](./) is served by GitHub Pages from the `main` branch. The Code City
 (`docs/code-map/index.html`) and graph view (`docs/code-map/graph.html`) read data generated from
 `src/`. Refresh it after changing the source:
 

@@ -191,7 +191,8 @@ x86-64. Passes 0 to 6 are shared, so the x86 register numbers they allocate are 
 X0-X15, with RSP as SP and RBP as X29. The encoders are in
 [Arm64Lib.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Compiler/Arm64Lib.TC).
 Calls to imports go to `ArmImportTrap`, and `OPTf_GLBLS_ON_DATA_HEAP` and `interrupt`
-functions are rejected. More in [ARM64](arm64.md) and ARM64.md.
+functions are rejected. More in [ARM64](arm64.md) and
+[ARM64-PORT.md](https://github.com/LandonDevAnokos/Anokos/blob/main/docs/ARM64-PORT.md).
 
 ## The assemblers
 

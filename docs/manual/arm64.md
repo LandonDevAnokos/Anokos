@@ -4,7 +4,7 @@ The ARM64 (AArch64) kernel isn't a rewrite: the same TerryC kernel sources are c
 ARM64 by the Anokos compiler, and only the x86-specific parts have ARM64 versions. It runs on
 QEMU's `virt` machine and the emulated Raspberry Pi 3 and 4. This page explains how the port
 works inside. Status and the per-file checklist are in
-[ARM64.md](https://github.com/LandonDevAnokos/Anokos/blob/main/ARM64.md).
+[ARM64-PORT.md](https://github.com/LandonDevAnokos/Anokos/blob/main/docs/ARM64-PORT.md).
 
 ## How a shared file is converted
 
@@ -142,4 +142,5 @@ On Windows hosts the serial console is a localhost TCP port instead of a Unix so
 `run-arm64` prints which one when it leaves QEMU running. The ARM64 shell's `Ver` prints
 `Anokos ARM64 Starved Rock 1.0.0` and the compile time.
 
-See [Building](build.md) and the Raspberry Pi SD card notes in ARM64.md.
+See [Building](build.md) and the Raspberry Pi SD card notes in
+[ARM64-PORT.md](https://github.com/LandonDevAnokos/Anokos/blob/main/docs/ARM64-PORT.md).

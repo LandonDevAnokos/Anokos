@@ -9,7 +9,7 @@ testing on real hardware, reviews, bug reports or documentation. Contributions w
 are welcome too; please review and test them as carefully as your own work, and mention it in your
 pull request.
 
-AI coding agents should read [AGENTS.md](AGENTS.md) first.
+AI coding agents should read [AGENTS.md](../AGENTS.md) first.
 
 ## Workflow
 
@@ -24,14 +24,14 @@ issue first to discuss the design.
 
 ## Where to help
 
-The [roadmap](ROADMAP.md) lists the planned milestones in order. Work on the current milestone
+The [roadmap](../docs/ROADMAP.md) lists the planned milestones in order. Work on the current milestone
 is the most useful, but bug fixes and smaller improvements are always welcome. For work on a
 later milestone, open an issue first so it can be planned around earlier changes; for example,
 the TerryC rename (milestone 1) will touch most files in `src/`.
 
 ## Building and testing
 
-See [BUILDING.md](BUILDING.md). In short:
+See [BUILDING.md](../docs/BUILDING.md). In short:
 
 - Changes outside `src/Kernel/`, `src/Drivers/` and `src/Compiler/` are compiled at boot, so
   `python tools/anokos_build.py iso` followed by `python tools/anokos_build.py run` is enough.
@@ -53,7 +53,7 @@ See [BUILDING.md](BUILDING.md). In short:
 - Follow the existing TerryC style in the file you're editing (tabs for indentation, the existing
   naming conventions such as `CamelCase` functions and `C`-prefixed classes).
 - Only contribute code you have the right to contribute. By submitting a contribution you agree
-  to release it under the project's [LICENSE](LICENSE).
+  to release it under the project's [LICENSE](../LICENSE).
 
 ## Reporting bugs
 
