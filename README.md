@@ -41,7 +41,7 @@ python tools/anokos_build.py all    # build the compiler, kernel, build/Anokos.I
 python tools/anokos_build.py run    # boot it in a virtual machine
 python tools/anokos_build.py run --firmware efi --medium img   # UEFI, from a disk
 
-python tools/anokos_build.py arm64      # compile the ARM64 kernel inside Anokos
+python tools/anokos_build.py arm64      # compile the ARM64 kernel
 python tools/anokos_build.py run-arm64  # boot it in qemu-system-aarch64 (--board virt, rpi3 or rpi4)
 ```
 

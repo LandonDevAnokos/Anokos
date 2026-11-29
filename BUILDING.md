@@ -28,7 +28,7 @@ python tools/anokos_build.py image              # rebuild build/Anokos.ISO and b
 python tools/anokos_build.py run                # boot build/Anokos.ISO in a VM and take a screenshot
 python tools/anokos_build.py run --firmware efi --medium img   # boot the disk image with UEFI
 python tools/anokos_build.py run --keys 'Ver;\r'               # type a command, then screenshot
-python tools/anokos_build.py arm64              # compile the ARM64 kernel inside Anokos
+python tools/anokos_build.py arm64              # compile the ARM64 kernel (terryc, about 4 s)
 python tools/anokos_build.py run-arm64          # boot it in qemu-system-aarch64 (--board virt/rpi3/rpi4)
 python tools/anokos_build.py selfcheck          # in-OS compiler vs. terryc, byte for byte (~2 min)
 ```
@@ -94,12 +94,18 @@ TerryC's compiler runs inside the OS, and also as terryc, a port of it to Python
    `tools/mkefi.py`) and writes `build/Anokos.ISO` from `src/` with the new compiler and kernel.
    `image` (and `all`) also writes `build/Anokos.img`.
 
-3. **Stage 3** (`anokos_build.py arm64`, optional): boots x86-64 Anokos in QEMU with
-   `tools/stage3/Arm64Build.TC` added to its start-up. The Anokos compiler builds
-   `src/Kernel/KernelArm64.PRJ` with its ARM64 back end, and the image comes back over the serial
-   port as `build/arm64/kernel8.img`. terryc builds the same image without a VM:
-   `python tools/terryc/terryc.py src/Kernel/KernelArm64.PRJ --arch arm64 -o build/kernel8.img`.
-   See [ARM64.md](ARM64.md).
+3. **Stage 3** (`anokos_build.py arm64`, optional): terryc compiles
+   `src/Kernel/KernelArm64.PRJ` with its ARM64 back end into `build/arm64/kernel8.img`.
+   With `--compiler vm` it boots x86-64 Anokos in QEMU with `tools/stage3/Arm64Build.TC` added to
+   its start-up instead; the Anokos compiler builds the same image and sends it back over the
+   serial port. See [ARM64.md](ARM64.md).
+
+terryc compiles independent projects at the same time, each in its own process: the compiler,
+the kernel and the boot loaders for `all`, plus the ARM64 kernel for `selfcheck`. A single project
+can't be split, because TerryC compiles it as one stream and runs its `#exe` blocks as it goes.
+`-j N` (`--jobs`) sets how many run at once; the default is the number of CPU cores, and `-j 1`
+compiles one project at a time. On a 16-core PC, `all` takes about 10 s instead of 15 s. Each
+project's output goes to `build/terryc-logs/` and is printed when it finishes.
 
 Everything outside `Kernel/`, `Drivers/` and `Compiler/` (the Anokos system layer and apps) is compiled
 just-in-time at boot, so changes there only need stage 2.

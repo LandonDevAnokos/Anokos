@@ -21,14 +21,19 @@ Usage (from the repository root):
   python tools/anokos_build.py all         # kernel + image
   python tools/anokos_build.py run [iso]   # boot an ISO in the test VM and screenshot it
   python tools/anokos_build.py run --firmware efi --medium img --vm AnokosEfi
-  python tools/anokos_build.py arm64       # cross-compile the ARM64 kernel inside Anokos
+  python tools/anokos_build.py arm64       # compile the ARM64 kernel (terryc; --compiler vm: in Anokos)
   python tools/anokos_build.py run-arm64   # boot build/arm64/kernel8.img in qemu-system-aarch64
   python tools/anokos_build.py selfcheck   # in-OS compiler vs terryc, byte for byte
 
-ARM64 (stage 3): boots x86-64 Anokos (with the compiler and kernel from
-stage 1) in QEMU, runs tools/stage3/Arm64Build.TC there, which compiles
-src/Kernel/KernelArm64.PRJ with the Anokos compiler's ARM64 back end, and
-receives the boot image over the serial port as build/arm64/kernel8.img.
+ARM64 (stage 3): terryc compiles src/Kernel/KernelArm64.PRJ with its ARM64
+back end into build/arm64/kernel8.img.  With --compiler vm: boots x86-64
+Anokos (with the compiler and kernel from stage 1) in QEMU, runs
+tools/stage3/Arm64Build.TC there, which compiles the same project with the
+Anokos compiler, and receives the image over the serial port.
+
+terryc compiles independent projects in parallel, one process each (-j N,
+default: the CPU count): the compiler, the kernel and the boot loaders.
+Each project's output is in build/terryc-logs/.
 
 Self-hosted check (selfcheck): compiles the compiler and kernel with
 terryc (stage 1), builds an ISO with them, boots it (VirtualBox or QEMU)
@@ -246,32 +251,84 @@ def map_to_terryc(raw):
     return TC_PATH.sub(lambda m: ".TC" if m.group(1) == "HC" else ".TH", text).encode("latin-1")
 
 
-def stage1_python(update_src):
-    """Stage 1 with terryc (tools/terryc), the compiler ported to Python."""
+TERRYC = os.path.join(HERE, "terryc", "terryc.py")
+JOBS = os.cpu_count() or 1   # set by --jobs
+
+
+def terryc_job(name, prj, *args):
+    """A terryc compile for run_terryc(): (name, command line)."""
+    return name, [sys.executable, TERRYC, os.path.join(SRC, *prj.split("/")), *args]
+
+
+def run_terryc(jobs):
+    """Run terryc compiles, up to JOBS at a time. Each project is one compile
+    that can't be split (TerryC compiles a project as a single stream, and its
+    #exe blocks run as they're reached), but separate projects don't depend on
+    each other, so they run as separate processes side by side. Their output
+    is printed in order once each finishes; any failure stops the build."""
+    t0 = time.time()
+    logdir = os.path.join(BUILD, "terryc-logs")
+    os.makedirs(logdir, exist_ok=True)
+    pending, running, done = list(jobs), [], {}
+    while pending or running:
+        while pending and len(running) < JOBS:
+            name, cmd = pending.pop(0)
+            # Output goes to a file, not a pipe, so a chatty compile can't
+            # block on a full pipe while another one is being waited for.
+            log = os.path.join(logdir, re.sub(r"[^\w.]+", "_", name) + ".log")
+            f = open(log, "wb")
+            running.append((name, subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT), f, log))
+        for job in list(running):
+            name, proc, f, log = job
+            if proc.poll() is not None:
+                f.close()
+                running.remove(job)
+                done[name] = (proc.returncode, log)
+        if running and (len(running) >= JOBS or not pending):
+            time.sleep(0.05)   # every slot busy, or nothing left to start
+    failed = []
+    for name, _ in jobs:
+        code, log = done[name]
+        out = open(log, "rb").read().decode("utf-8", "replace")
+        if out.strip():
+            print(out.rstrip())
+        if code:
+            failed.append(f"{name}: terryc failed (exit {code}); log {log}")
+    if failed:
+        raise SystemExit("\n".join(failed))
+    if len(jobs) > 1:
+        print(f"terryc: {len(jobs)} projects in {time.time() - t0:.1f}s "
+              f"({min(JOBS, len(jobs))} at a time)")
+
+
+STAGE1_OUTPUTS = [  # project, BIN name, MAP name, BIN path in src/, MAP path in src/
+    ("Compiler/Compiler.PRJ", "Compiler.BIN", "Compiler.MAP",
+     os.path.join("Compiler", "Compiler.BIN"), os.path.join("Compiler", "Compiler.MAP")),
+    ("Kernel/Kernel.PRJ", "Kernel.BIN.C", "Kernel.MAP",
+     KERNEL_REL, os.path.join("Kernel", "Kernel.MAP")),
+]
+
+
+def stage1_python(update_src, extra_jobs=()):
+    """Stage 1 with terryc (tools/terryc), the compiler ported to Python.
+    `extra_jobs` (more terryc compiles, e.g. the boot loaders) run alongside."""
     outdir = os.path.join(BUILD, "kernel")
     os.makedirs(outdir, exist_ok=True)
-    terryc = os.path.join(HERE, "terryc", "terryc.py")
-    outputs = [  # project, BIN name, MAP name, BIN path in src/, MAP path in src/
-        ("Compiler/Compiler.PRJ", "Compiler.BIN", "Compiler.MAP",
-         os.path.join("Compiler", "Compiler.BIN"), os.path.join("Compiler", "Compiler.MAP")),
-        ("Kernel/Kernel.PRJ", "Kernel.BIN.C", "Kernel.MAP",
-         KERNEL_REL, os.path.join("Kernel", "Kernel.MAP")),
-    ]
     print("stage 1: compiling the compiler and kernel with terryc (Python)...")
     t0 = time.time()
-    for prj, bin_name, map_name, bin_src, map_src in outputs:
+    jobs = [terryc_job(prj, prj, "-o", os.path.join(outdir, bin_name),
+                       "--map", os.path.join(outdir, map_name))
+            for prj, bin_name, map_name, _, _ in STAGE1_OUTPUTS]
+    run_terryc(jobs + list(extra_jobs))
+    for prj, bin_name, map_name, bin_src, map_src in STAGE1_OUTPUTS:
         out = os.path.join(outdir, bin_name)
         mp = os.path.join(outdir, map_name)
-        r = subprocess.run([sys.executable, terryc, os.path.join(SRC, *prj.split("/")),
-                            "-o", out, "--map", mp])
-        if r.returncode:
-            raise SystemExit(f"{prj}: terryc failed (exit {r.returncode})")
         for name, path in ((bin_name, out), (map_name, mp)):
             print(f"{name}: {path} ({os.path.getsize(path)} bytes)")
         if update_src:
             shutil.copy(out, os.path.join(SRC, bin_src))
             shutil.copy(mp, os.path.join(SRC, map_src))
-    print(f"stage 1 finished in {time.time() - t0:.0f}s")
+    print(f"stage 1 finished in {time.time() - t0:.1f}s")
     if update_src:
         print("updated the kernel and compiler binaries and maps in src/")
 
@@ -356,19 +413,26 @@ def stage1(vm, timeout, update_src, backend):
         print("updated the kernel and compiler binaries and maps in src/")
 
 
+BOOT_PRJS = ("BootDisk", "BootEFI")
+boot_loaders_built = False   # set once this run has compiled them (e.g. alongside stage 1)
+
+
+def boot_loader_jobs():
+    """terryc compiles of the boot loaders, for run_terryc()."""
+    global boot_loaders_built
+    os.makedirs(BOOT_DIR, exist_ok=True)
+    boot_loaders_built = True
+    return [terryc_job(f"Boot/{prj}.PRJ", f"Boot/{prj}.PRJ", "-o", os.path.join(BOOT_DIR, prj + ".BIN"))
+            for prj in BOOT_PRJS]
+
+
 def boot_loaders():
     """Compile the BIOS disk loader and the UEFI loader (src/Boot) with terryc
-    and wrap the UEFI one in a PE32+ application. Returns their paths."""
-    os.makedirs(BOOT_DIR, exist_ok=True)
-    terryc = os.path.join(HERE, "terryc", "terryc.py")
-    out = {}
-    for prj in ("BootDisk", "BootEFI"):
-        bin_ = os.path.join(BOOT_DIR, prj + ".BIN")
-        r = subprocess.run([sys.executable, terryc, os.path.join(SRC, "Boot", prj + ".PRJ"),
-                            "-o", bin_], capture_output=True, text=True)
-        if r.returncode:
-            raise SystemExit(f"src/Boot/{prj}.PRJ: terryc failed\n{r.stdout}{r.stderr}")
-        out[prj] = bin_
+    (unless that already ran alongside stage 1) and wrap the UEFI one in a
+    PE32+ application. Returns their paths."""
+    if not boot_loaders_built:
+        run_terryc(boot_loader_jobs())
+    out = {prj: os.path.join(BOOT_DIR, prj + ".BIN") for prj in BOOT_PRJS}
     efi = os.path.join(BOOT_DIR, "BOOTX64.EFI")
     with open(efi, "wb") as f:
         f.write(mkefi.make_efi(open(out["BootEFI"], "rb").read()))
@@ -414,6 +478,19 @@ def serial_files(data):
             raise SystemExit(f"{tag}: got {len(raw)} bytes, expected {size}")
         files[tag] = raw
     return files
+
+
+def arm64_python():
+    """Stage 3 with terryc: the same kernel8.img as the in-OS cross build
+    (selfcheck compares the two), in seconds and without a VM."""
+    os.makedirs(ARM64_DIR, exist_ok=True)
+    img = os.path.join(ARM64_DIR, "kernel8.img")
+    print("stage 3: compiling the ARM64 kernel with terryc (Python)...")
+    t0 = time.time()
+    run_terryc([terryc_job("Kernel/KernelArm64.PRJ", "Kernel/KernelArm64.PRJ",
+                           "--arch", "arm64", "-o", img)])
+    print(f"stage 3 finished in {time.time() - t0:.1f}s")
+    print(f"ARM64 image: {img} ({os.path.getsize(img)} bytes)")
 
 
 def arm64(timeout):
@@ -648,18 +725,16 @@ def selfcheck_hook(tree):
 def selfcheck(vm, timeout, backend):
     """Compile the compiler and kernel with terryc, then again inside Anokos
     with the in-OS compiler terryc built, and compare the results."""
-    stage1_python(False)
     outdir = os.path.join(BUILD, "selfcheck")
     os.makedirs(outdir, exist_ok=True)
     # The ARM64 image has no patch table to find SYS_COMPILE_TIME by, so
     # terryc builds it with a recognizable compile time.
     arm_img = os.path.join(outdir, "terryc_kernel8.img")
     arm_time = 0x0123456789ABCDEF
-    r = subprocess.run([sys.executable, os.path.join(HERE, "terryc", "terryc.py"),
-                        os.path.join(SRC, "Kernel", "KernelArm64.PRJ"), "--arch", "arm64",
-                        "-o", arm_img, "--compile-time", hex(arm_time)])
-    if r.returncode:
-        raise SystemExit("KernelArm64.PRJ: terryc failed")
+    # The ARM64 kernel and the boot loaders compile alongside stage 1.
+    stage1_python(False, [terryc_job("Kernel/KernelArm64.PRJ", "Kernel/KernelArm64.PRJ",
+                                     "--arch", "arm64", "-o", arm_img,
+                                     "--compile-time", hex(arm_time))] + boot_loader_jobs())
     iso = os.path.join(BUILD, "selfcheck.ISO")
     stage2(iso, os.path.join(BUILD, "selfcheck_tree"), selfcheck_hook)
     serial_log = os.path.join(BUILD, "selfcheck_serial.log")
@@ -767,6 +842,7 @@ def selfcheck(vm, timeout, backend):
 
 
 def main():
+    global JOBS
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["kernel", "iso", "image", "all", "run", "arm64", "run-arm64",
                                     "selfcheck"])
@@ -777,7 +853,11 @@ def main():
     ap.add_argument("--update-src", action="store_true")
     ap.add_argument("--vm-backend", choices=["auto", "qemu", "vbox"], default="auto")
     ap.add_argument("--compiler", choices=["python", "vm"], default="python",
-                    help="stage 1: terryc (Python, default) or the compiler inside TempleOS in a VM")
+                    help="kernel/all: terryc (Python, default) or the compiler inside TempleOS "
+                    "in a VM; arm64: terryc (default) or the cross compiler inside Anokos in QEMU")
+    ap.add_argument("-j", "--jobs", type=int, default=JOBS,
+                    help=f"terryc compiles to run at once (default: the CPU count, {JOBS}); "
+                    "1 compiles one project at a time")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--board", choices=sorted(ARM64_MACHINES), default="virt")
     ap.add_argument("--firmware", choices=["bios", "efi"], default="bios",
@@ -795,12 +875,14 @@ def main():
                     "run: type it in the VM (VirtualBox) after --wait seconds. Python escapes, "
                     "e.g. 'Dir;\\r'. Then take the screenshot")
     a = ap.parse_args()
+    JOBS = max(1, a.jobs)
     os.makedirs(BUILD, exist_ok=True)
     uses_vm = a.cmd in ("run", "selfcheck") or (a.cmd in ("kernel", "all") and a.compiler == "vm")
     backend = pick_backend(a.vm_backend) if uses_vm else None
     if a.cmd in ("kernel", "all"):
         if a.compiler == "python":
-            stage1_python(a.update_src)
+            # `all` also needs the boot loaders: compile them alongside.
+            stage1_python(a.update_src, boot_loader_jobs() if a.cmd == "all" else ())
         else:
             stage1(a.vm, a.timeout, a.update_src, backend)
     if a.cmd == "iso":
@@ -811,7 +893,10 @@ def main():
         run(a.vm, a.iso, a.wait, backend, a.headless, a.firmware, a.medium, a.disk_ctl,
             a.img, a.keys, a.wait2, a.ovmf)
     if a.cmd == "arm64":
-        arm64(a.timeout)
+        if a.compiler == "python":
+            arm64_python()
+        else:
+            arm64(a.timeout)
     if a.cmd == "run-arm64":
         run_arm64(a.board, a.headless, a.wait, keys=a.keys)
     if a.cmd == "selfcheck":

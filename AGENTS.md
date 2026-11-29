@@ -88,15 +88,18 @@ python3 tools/anokos_build.py image                          # stage 2 only: bui
 python3 tools/anokos_build.py run --headless                 # boot the ISO, screenshot build/run.png
 python3 tools/anokos_build.py run --headless --firmware efi --medium img --disk-ctl usb --keys 'Ver;\r'
 python3 tools/anokos_build.py selfcheck                      # in-OS compiler vs. terryc, x86 and ARM64 (~2 min)
-python3 tools/anokos_build.py arm64                          # stage 3: ARM64 kernel (~6 s)
+python3 tools/anokos_build.py arm64                          # stage 3: ARM64 kernel, terryc (~4 s)
 python3 tools/anokos_build.py run-arm64 --board virt --headless --keys 'Ver\r'   # virt|rpi3|rpi4
 python3 tools/codemap.py                                     # refresh the website's Code City data
 ```
 
 - Stage 1 with terryc prints `Errs:0` for each project; with `--compiler vm` the log is
   `build/stage1_serial.log` and success is `@@ERRORS 0`.
-- Stage 3 log: `build/arm64_serial.log`; on failure the first real error is a few lines after
-  `@@ARM64 START` (filter out hex dump lines and `ParenWarning`s, which are normal).
+- terryc compiles independent projects in parallel (`-j N`, default: the CPU count); each
+  project's output is in `build/terryc-logs/`.
+- Stage 3 with `--compiler vm` logs to `build/arm64_serial.log`; on failure the first real error
+  is a few lines after `@@ARM64 START` (filter out hex dump lines and `ParenWarning`s, which are
+  normal).
 - `run` options: `--firmware bios|efi`, `--medium iso|img`, `--disk-ctl sata|ide|usb` (for
   `img`), `--wait`/`--keys`/`--wait2` to type a command and take the screenshot later.
 - `run-arm64` waits for `@@ARM64 BOOT OK`, types `--keys` on the serial console (the ARM64

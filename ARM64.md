@@ -57,19 +57,19 @@ involved.
 
 ```sh
 python tools/anokos_build.py kernel            # stage 1: build the compiler (with the ARM64 back end)
-python tools/anokos_build.py arm64             # stage 3: compile the ARM64 kernel inside Anokos
+python tools/anokos_build.py arm64             # stage 3: compile the ARM64 kernel (terryc)
 python tools/anokos_build.py run-arm64         # boot it on QEMU virt (add --board rpi3 or rpi4)
 ```
 
-`arm64` boots x86-64 Anokos in QEMU with `tools/stage3/Arm64Build.TC` added to its start-up.
-That runs
+`arm64` compiles `src/Kernel/KernelArm64.PRJ` with terryc in about 4 seconds. With
+`--compiler vm` it boots x86-64 Anokos in QEMU with `tools/stage3/Arm64Build.TC` added to its
+start-up instead. That runs
 
 ```
 Cmp("::/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8");
 ```
 
-and sends `Kernel8.IMG` back over the serial port as `build/arm64/kernel8.img`. Stage 3 takes
-about 6 seconds. `run-arm64` uses `qemu-system-aarch64 -kernel build/arm64/kernel8.img`. It
+and sends `Kernel8.IMG` back over the serial port as `build/arm64/kernel8.img` (about 20 seconds). `run-arm64` uses `qemu-system-aarch64 -kernel build/arm64/kernel8.img`. It
 waits for `@@ARM64 BOOT OK`, saves a screenshot as `build/arm64/run_<board>.png` and logs the serial
 output to `build/arm64/run_<board>_serial.log`. The serial port is the socket
 `build/arm64-<board>-serial.sock` (a localhost TCP port on Windows, where Python has no
