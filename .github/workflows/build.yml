@@ -1,0 +1,41 @@
+# Builds Anokos on every push and pull request with terryc, the TerryC
+# compiler in Python (no VM needed), and keeps the boot images as artifacts.
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: terryc matches the checked-in binaries
+        run: python3 tools/terryc/verify.py
+
+      - name: Build the compiler, kernel and boot image
+        run: python3 tools/anokos_build.py all --headless
+
+      - name: Build the ARM64 kernel
+        run: python3 tools/anokos_build.py arm64
+
+      - name: Keep the images
+        uses: actions/upload-artifact@v4
+        with:
+          name: anokos-${{ github.sha }}
+          path: |
+            build/Anokos.img
+            build/arm64/kernel8.img
+          retention-days: 30

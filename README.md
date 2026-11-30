@@ -1,5 +1,18 @@
 <p align="center">
-  <img src="docs/assets/readme-banner.webp" alt="Anokos" width="100%">
+  <img src="docs/assets/readme-banner.jpg" alt="Anokos" width="560">
+</p>
+
+<p align="center">
+  <a href="https://github.com/LandonDevAnokos/Anokos/actions/workflows/build.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/LandonDevAnokos/Anokos/build.yml?branch=main&style=for-the-badge&logo=github&label=build"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/LandonDevAnokos/Anokos?style=for-the-badge&logo=gnu&color=0b4ea8"></a>
+  <br>
+  <img alt="Repository size" src="https://img.shields.io/github/repo-size/LandonDevAnokos/Anokos">
+  <a href="https://github.com/LandonDevAnokos/Anokos/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/LandonDevAnokos/Anokos?style=flat&color=d4a72c"></a>
+  <a href="https://github.com/LandonDevAnokos/Anokos/forks"><img alt="Forks" src="https://img.shields.io/github/forks/LandonDevAnokos/Anokos?style=flat&color=8c959f"></a>
+  <a href="https://github.com/LandonDevAnokos/Anokos/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/LandonDevAnokos/Anokos?color=4c1"></a>
+  <a href="https://github.com/LandonDevAnokos/Anokos/issues"><img alt="Issues" src="https://img.shields.io/github/issues/LandonDevAnokos/Anokos?color=fe7d37"></a>
+  <br>
+  <a href="https://github.com/LandonDevAnokos/Anokos/releases/latest"><img alt="Download the latest release" src="https://img.shields.io/github/v/release/LandonDevAnokos/Anokos?style=for-the-badge&label=download&color=0b4ea8"></a>
 </p>
 
 <p align="center">
