@@ -122,6 +122,15 @@ terryc's output byte for byte: `Compiler.BIN`, `Kernel.BIN.C`, both MAP files an
 `kernel8.img`, with only the compile timestamp (`SYS_COMPILE_TIME`) masked. Run it after every
 change to `src/Compiler/` or `tools/terryc/`; it takes about two minutes.
 
+### Automatic builds on GitHub
+
+Every push to `main` and every pull request runs
+[`.github/workflows/build.yml`](../.github/workflows/build.yml) on GitHub Actions (Linux):
+`tools/terryc/verify.py`, then `anokos_build.py all` and `anokos_build.py arm64`. The README's
+build badge shows the result. Each run keeps `Anokos.img` and the ARM64 `kernel8.img` as a
+download for 30 days (under the run's "Artifacts"). It doesn't boot the images and doesn't run
+`selfcheck`, which needs a VM.
+
 ## The Anokos terminal
 
 At boot the kernel asks the video BIOS (VBE) for the monitor's native resolution (from its EDID)
