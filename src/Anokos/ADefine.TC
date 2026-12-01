@@ -10,7 +10,7 @@ U0 LoadDocDefines()
   bfh(I64)+=bfh->file_size-1;
   DefinePrint("DD_KERNEL_END","%08X",bfh);
 
-  //$LK,"DD_BOOT_HIGH_LOC_DVD",A="FF:::/Anokos/Opt/Boot/BootDVD.TC,DD_BOOT_HIGH_LOC_DVD"$
+  //$LK,"DD_BOOT_HIGH_LOC_DVD",A="FF:::/System/Anokos/Opt/Boot/BootDVD.TC,DD_BOOT_HIGH_LOC_DVD"$
 
 $TR,"LineRep"$
 $ID,2$DefinePrint("DD_ANOKOS_LOC","80,849");

@@ -5,5 +5,8 @@ Option(OPTf_WARN_PAREN,OFF); //This code parenthesizes freely
 #include "GfxPrim"
 #include "GfxImg"
 #include "GfxComp"
+#include "GfxFx"
+#include "GfxFont"
+#include "GfxJpeg"
 Option(OPTf_WARN_PAREN,ON);
 Cd("..");;

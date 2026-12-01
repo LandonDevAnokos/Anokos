@@ -1,0 +1,621 @@
+//FdeFa taskbar, start button and start menu.
+//
+//The taskbar floats above the bottom of the screen and stops short of
+//the right side, where the start button sits.  Its buttons are the
+//pinned apps (File Explorer, Terminal, Notepad) and the other open
+//windows, grouped by app; the clock and tray are at its right end.
+
+#help_index "Desktop/FdeFa"
+
+#define FDE_PINNED	3
+
+U0 FdeBarLayout()
+{//Where the taskbar and the start button go.
+  I64 S=fde.s;
+  fde.margin=8*S;
+  fde.bar_h=52*S;
+  fde.orb_sz=64*S;
+  fde.orb_x=gfx.w-fde.margin-fde.orb_sz;
+  fde.orb_y=gfx.h-fde.margin-fde.orb_sz;
+  fde.bar_y=gfx.h-fde.margin-fde.bar_h;
+  fde.bar_x=12*S;
+  fde.bar_w=fde.orb_x-14*S-fde.bar_x;
+}
+
+Bool FdeTaskWnd(CWnd *w)
+{//Does w get a taskbar button?
+  return w->flags&WNDF_DECOR && !(w->flags&(WNDF_NOLIST|WNDF_POPUP));
+}
+
+U0 FdeTaskBuild()
+{//The buttons: the pinned apps, then other windows by app.
+  I64 i,j,k,app,best;
+  CWnd *w,*order[WND_MAX];
+  CFdeTaskBttn *b;
+  I64 n=0;
+  fde.task_cnt=0;
+  for (app=0;app<FDE_PINNED;app++) {
+    b=&fde.task_b[fde.task_cnt++];
+    MemSet(b,0,sizeof(CFdeTaskBttn));
+    b->app=app;
+    b->icon=FdeIcon(FdeAppIcon(app),32);
+    b->sm=FdeIcon(FdeAppIcon(app),16);
+  }
+  for (i=0;i<wnd.cnt;i++) //Windows in the order they opened
+    if (FdeTaskWnd(wnd.z[i]))
+      order[n++]=wnd.z[i];
+  for (i=1;i<n;i++) {
+    w=order[i];
+    j=i-1;
+    while (j>=0 && order[j]->id>w->id) {
+      order[j+1]=order[j];
+      j--;
+    }
+    order[j+1]=w;
+  }
+  for (i=0;i<n;i++) {
+    w=order[i];
+    best=-1;
+    for (k=0;k<fde.task_cnt;k++)
+      if (w->icon && fde.task_b[k].sm==w->icon)
+	best=k;
+    if (best<0 && fde.task_cnt<WND_MAX) {
+      best=fde.task_cnt++;
+      b=&fde.task_b[best];
+      MemSet(b,0,sizeof(CFdeTaskBttn));
+      b->app=-1;
+      for (app=0;app<FDA_CNT;app++)
+	if (w->icon==FdeIcon(FdeAppIcon(app),16)) {
+	  b->app=app;
+	  b->icon=FdeIcon(FdeAppIcon(app),32);
+	}
+      if (!b->icon)
+	b->icon=w->icon;
+      b->sm=w->icon;
+    }
+    b=&fde.task_b[best];
+    if (b->n<8)
+      b->wnds[b->n++]=w;
+  }
+}
+
+I64 FdeTaskBttnX(I64 i)
+{
+  return 6*fde.s+i*(fde.task_bw+3*fde.s);
+}
+
+I64 FdeTaskAt(I64 x,I64 y)
+{//Taskbar button at bar point x,y, or -1.
+  I64 i,x0;
+  if (!(4*fde.s<=y<fde.bar_h-4*fde.s))
+    return -1;
+  for (i=0;i<fde.task_cnt;i++) {
+    x0=FdeTaskBttnX(i);
+    if (x0<=x<x0+fde.task_bw && x0+fde.task_bw<fde.tray_x)
+      return i;
+  }
+  return -1;
+}
+
+Bool FdeTaskFocused(CFdeTaskBttn *b)
+{
+  I64 i;
+  for (i=0;i<b->n;i++)
+    if (b->wnds[i]==wnd.focus && !(b->wnds[i]->flags&WNDF_HIDDEN))
+      return TRUE;
+  return FALSE;
+}
+
+U0 FdeBarDraw()
+{//Draw the taskbar: glass, buttons, tray and clock.
+  CGfxSurf *s=&fde.bar->client;
+  I64 S=fde.s,i,x,y,bw,bh=fde.bar_h-8*S,h=fde.bar_h,w=fde.bar_w,tx,ty,
+	hour;
+  CFdeTaskBttn *b;
+  CDateStruct ds;
+  U8 t1[32],t2[32],*ampm="AM";
+  CGfxSurf *ic;
+  CGfxFont *f=fde.f_ui;
+  fde.bar_change=wnd.change_cnt;
+  FdeTaskBuild;
+  GfxClipAll(s);
+  GfxFillA(s,0,0,w,h,0,GFXM_SET);
+  GfxRRect(s,0,0,w,h,6*S,FDE_BAR0,FDE_BAR1,GFXM_SET);
+  GfxRRect(s,0,0,w,h/2,6*S,0x34FFFFFF,0x0AFFFFFF,GFXM_OVER,GFXC_TOP);
+  GfxRRectLine(s,0,0,w,h,6*S,0xD0000000);
+  GfxRRectLine(s,1,1,w-2,h-2,5*S,0x50FFFFFF);
+//Clock
+  Date2Struct(&ds,Now);
+  hour=ds.hour;
+  if (hour>=12) {
+    ampm="PM";
+    hour-=12;
+  }
+  if (!hour) hour=12;
+  StrPrint(t1,"%d:%02d %s",hour,ds.min,ampm);
+  StrPrint(t2,"%z %d, %d",ds.mon-1,
+	"Jan\0Feb\0Mar\0Apr\0May\0Jun\0Jul\0Aug\0Sep\0Oct\0Nov\0Dec",
+	ds.day_of_mon,ds.year);
+  fde.clock_min=ds.min;
+  bw=MaxI64(GfxFontW(f,t1),GfxFontW(f,t2));
+  tx=w-14*S-bw;
+  ty=(h-2*f->line_h)/2;
+  GfxFontText(s,tx+(bw-GfxFontW(f,t1))/2,ty,t1,0xFFFFFF,f,I64_MAX,TRUE);
+  GfxFontText(s,tx+(bw-GfxFontW(f,t2))/2,ty+f->line_h,t2,0xFFFFFF,f,
+	I64_MAX,TRUE);
+//Tray icons
+  x=tx-12*S;
+  fde.wifi_sig=FdeWifiSig;
+  fde.tray_net_w=0;
+  for (i=0;i<3;i++) {
+    if (i==1 && fde.wifi_sig>=WIFI_OFF*8) {//Wi-Fi: signal bars
+      x-=16*S+10*S;
+      FdeSignalDraw(s,x,(h-16*S)/2,fde.wifi_sig&7,0xFFFFFFFF,0x60FFFFFF);
+      fde.tray_net_x=x;
+      fde.tray_net_w=16*S;
+      goto tray_next;
+    }
+    switch (i) {
+      case 0: ic=FdeIcon("TrayBattery",16); break;
+      case 1: ic=FdeIcon("TrayNetwork",16); break;
+      default: ic=FdeIcon("TraySpeaker",16);
+    }
+    if (ic) {
+      x-=ic->w+10*S;
+      GfxBlitOver(s,x,(h-ic->h)/2,ic);
+      if (i==1) {
+	fde.tray_net_x=x;
+	fde.tray_net_w=ic->w;
+      }
+    }
+tray_next:
+    ic=NULL;
+  }
+  fde.tray_x=x-8*S;
+//Buttons
+  fde.task_bw=62*S;
+  for (i=0;i<fde.task_cnt;i++) {
+    b=&fde.task_b[i];
+    x=FdeTaskBttnX(i);
+    y=4*S;
+    if (x+fde.task_bw>=fde.tray_x) break;
+    bw=fde.task_bw;
+    if (b->n && FdeTaskFocused(b)) {
+      GfxRRect(s,x,y,bw,bh,4*S,0x70FFFFFF,0x30A8D8FF,GFXM_OVER);
+      GfxRRectLine(s,x,y,bw,bh,4*S,0xB0FFFFFF);
+      GfxRRectLine(s,x+1,y+1,bw-2,bh-2,3*S,0x60FFFFFF);
+    } else if (b->n || i==fde.task_hot) {
+      if (i==fde.task_hot)
+	GfxRRect(s,x,y,bw,bh,4*S,0x50FFFFFF,0x20A8D8FF,GFXM_OVER);
+      else
+	GfxRRect(s,x,y,bw,bh,4*S,0x30FFFFFF,0x10FFFFFF,GFXM_OVER);
+      GfxRRectLine(s,x,y,bw,bh,4*S,0x80FFFFFF);
+    }
+    if (b->n>1) //More than one window: a second edge
+      GfxFillA(s,x+bw-3*S,y+3*S,S,bh-6*S,0x80FFFFFF);
+    if (b->icon)
+      GfxBlitOver(s,x+(bw-b->icon->w)/2,y+(bh-b->icon->h)/2,b->icon);
+  }
+  WndUpdate(fde.bar);
+}
+
+U0 FdeOrbDraw()
+{//The start button.
+  CGfxSurf *s=&fde.orb->client,*img;
+  U8 name[32];
+  if (fde.start_open)
+    StrPrint(name,"StartOrbDown%d",fde.orb_sz);
+  else if (fde.orb_hot)
+    StrPrint(name,"StartOrbHot%d",fde.orb_sz);
+  else
+    StrPrint(name,"StartOrb%d",fde.orb_sz);
+  GfxFillA(s,0,0,s->w,s->h,0,GFXM_SET);
+  img=FdeArt(name);
+  if (img)
+    GfxBlit(s,(s->w-img->w)/2,(s->h-img->h)/2,img);
+  else
+    GfxRRect(s,0,0,s->w,s->h,14*fde.s,0xFF4E9BEA,0xFF1E56B5);
+  WndUpdate(fde.orb);
+}
+
+U0 FdeTaskClick(I64 i,Bool right)
+{//Click on taskbar button i.
+  CFdeTaskBttn *b=&fde.task_b[i];
+  CFdeMenu m;
+  CWnd *w;
+  I64 j,id;
+  if (right) {
+    FdeMenuInit(&m);
+    if (b->app>=0)
+      FdeMenuAdd(&m,FdeAppName(b->app),1,b->sm,TRUE);
+    if (b->n==1)
+      FdeMenuAdd(&m,"Close window",2);
+    else if (b->n>1)
+      FdeMenuAdd(&m,"Close all windows",2);
+    if (!m.n) return;
+    id=FdeMenuRun(&m,fde.bar_x+FdeTaskBttnX(i),fde.bar_y,TRUE);
+    if (id==1)
+      FdeAppRun(b->app);
+    if (id==2)
+      for (j=0;j<b->n;j++)
+	WndCloseReq(b->wnds[j]);
+    return;
+  }
+  if (!b->n) {
+    FdeAppRun(b->app);
+    return;
+  }
+  for (j=0;j<b->n;j++)
+    if (b->wnds[j]==wnd.focus)
+      break;
+  if (j<b->n) {
+    w=b->wnds[j];
+    if (b->n==1) {//The focused window: minimize it
+      WndShow(w,FALSE);
+      return;
+    }
+    w=b->wnds[(j+1)%b->n]; //Several: go round them
+  } else
+    w=b->wnds[0];
+  WndActivate(w);
+}
+
+U0 FdeBarMenu(I64 x)
+{//Right click on the empty part of the taskbar.
+  CFdeMenu m;
+  FdeMenuInit(&m);
+  FdeMenuAdd(&m,"Task Monitor",1,FdeIcon("TaskMonitor",16));
+  if (FdeMenuRun(&m,fde.bar_x+x,fde.bar_y,TRUE)==1)
+    FdeAppRun(FDA_TASKMON);
+}
+
+U0 FdeBarMs(CWndEvt *e)
+{
+  I64 i=FdeTaskAt(e->x,e->y);
+  switch (e->code) {
+    case MSG_MS_MOVE:
+      if (i!=fde.task_hot) {
+	fde.task_hot=i;
+	FdeBarDraw;
+      }
+      break;
+    case MSG_MS_L_DOWN:
+    case MSG_MS_L_D_DOWN:
+      if (i>=0)
+	FdeTaskClick(i,FALSE);
+      else if (fde.tray_net_w && fde.tray_net_x-5*fde.s<=e->x<
+	    fde.tray_net_x+fde.tray_net_w+5*fde.s)
+	FdeWifiNew;
+      FdeBarDraw;
+      break;
+    case MSG_MS_R_DOWN:
+      if (i>=0)
+	FdeTaskClick(i,TRUE);
+      else if (e->x<fde.tray_x)
+	FdeBarMenu(e->x);
+      break;
+  }
+}
+
+//***** Start menu *****
+
+#define FSM_EXPLORER	1
+#define FSM_TERM	2
+#define FSM_NOTEPAD	3
+#define FSM_PICTURES	4
+#define FSM_TASKMON	5
+#define FSM_ABOUT	6
+#define FSM_LEFT_END	7
+#define FSM_HOME	20
+#define FSM_DOCS	21
+#define FSM_PICS	22
+#define FSM_MUSIC	23
+#define FSM_DOWNLOADS	24
+#define FSM_COMPUTER	25
+#define FSM_BIN		26
+#define FSM_RIGHT_END	27
+#define FSM_SHUTDOWN	40
+#define FSM_MORE	41
+#define FSM_RUN		50
+
+class CFdeStart
+{
+  CWnd	*w;
+  I64	hot,lw,lh,rx,rw;
+  U8	run[128];
+};
+
+U8 *FsmLabel(I64 id,U8 **_icon,U8 **_path)
+{
+  *_icon=NULL;
+  *_path=NULL;
+  switch (id) {
+    case FSM_EXPLORER:	*_icon="Explorer"; return "File Explorer";
+    case FSM_TERM:	*_icon="Terminal"; return "Terminal";
+    case FSM_NOTEPAD:	*_icon="Notepad"; return "Notepad";
+    case FSM_PICTURES:	*_icon="ImageViewer"; return "Photo Viewer";
+    case FSM_TASKMON:	*_icon="TaskMonitor"; return "Task Monitor";
+    case FSM_ABOUT:	*_icon="AnokosLogo"; return "About Anokos";
+    case FSM_HOME:	*_path="~"; return "Anokos User";
+    case FSM_DOCS:	*_path="~/Documents"; return "Documents";
+    case FSM_PICS:	*_path="~/Pictures"; return "Pictures";
+    case FSM_MUSIC:	*_path="~/Music"; return "Music";
+    case FSM_DOWNLOADS:	*_path="~/Downloads"; return "Downloads";
+    case FSM_COMPUTER:	*_path="/"; return "Computer";
+    case FSM_BIN:	*_path=FDE_BIN_DIR; return "Recycle Bin";
+  }
+  return "";
+}
+
+I64 FsmLeftY(CFdeStart *sm,I64 id)
+{//Top of left item id.
+  I64 S=fde.s,y=16*S+(id-FSM_EXPLORER)*44*S;
+  if (id==FSM_ABOUT) y+=12*S;
+  return y;
+}
+
+I64 FsmRightY(CFdeStart *sm,I64 id)
+{
+  I64 S=fde.s,y=84*S+(id-FSM_HOME)*32*S;
+  if (id>=FSM_COMPUTER) y+=12*S;
+  return y;
+}
+
+U0 FsmShutRect(CFdeStart *sm,I64 id,I64 *_x,I64 *_y,I64 *_w,I64 *_h)
+{
+  I64 S=fde.s;
+  *_h=28*S;
+  *_y=sm->w->client.h-*_h-12*S;
+  if (id==FSM_SHUTDOWN) {
+    *_x=sm->rx+8*S;
+    *_w=sm->rw-8*S-30*S;
+  } else {
+    *_x=sm->rx+sm->rw-30*S;
+    *_w=26*S;
+  }
+}
+
+I64 FsmAt(CFdeStart *sm,I64 x,I64 y)
+{
+  I64 S=fde.s,id,y0,bx,by,bw,bh;
+  if (8*S<=x<8*S+sm->lw) {
+    for (id=FSM_EXPLORER;id<FSM_LEFT_END;id++) {
+      y0=FsmLeftY(sm,id);
+      if (y0<=y<y0+40*S)
+	return id;
+    }
+    if (sm->lh+16*S<=y<sm->lh+44*S)
+      return FSM_RUN;
+    return 0;
+  }
+  if (sm->rx<=x<sm->rx+sm->rw) {
+    for (id=FSM_HOME;id<FSM_RIGHT_END;id++) {
+      y0=FsmRightY(sm,id);
+      if (y0<=y<y0+28*S)
+	return id;
+    }
+    for (id=FSM_SHUTDOWN;id<=FSM_MORE;id++) {
+      FsmShutRect(sm,id,&bx,&by,&bw,&bh);
+      if (bx<=x<bx+bw && by<=y<by+bh)
+	return id;
+    }
+  }
+  return 0;
+}
+
+U0 FsmGlassBttn(CGfxSurf *s,I64 x,I64 y,I64 w,I64 h,Bool hot)
+{
+  I64 S=fde.s;
+  if (hot)
+    GfxRRect(s,x,y,w,h,3*S,0x70FFFFFF,0x30A8D8FF,GFXM_OVER);
+  else
+    GfxRRect(s,x,y,w,h,3*S,0x38FFFFFF,0x10FFFFFF,GFXM_OVER);
+  GfxRRectLine(s,x,y,w,h,3*S,0xA0FFFFFF);
+  GfxRRectLine(s,x+1,y+1,w-2,h-2,2*S,0x40000000);
+}
+
+U0 FsmDraw(CFdeStart *sm)
+{
+  CGfxSurf *s=&sm->w->client;
+  I64 S=fde.s,id,y,x,w=s->w,h=s->h,bx,by,bw,bh,tw;
+  U8 *icon,*path,*l;
+  CGfxSurf *ic;
+  CGfxFont *f=fde.f_ui;
+  GfxFillA(s,0,0,w,h,0,GFXM_SET);
+  GfxRRect(s,0,0,w,h,8*S,0xB0283E5C,0xD0121C2C,GFXM_SET);
+  GfxRRect(s,0,0,w,h/3,8*S,0x30FFFFFF,0x04FFFFFF,GFXM_OVER,GFXC_TOP);
+  GfxRRectLine(s,0,0,w,h,8*S,0xD0000000);
+  GfxRRectLine(s,1,1,w-2,h-2,7*S,0x60FFFFFF);
+//Left: the white programs panel
+  GfxRRect(s,8*S,8*S,sm->lw,sm->lh,4*S,0xFFFFFFFF,0xFFF4F7FB,GFXM_SET);
+  GfxRRectLine(s,8*S,8*S,sm->lw,sm->lh,4*S,0xFF8091A8);
+  for (id=FSM_EXPLORER;id<FSM_LEFT_END;id++) {
+    y=FsmLeftY(sm,id);
+    l=FsmLabel(id,&icon,&path);
+    if (id==FSM_ABOUT)
+      GfxFillA(s,20*S,y-8*S,sm->lw-24*S,1,0xFFD6E0EC,GFXM_SET);
+    if (id==sm->hot) {
+      GfxRRect(s,12*S,y,sm->lw-8*S,40*S,3*S,0xFFEEF5FD,0xFFD3E5FA);
+      GfxRRectLine(s,12*S,y,sm->lw-8*S,40*S,3*S,0xFF7DA2CE);
+    }
+    ic=FdeIcon(icon,32);
+    if (ic) GfxBlitOver(s,18*S,y+4*S,ic);
+    FdeText(s,58*S,y+(40*S-f->line_h)/2,l,0x000000,f,sm->lw-56*S,TRUE);
+  }
+//Run box
+  y=sm->lh+16*S;
+  GfxRRect(s,8*S,y,sm->lw,26*S,3*S,0xFFFFFFFF,0xFFF6F8FB,GFXM_SET);
+  if (sm->hot==FSM_RUN || *sm->run)
+    GfxRRectLine(s,8*S,y,sm->lw,26*S,3*S,0xFF3D7BAD);
+  else
+    GfxRRectLine(s,8*S,y,sm->lw,26*S,3*S,0xFF8091A8);
+  ic=FdeIcon("Search",16);
+  if (ic) GfxBlitOver(s,8*S+sm->lw-ic->w-6*S,y+(26*S-ic->h)/2,ic);
+  if (*sm->run) {
+    tw=FdeText(s,14*S,y+(26*S-f->line_h)/2,sm->run,0x000000,f,sm->lw-34*S,
+	  TRUE);
+    GfxFillA(s,15*S+tw,y+5*S,MaxI64(1,S),16*S,0xFF000000,GFXM_SET);
+  } else
+    FdeText(s,14*S,y+(26*S-f->line_h)/2,"Type a TerryC command",0x7A7A7A,
+	  f,sm->lw-34*S,TRUE);
+//Right: picture, places, shut down
+  ic=FdeIcon("UserFolder",48);
+  x=sm->rx+(sm->rw-56*S)/2;
+  GfxRRect(s,x,12*S,56*S,56*S,5*S,0xD0FFFFFF,0xA0DCE8F4,GFXM_OVER);
+  GfxRRectLine(s,x,12*S,56*S,56*S,5*S,0xFF5D7088);
+  if (ic) GfxBlitOver(s,x+4*S,16*S,ic);
+  for (id=FSM_HOME;id<FSM_RIGHT_END;id++) {
+    y=FsmRightY(sm,id);
+    l=FsmLabel(id,&icon,&path);
+    if (id==FSM_COMPUTER)
+      GfxFillA(s,sm->rx+10*S,y-7*S,sm->rw-20*S,1,0x50FFFFFF);
+    if (id==sm->hot)
+      FsmGlassBttn(s,sm->rx+4*S,y,sm->rw-8*S,28*S,TRUE);
+    if (id==FSM_HOME)
+      f=fde.f_bold;
+    else
+      f=fde.f_ui;
+    FdeText(s,sm->rx+14*S,y+(28*S-f->line_h)/2,l,0xFFFFFF,f,sm->rw-20*S,
+	  TRUE);
+  }
+  f=fde.f_ui;
+  FsmShutRect(sm,FSM_SHUTDOWN,&bx,&by,&bw,&bh);
+  FsmGlassBttn(s,bx,by,bw,bh,sm->hot==FSM_SHUTDOWN);
+  GfxFontTextC(s,bx,by+(bh-f->line_h)/2,bw,"Shut down",0xFFFFFF,f,TRUE);
+  FsmShutRect(sm,FSM_MORE,&bx,&by,&bw,&bh);
+  FsmGlassBttn(s,bx,by,bw,bh,sm->hot==FSM_MORE);
+  FexArrow(s,bx+bw/2-2*S,by+bh/2-4*S,4*S,0xFFFFFF,FALSE,TRUE);
+  WndUpdate(sm->w);
+}
+
+Bool FsmDo(CFdeStart *sm,I64 id)
+{//Do start menu item id. TRUE if the menu should close.
+  U8 *icon,*path;
+  CFdeMenu m;
+  I64 bx,by,bw,bh;
+  switch (id) {
+    case FSM_EXPLORER:	FdeAppRun(FDA_EXPLORER);	break;
+    case FSM_TERM:	FdeAppRun(FDA_TERM);		break;
+    case FSM_NOTEPAD:	FdeAppRun(FDA_NOTEPAD);		break;
+    case FSM_PICTURES:	FdeAppRun(FDA_VIEWER);		break;
+    case FSM_TASKMON:	FdeAppRun(FDA_TASKMON);		break;
+    case FSM_ABOUT:	FdeAbout;			break;
+    case FSM_SHUTDOWN:	FdeLeave(FDE_QUIT_OFF);		break;
+    case FSM_RUN:
+      if (*sm->run) {
+	FdeTermNew(sm->run,"Terminal");
+	break;
+      }
+      return FALSE;
+    case FSM_MORE:
+      FdeMenuInit(&m);
+      FdeMenuAdd(&m,"Restart",FDE_QUIT_REBOOT);
+      FdeMenuAdd(&m,"Leave Desktop",FDE_QUIT_TERM);
+      FdeMenuAdd(&m,"-",0);
+      FdeMenuAdd(&m,"Shut down",FDE_QUIT_OFF,FdeIcon("Power",16));
+      FsmShutRect(sm,FSM_MORE,&bx,&by,&bw,&bh);
+      id=FdeMenuRun(&m,sm->w->x+bx,sm->w->y+by+bh);
+      if (id)
+	FdeLeave(id);
+      return TRUE;
+    default:
+      if (FSM_HOME<=id<FSM_RIGHT_END) {
+	FsmLabel(id,&icon,&path);
+	if (id==FSM_BIN && !IsDir(FDE_BIN_DIR)) {
+	  try
+	    DirMk(FDE_BIN_DIR);
+	  catch
+	    Fs->catch_except=TRUE;
+	}
+	FdeExplNew(path);
+      } else
+	return FALSE;
+  }
+  return TRUE;
+}
+
+U0 FdeStartMenu()
+{//Open the start menu above the start button and run it.
+  CFdeStart sm;
+  CWndEvt e;
+  I64 S=fde.s,w=440*S,h=500*S,i,n;
+  MemSet(&sm,0,sizeof(CFdeStart));
+  h=MinI64(h,fde.bar_y-12*S);
+  sm.lw=250*S;
+  sm.lh=h-16*S-44*S;
+  sm.rx=sm.lw+18*S;
+  sm.rw=w-sm.rx-8*S;
+  sm.w=WndNew("Start",gfx.w-fde.margin-w,fde.bar_y-h-8*S,w,h,
+	WNDF_POPUP|WNDF_GLASS|WNDF_MOUSE|WNDF_NOLIST|WNDF_SHADOW|
+	WNDF_CLOSE_MSG,0);
+  if (!sm.w) return;
+  fde.start_open=TRUE;
+  FdeOrbDraw;
+  FsmDraw(&sm);
+  while (TRUE) {
+    WndEvtGet(&e);
+    if (e.code==WND_MSG_CLOSE || e.code==WND_MSG_CMD)
+      break;
+    if (e.code==MSG_KEY_DOWN) {
+      if (e.ch==CH_ESC)
+	break;
+      n=StrLen(sm.run);
+      if (e.ch=='\n') {
+	if (*sm.run) {
+	  FsmDo(&sm,FSM_RUN);
+	  break;
+	}
+	if (sm.hot && FsmDo(&sm,sm.hot))
+	  break;
+      } else if (e.ch==CH_BACKSPACE) {
+	if (n) sm.run[n-1]=0;
+	FsmDraw(&sm);
+      } else if (32<=e.ch<127 && n<126) {
+	sm.run[n]=e.ch;
+	sm.run[n+1]=0;
+	FsmDraw(&sm);
+      }
+      goto sm_next;
+    }
+    if (e.w!=sm.w)
+      goto sm_next;
+    switch (e.code) {
+      case MSG_MS_MOVE:
+	i=FsmAt(&sm,e.x,e.y);
+	if (i!=sm.hot) {
+	  sm.hot=i;
+	  FsmDraw(&sm);
+	}
+	break;
+      case MSG_MS_L_UP:
+	i=FsmAt(&sm,e.x,e.y);
+	if (i && FsmDo(&sm,i))
+	  goto sm_done;
+	break;
+    }
+sm_next:
+    n=0;
+  }
+sm_done:
+  WndDel(sm.w);
+  fde.start_open=FALSE;
+  fde.orb_hot=FALSE;
+  FdeOrbDraw;
+}
+
+U0 FdeOrbMs(CWndEvt *e)
+{
+  Bool hot=0<=e->x<fde.orb_sz && 0<=e->y<fde.orb_sz;
+  switch (e->code) {
+    case MSG_MS_MOVE:
+      if (hot!=fde.orb_hot) {
+	fde.orb_hot=hot;
+	FdeOrbDraw;
+      }
+      break;
+    case MSG_MS_L_DOWN:
+    case MSG_MS_L_D_DOWN:
+      FdeStartMenu;
+      break;
+  }
+}

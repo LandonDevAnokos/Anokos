@@ -1,0 +1,275 @@
+//Remote console: run TerryC and take screenshots from another computer,
+//over UDP port 5150.  tools/anoremote.py is the client:
+//
+//  python tools/anoremote.py run "Ver;"
+//  python tools/anoremote.py shot screen.png
+//
+//Anyone who can send it packets can run commands, so it's meant for a
+//cable between two computers or a trusted network. RemoteStop; turns it
+//off.  The protocol: every request is "ANR1", a U32 id, a U8 op and its
+//data; every reply is "ANR1", the id, op|0x80 and its data.
+//  1 RUN text     run TerryC         reply: U8 state, U32 result length
+//  2 SHOT U8 n    screenshot / n     reply: the same
+//  3 STAT         is it done?        reply: the same
+//  4 GET U32 off  result bytes       reply: U32 off, up to 1400 bytes
+//  5 HELLO        about this machine reply: text
+//  6 PUT U32 size, name                reply: U8 1
+//  7 PUT_DATA U32 off, bytes           reply: U32 off
+//  8 PUT_END      write the file     reply: as RUN
+//A screenshot result is "RGB3", I32 width, I32 height, then RGB bytes.
+
+#help_index "Networking/Remote console"
+
+#define REM_PORT	5150
+#define REM_SIG		'ANR1'
+#define REM_CHUNK	1400
+
+#define REMO_RUN	1
+#define REMO_SHOT	2
+#define REMO_STAT	3
+#define REMO_GET	4
+#define REMO_HELLO	5
+#define REMO_PUT	6	//U32 size, file name: start sending a file
+#define REMO_PUT_DATA	7	//U32 offset, bytes      reply: U32 offset
+#define REMO_PUT_END	8	//write it                reply: as RUN
+
+#define REMS_IDLE	0
+#define REMS_QUEUED	1
+#define REMS_RUNNING	2
+#define REMS_DONE	3
+
+class CRemGlbls
+{
+  CTask	*task;
+  I64	id,op,state,scale,
+	res_len,res_cap;
+  U8	*res,		//The last result
+	cmd[1024],
+	*put_buf,	//A file being sent
+	put_name[256];
+  I64	put_size;
+  Bool	on,capturing,pad[6];
+};
+
+CRemGlbls rcon;
+MemSet(&rcon,0,sizeof(CRemGlbls)); //JIT globals are not zeroed
+
+U0 RemAppend(U8 *st,I64 n)
+{//Add output to the result.
+  U8 *nb;
+  if (rcon.res_len+n+1>rcon.res_cap) {
+    rcon.res_cap=MaxI64(4096,(rcon.res_len+n+1)*2);
+    nb=MAlloc(rcon.res_cap,anokos_task);
+    if (rcon.res) {
+      MemCpy(nb,rcon.res,rcon.res_len);
+      Free(rcon.res);
+    }
+    rcon.res=nb;
+  }
+  MemCpy(rcon.res+rcon.res_len,st,n);
+  rcon.res_len+=n;
+}
+
+Bool RemPutKey(I64 ch,I64)
+{//Output from the remote task goes to the result, not the screen.
+  U8 c;
+  if (!rcon.capturing || Fs!=rcon.task)
+    return FALSE;
+  if (ch) {
+    c=ch;
+    RemAppend(&c,1);
+  }
+  return TRUE;
+}
+
+Bool RemPutS(U8 *st)
+{
+  if (!rcon.capturing || Fs!=rcon.task)
+    return FALSE;
+  RemAppend(st,StrLen(st));
+  return TRUE;
+}
+
+U0 RemShot()
+{//Screenshot into the result: the composed desktop, or the framebuffer.
+  I64 s=ClampI64(rcon.scale,1,8),w,h,x,y,c;
+  U32 *row;
+  U8 *o;
+  I32 *hdr;
+  if (!Bt(&sys_run_level,RLf_VBE)) {
+    RemAppend("No framebuffer (VGA text mode).",31);
+    return;
+  }
+  w=vbe.width/s;
+  h=vbe.height/s;
+  if (12+w*h*3>rcon.res_cap) {
+    Free(rcon.res);
+    rcon.res_cap=12+w*h*3;
+    rcon.res=MAlloc(rcon.res_cap,anokos_task);
+  }
+  hdr=rcon.res;
+  hdr[0]='RGB3';
+  hdr[1]=w;
+  hdr[2]=h;
+  o=rcon.res+12;
+  for (y=0;y<h;y++) {
+    if (gfx.active)
+      row=gfx.scrn->px+y*s*gfx.scrn->stride;
+    else
+      row=vbe.fb(U8 *)+y*s*vbe.pitch;
+    for (x=0;x<w;x++) {
+      c=row[x*s];
+      *o++=c>>16;
+      *o++=c>>8;
+      *o++=c;
+    }
+  }
+  rcon.res_len=12+w*h*3;
+}
+
+U0 RemTask(I64)
+{//Runs the queued request. Commands run here, as in a terminal.
+  Fs->win_inhibit=WIG_USER_TASK_DFT;
+  Cd("~");
+  while (rcon.on) {
+    if (rcon.state==REMS_QUEUED) {
+      rcon.state=REMS_RUNNING;
+      rcon.res_len=0;
+      if (rcon.op==REMO_SHOT)
+	RemShot;
+      else if (rcon.op==REMO_PUT_END) {
+	try {
+	  FileWrite(rcon.put_name,rcon.put_buf,rcon.put_size);
+	  rcon.capturing=TRUE;
+	  "Wrote %s, %d bytes
+",rcon.put_name,rcon.put_size;
+	  rcon.capturing=FALSE;
+	} catch {
+	  rcon.capturing=TRUE;
+	  PutExcept;
+	  rcon.capturing=FALSE;
+	}
+      } else {
+	rcon.capturing=TRUE;
+	try
+	  ExePutS(rcon.cmd);
+	catch
+	  PutExcept;
+	rcon.capturing=FALSE;
+      }
+      rcon.state=REMS_DONE;
+    }
+    Sleep(5);
+  }
+  rcon.task=NULL;
+}
+
+U0 RemReply(CNetIf *nif,U8 *mac,U32 ip,I64 port,I64 id,I64 op,U8 *data,
+	I64 len)
+{
+  U8 buf[REM_CHUNK+32],*b=buf; //A cast of an array name casts its contents
+  *b(U32 *)=REM_SIG;
+  *(b+4)(U32 *)=id;
+  b[8]=op|0x80;
+  MemCpy(b+9,data,len);
+  NetUdpSendTo(nif,mac,ip,REM_PORT,port,b,9+len);
+}
+
+U0 RemRx(CNetIf *nif,U8 *src_mac,U32 src_ip,I64 src_port,I64,U8 *d,I64 len)
+{//From the network driver's task: answer, or queue the work.
+  I64 id,op,off,n;
+  U8 st_buf[8],info[512],chunk_buf[REM_CHUNK+8],*st=st_buf,*chunk=chunk_buf;
+  if (len<9 || *d(U32 *)!=REM_SIG || !rcon.on)
+    return;
+  id=*(d+4)(U32 *);
+  op=d[8];
+  switch (op) {
+    case REMO_PUT:
+      if (len<14 || rcon.state==REMS_QUEUED || rcon.state==REMS_RUNNING)
+	return;
+      n=*(d+9)(U32 *);
+      if (n!=rcon.put_size || !rcon.put_buf) {
+	Free(rcon.put_buf);
+	rcon.put_buf=MAlloc(MaxI64(n,1),anokos_task);
+	rcon.put_size=n;
+      }
+      n=MinI64(len-13,255);
+      MemCpy(rcon.put_name,d+13,n);
+      rcon.put_name[n]=0;
+      st[0]=1;
+      RemReply(nif,src_mac,src_ip,src_port,id,op,st,1);
+      break;
+    case REMO_PUT_DATA:
+      if (len<13 || !rcon.put_buf)
+	return;
+      off=*(d+9)(U32 *);
+      n=len-13;
+      if (off<0 || off+n>rcon.put_size)
+	return;
+      MemCpy(rcon.put_buf+off,d+13,n);
+      RemReply(nif,src_mac,src_ip,src_port,id,op,d+9,4);
+      break;
+    case REMO_PUT_END:
+      if (!rcon.put_buf)
+	return;
+    case REMO_RUN:
+    case REMO_SHOT:
+      if (id!=rcon.id && rcon.state!=REMS_QUEUED && rcon.state!=REMS_RUNNING) {
+	rcon.id=id;
+	rcon.op=op;
+	if (op==REMO_RUN) {
+	  n=MinI64(len-9,1023);
+	  MemCpy(rcon.cmd,d+9,n);
+	  rcon.cmd[n]=0;
+	} else if (len>9)
+	  rcon.scale=d[9];
+	else
+	  rcon.scale=1;
+	rcon.state=REMS_QUEUED;
+      }
+    case REMO_STAT:
+      if (id==rcon.id) {
+	st[0]=rcon.state==REMS_DONE;
+	*(st+1)(U32 *)=rcon.res_len;
+      } else {//Busy with another request
+	st[0]=2;
+	*(st+1)(U32 *)=0;
+      }
+      RemReply(nif,src_mac,src_ip,src_port,id,op,st,5);
+      break;
+    case REMO_GET:
+      if (len<13 || id!=rcon.id || rcon.state!=REMS_DONE)
+	return;
+      off=*(d+9)(U32 *);
+      if (!(0<=off<=rcon.res_len))
+	return;
+      n=MinI64(REM_CHUNK,rcon.res_len-off);
+      *chunk(U32 *)=off;
+      MemCpy(chunk+4,rcon.res+off,n);
+      RemReply(nif,src_mac,src_ip,src_port,id,op,chunk,4+n);
+      break;
+    case REMO_HELLO:
+      StrPrint(info,"Anokos %s %s, %dx%d, %d cores, desktop %s",
+	    OS_RELEASE_NAME,OS_RELEASE,vbe.width,vbe.height,mp_cnt,
+	    desk_env_dft);
+      RemReply(nif,src_mac,src_ip,src_port,id,op,info,StrLen(info));
+      break;
+  }
+}
+
+public Bool RemoteStart()
+{//Listen for the remote console on UDP port 5150.
+  if (rcon.on)
+    return TRUE;
+  rcon.on=TRUE;
+  rcon.state=REMS_IDLE;
+  rcon.id=-1;
+  KeyDevAdd(&RemPutKey,&RemPutS,0x30000000,FALSE);
+  rcon.task=Spawn(&RemTask,NULL,"Remote Console");
+  return NetUdpListen(REM_PORT,&RemRx);
+}
+
+public U0 RemoteStop()
+{//Stop answering the remote console.
+  rcon.on=FALSE;
+}

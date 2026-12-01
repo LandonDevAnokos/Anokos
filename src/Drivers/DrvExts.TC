@@ -1,6 +1,6 @@
 //Declarations for kernel code that registers drivers but is compiled
-//before $LK,"DrvModel",A="FI:::/Drivers/DrvModel.TC"$ (the kernel's other early declarations are in KExts.TC).
-//JIT code gets these from $LK,"DrvC.TH",A="FI:::/Drivers/DrvC.TH"$.
+//before $LK,"DrvModel",A="FI:::/System/Drivers/DrvModel.TC"$ (the kernel's other early declarations are in KExts.TC).
+//JIT code gets these from $LK,"DrvC.TH",A="FI:::/System/Drivers/DrvC.TH"$.
 
 extern CDrvr *DrvrNew(U8 *name,U8 *desc,I64 type,
 	Bool (*fp_init)(CHwDev *hd),I64 flags=0,I64 prio=0);

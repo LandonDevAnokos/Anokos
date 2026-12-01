@@ -72,8 +72,8 @@ A64BSerInit;
 KeyDevAdd(&A64BMirrorPutKey,&A64BMirrorPutS,0x10000000,FALSE);
 A64BSerPrint("\n@@ARM64 START\n");
 try {
-  Cd("::/Kernel");
-  a64b_errs=Cmp("::/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8");
+  Cd("::/System/Kernel");
+  a64b_errs=Cmp("::/System/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8");
 } catch
   PutExcept;
 A64BSerPrint("\n@@ERRORS %d\n",a64b_errs);

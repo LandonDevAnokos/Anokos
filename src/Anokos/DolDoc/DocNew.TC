@@ -37,7 +37,7 @@ Bool IsEditableText(CDocEntry *doc_e)
 
 CDocEntry *DocEntryNewBase(CDoc *doc,I64 type,I64 de_flags=0,
 	I64 x=0,I64 y=0,I64 page_line_num=0)
-{//See also $LK,"MAllocIdent",A="FF:::/Anokos/DolDoc/DocRecalc.TC,MAllocIdent"$ and $MA-X+PU,"CDocEntry",LM="F(\"sizeof(CDocEntry)\");View;"$.
+{//See also $LK,"MAllocIdent",A="FF:::/System/Anokos/DolDoc/DocRecalc.TC,MAllocIdent"$ and $MA-X+PU,"CDocEntry",LM="F(\"sizeof(CDocEntry)\");View;"$.
   CDocEntry *res=CAlloc(sizeof(CDocEntryBase),doc->mem_task);
   res->type=type;
   res->de_flags=de_flags|doldoc.dft_de_flags[type.u8[0]];

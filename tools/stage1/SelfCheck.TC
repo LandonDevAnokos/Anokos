@@ -101,10 +101,10 @@ U0 SCRipTest()
 {//Regression test: an AOT module derefs a constant address (BIOS data
 //area word 0x400, COM1's port). It once came out RIP-relative, reading
 //the module instead. The JIT read of the same word is the reference.
-  U8 *src="#include \"/Kernel/KernelA.TH\"\n"
-	"#include \"/Compiler/CompilerA.TH\"\n"
+  U8 *src="#include \"/System/Kernel/KernelA.TH\"\n"
+	"#include \"/System/Compiler/CompilerA.TH\"\n"
 	"#exe {Option(OPTf_EXTERNS_TO_IMPORTS,ON);};\n"
-	"#include \"/Kernel/KernelB.TH\"\n#include \"/Kernel/KernelC.TH\"\n"
+	"#include \"/System/Kernel/KernelB.TH\"\n#include \"/System/Kernel/KernelC.TH\"\n"
 	"#exe {Option(OPTf_EXTERNS_TO_IMPORTS,OFF);};\n"
 	"\"\\n@@RIPAOT %X\\n\",*0x400(U16 *);\n";
   FileWrite("B:/RipTest.PRJ",src,StrLen(src));
@@ -127,41 +127,42 @@ SCSerPrint("\n@@FCMP %d %d %d %d %d %d %d %d %d %d\n",
       SCFCmp2(sc_f[4],sc_f[2]),SCFCmp2(sc_f[2],sc_f[4]),
       SCFCmp2(sc_f[0],sc_f[1]),SCFCmp2(sc_f[3],sc_f[2]));
 try {
-  DelTree("B:/Kernel");
-  DelTree("B:/Compiler");
-  CopyTree("::/Kernel","B:/Kernel");
-  CopyTree("::/Compiler","B:/Compiler");
-  DelTree("B:/Drivers");
-  CopyTree("::/Drivers","B:/Drivers");
-  DelTree("B:/Anokos");
-  CopyTree("::/Anokos","B:/Anokos"); //KernelArm64.PRJ includes /Anokos/Term
+  DirMk("B:/System"); //The image keeps the sources under /System
+  DelTree("B:/System/Kernel");
+  DelTree("B:/System/Compiler");
+  CopyTree("::/System/Kernel","B:/System/Kernel");
+  CopyTree("::/System/Compiler","B:/System/Compiler");
+  DelTree("B:/System/Drivers");
+  CopyTree("::/System/Drivers","B:/System/Drivers");
+  DelTree("B:/System/Anokos");
+  CopyTree("::/System/Anokos","B:/System/Anokos"); //KernelArm64.PRJ includes /System/Anokos/Term
 //Old outputs (the ISO's binaries) must not be sent by mistake.
-  Del("B:/Compiler/Compiler.BIN*");
-  Del("B:/Compiler/Compiler.MAP*");
-  Del("B:/Kernel/Kernel.MAP*");
+  Del("B:/System/Compiler/Compiler.BIN*");
+  Del("B:/System/Compiler/Compiler.MAP*");
+  Del("B:/System/Kernel/Kernel.MAP*");
   Del("B:/Kernel.MAP*");
-  Del("B:/Kernel/KernelArm64.IMG*");
+  Del("B:/System/Kernel/KernelArm64.IMG*");
   Cd("B:/");
-  sc_errs=Cmp("/Compiler/Compiler","Compiler",,':');
+  sc_errs=Cmp("/System/Compiler/Compiler","Compiler",,':');
   if (!sc_errs) {
     Cd("B:/");
 //The distro's kernel configuration answers, as in AnokosBuild.HC.
     In("TB\nScale2Mem(2048,0x40000)\nT\n\n\n\n\n");
-    sc_errs=Cmp("/Kernel/Kernel","Kernel",,':');
+    sc_errs=Cmp("/System/Kernel/Kernel","Kernel",,':');
   }
 } catch
   PutExcept;
 try {
   Cd("B:/");
-  sc_arm_errs=Cmp("/Kernel/KernelArm64");
+  sc_arm_errs=Cmp("/System/Kernel/KernelArm64");
 } catch
   PutExcept;
 SCSerPrint("\n@@ERRORS %d\n",sc_errs);
 if (!sc_errs) {
-  SCSendFile("B:/Compiler/Compiler.BIN.Z","COMPILER");
-  SCSendFile("B:/Compiler/Compiler.MAP.Z","CMAP");
-  SCSendFile("B:/Kernel/Kernel.BIN.Z","KERNEL");
-  if (!SCSendFile("B:/Kernel/Kernel.MAP.Z","MAP"))
+  SCSendFile("B:/System/Compiler/Compiler.BIN.Z","COMPILER");
+  SCSendFile("B:/System/Compiler/Compiler.MAP.Z","CMAP");
+  SCSendFile("B:/System/Kernel/Kernel.BIN.Z","KERNEL");
+  if (!SCSendFile("B:/System/Kernel/Kernel.MAP.Z","MAP"))
     SCSendFile("B:/Kernel.MAP.Z","MAP");
 }
 try {
@@ -170,5 +171,5 @@ try {
   PutExcept;
 SCSerPrint("\n@@ARM64 ERRORS %d\n",sc_arm_errs);
 if (!sc_arm_errs)
-  SCSendFile("B:/Kernel/KernelArm64.IMG","IMAGE");
+  SCSendFile("B:/System/Kernel/KernelArm64.IMG","IMAGE");
 SCSerPrint("\n@@SELFCHECK DONE\n");

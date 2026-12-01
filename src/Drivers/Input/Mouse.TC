@@ -64,7 +64,7 @@ U0 MsInit()
 }
 
 #ifdef ARCH_ARM64
-#include "/Drivers/Arm64/MsHard"
+#include "/System/Drivers/Arm64/MsHard"
 #else
 U0 MsHardPktRead()
 {
@@ -283,12 +283,17 @@ U0 KbdMsRst()
 }
 
 #ifdef ARCH_ARM64
-#include "/Drivers/Arm64/Mouse"
+#include "/System/Drivers/Arm64/Mouse"
 #else
 Bool MsHardDrvrInstall(I64 dummy=0) //can be spawned
 {
   no_warn dummy;
   I64 i;
+  if (!Kbd8042Present) {//No PS/2 port: don't spend 10 s timing out
+    ms_hard.installed=ms_hard.irqs_working=FALSE;
+    ms_hard.install_attempts++;
+    return FALSE;
+  }
   ms_hard.install_in_progress=TRUE;
   OutU8(0xA1,InU8(0xA1)|0x10);
   ms_hard.installed=ms_hard.irqs_working=FALSE;
@@ -316,13 +321,13 @@ U0 KbdMsHndlr(Bool poll_kbd,Bool poll_ms)
     if (poll_ms && ms_hard.installed && !ms_hard.irqs_working) {
       PUSHFD
       CLI
-      while (InU8(KBD_CTRL)&1)
+      while (InU8(KBD_CTRL)&1 && Kbd8042Present)
 	MsHardPktRead;
       POPFD
     }
 
     if (poll_kbd)
-      while (InU8(KBD_CTRL)&1)
+      while (InU8(KBD_CTRL)&1 && Kbd8042Present)
 	KbdPktRead;
 
     if (kbd.rst)

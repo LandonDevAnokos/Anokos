@@ -5,7 +5,7 @@ error, like when repeatedly #including
 it from the cmd line.
 
 These are many useful kernel
-routines $LK,"::/Kernel/StrA.TC",A="FF:::/Kernel/StrA.TC,PUT_CHARS"$
+routines $LK,"::/System/Kernel/StrA.TC",A="FF:::/System/Kernel/StrA.TC,PUT_CHARS"$
 intended to be called from
 asm.Generally, they preserve
 regs.
@@ -21,7 +21,7 @@ from C, preserve all other regs.
 
 asm {
 //Opcodes are slightly different to make writing my x86_64 assembler easier.
-//See $LK,"::/Compiler/OpCodes.DD"$.
+//See $LK,"::/System/Compiler/OpCodes.DD"$.
 
 MY_WORLD_MSG:
 //Define U8 does not put terminating zeros

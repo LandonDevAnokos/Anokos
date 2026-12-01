@@ -1,0 +1,290 @@
+//Task Monitor: the window's frame inside the client area, in the Windows 7
+//style: menu bar, tabs, the page, status bar, buttons and graphs.
+
+#help_index "Desktop/FdeFa/Task Monitor"
+
+U8 *TmTabName(I64 i)
+{
+  switch (i) {
+    case TMT_PROCS:	return "Processes";
+    case TMT_PERF:	return "Performance";
+    case TMT_START:	return "Startup";
+    case TMT_USERS:	return "Users";
+    case TMT_DETAILS:	return "Details";
+  }
+  return "";
+}
+
+U8 *TmMenuName(I64 i)
+{
+  switch (i) {
+    case 0: return "File";
+    case 1: return "Options";
+    case 2: return "View";
+    case 3: return "Help";
+  }
+  return "";
+}
+
+//***** Layout (client coordinates) *****
+
+I64 TmMenuX(CTm *t,I64 i,I64 *_w)
+{//Left of menu bar title i; its width in *_w.
+  I64 j,x=4*fde.s,w=0;
+  for (j=0;j<=i;j++) {
+    x+=w;
+    w=GfxFontW(fde.f_ui,TmMenuName(j))+16*fde.s;
+  }
+  if (_w) *_w=w;
+  return x;
+}
+
+I64 TmMenuAt(CTm *t,I64 x,I64 y)
+{
+  I64 i,x0,w;
+  if (t->fewer || !(0<=y<t->mb_h))
+    return -1;
+  for (i=0;i<4;i++) {
+    x0=TmMenuX(t,i,&w);
+    if (x0<=x<x0+w)
+      return i;
+  }
+  return -1;
+}
+
+I64 TmTabY(CTm *t)
+{
+  return t->mb_h+6*fde.s;
+}
+
+I64 TmTabX(CTm *t,I64 i,I64 *_w)
+{
+  I64 j,x=6*fde.s+2*fde.s,w=0;
+  for (j=0;j<=i;j++) {
+    x+=w;
+    w=GfxFontW(fde.f_ui,TmTabName(j))+20*fde.s;
+  }
+  if (_w) *_w=w;
+  return x;
+}
+
+I64 TmTabAt(CTm *t,I64 x,I64 y)
+{
+  I64 i,x0,w,ty=TmTabY(t);
+  if (t->fewer || !(ty<=y<ty+t->tab_h))
+    return -1;
+  for (i=0;i<TMT_CNT;i++) {
+    x0=TmTabX(t,i,&w);
+    if (x0<=x<x0+w)
+      return i;
+  }
+  return -1;
+}
+
+U0 TmPage(CTm *t,I64 *_x,I64 *_y,I64 *_w,I64 *_h)
+{//The tab page.
+  I64 S=fde.s;
+  *_x=6*S;
+  *_y=TmTabY(t)+t->tab_h;
+  *_w=t->w->client.w-12*S;
+  *_h=t->w->client.h-*_y-t->stat_h-6*S;
+}
+
+//***** Drawing *****
+
+U0 TmDrawMenuBar(CTm *t)
+{
+  CGfxSurf *s=&t->w->client;
+  I64 S=fde.s,i,x,w;
+  CGfxFont *f=fde.f_ui;
+  GfxGradVA(s,0,0,s->w,t->mb_h,0xFFFFFFFF,0xFFF0F0F0);
+  GfxFill(s,0,t->mb_h-1,s->w,1,0xFFD7D7D7);
+  for (i=0;i<4;i++) {
+    x=TmMenuX(t,i,&w);
+    if (t->menu_hot==i) {
+      GfxRRect(s,x,2*S,w,t->mb_h-4*S,2*S,0xFFF1F6FC,0xFFDCE9F8);
+      GfxRRectLine(s,x,2*S,w,t->mb_h-4*S,2*S,0xFFA8D2F2);
+    }
+    FdeText(s,x+8*S,(t->mb_h-f->line_h)/2,TmMenuName(i),TM_TEXT);
+  }
+}
+
+U0 TmDrawTabs(CTm *t)
+{//Windows 7 tabs: the selected one is white and joins the page.
+  CGfxSurf *s=&t->w->client;
+  I64 S=fde.s,i,x,w,y=TmTabY(t),h=t->tab_h,px,py,pw,ph;
+  CGfxFont *f=fde.f_ui;
+  TmPage(t,&px,&py,&pw,&ph);
+//The page
+  GfxFill(s,px,py,pw,ph,0xFFFFFF);
+  GfxFrame(s,px,py,pw,ph,TM_EDGE);
+  for (i=0;i<TMT_CNT;i++) {
+    if (i==t->tab)
+      goto dt_next;
+    x=TmTabX(t,i,&w);
+    if (i==t->tab_hot) {
+      GfxRRect(s,x,y+2*S,w,h-2*S,2*S,0xFFEAF6FD,0xFFBEE6FD,GFXM_SET,
+	    GFXC_TOP);
+      GfxRRectLine(s,x,y+2*S,w,h-1*S,2*S,0xFF3C7FB1,GFXC_TOP);
+    } else {
+      GfxRRect(s,x,y+2*S,w,h-2*S,2*S,0xFFF2F2F2,0xFFDCDCDC,GFXM_SET,
+	    GFXC_TOP);
+      GfxRRectLine(s,x,y+2*S,w,h-1*S,2*S,0xFF898C95,GFXC_TOP);
+    }
+    GfxFill(s,x,py,w,1,TM_EDGE);
+    FdeText(s,x+10*S,y+2*S+(h-2*S-f->line_h)/2,TmTabName(i),TM_TEXT);
+dt_next:
+    x=0;
+  }
+  x=TmTabX(t,t->tab,&w);
+  x-=2*S;
+  w+=4*S;
+  GfxRRect(s,x,y,w,h+1,2*S,0xFFFFFFFF,0xFFFFFFFF,GFXM_SET,GFXC_TOP);
+  GfxRRectLine(s,x,y,w,h+2*S,2*S,0xFF898C95,GFXC_TOP);
+  GfxFill(s,x+1,py,w-2,2*S,0xFFFFFF);
+  FdeText(s,x+12*S,y+(h-f->line_h)/2,TmTabName(t->tab),TM_TEXT);
+}
+
+U0 TmDrawStatus(CTm *t)
+{//Windows 7 status bar: processes, CPU usage, physical memory.
+  CGfxSurf *s=&t->w->client;
+  CTmData *d=t->d;
+  I64 S=fde.s,y=s->h-t->stat_h,x=8*S,i,n=0,mem=0;
+  U8 buf[64];
+  CGfxFont *f=fde.f_ui;
+  GfxFill(s,0,y,s->w,t->stat_h,TM_FACE);
+  GfxFill(s,0,y,s->w,1,0xD7D7D7);
+  GfxFill(s,0,y+1,s->w,1,0xFFFFFF);
+  for (i=0;i<d->n;i++)
+    if (d->p[i].kind!=TMK_IDLE)
+      n++;
+  if (d->mem_total)
+    mem=d->mem_used*100/d->mem_total;
+  for (i=0;i<3;i++) {
+    switch (i) {
+      case 0: StrPrint(buf,"Processes: %d",n); break;
+      case 1: StrPrint(buf,"CPU Usage: %d%%",(d->cpu10+5)/10); break;
+      case 2: StrPrint(buf,"Physical Memory: %d%%",mem); break;
+    }
+    FdeText(s,x,y+(t->stat_h-f->line_h)/2+S,buf,TM_TEXT);
+    x+=MaxI64(GfxFontW(f,buf)+24*S,130*S);
+    GfxFill(s,x-10*S,y+4*S,1,t->stat_h-7*S,0xC5C5C5);
+    GfxFill(s,x-9*S,y+4*S,1,t->stat_h-7*S,0xFFFFFF);
+  }
+  if (!t->speed) {
+    StrCpy(buf,"Updates paused");
+    FdeText(s,s->w-GfxFontW(f,buf)-12*S,y+(t->stat_h-f->line_h)/2+S,buf,
+	  TM_DIM);
+  }
+}
+
+U0 TmLink(CGfxSurf *s,I64 x,I64 y,U8 *label,Bool up,Bool hot)
+{//"Fewer details" with a round arrow button, Windows 10 style.
+  I64 S=fde.s,r=8*S,cx=x+r,cy=y+r,i;
+  U32 c=0x3C5A80;
+  if (hot) c=TM_LINK;
+  GfxCircle(s,cx,cy,r,0xFFFFFF);
+  GfxRoundFrame(s,x,y,2*r,2*r,r,0xA0A0A0);
+  for (i=0;i<4*S;i++)
+    if (up)
+      GfxFill(s,cx-i,cy-2*S+i,2*i+1,1,c);
+    else
+      GfxFill(s,cx-i,cy+2*S-i,2*i+1,1,c);
+  FdeText(s,x+2*r+6*S,y+r-fde.f_ui->line_h/2,label,c);
+  if (hot)
+    GfxFill(s,x+2*r+6*S,y+r+fde.f_ui->line_h/2,GfxFontW(fde.f_ui,label),
+	  1,c);
+}
+
+U0 TmChevron(CGfxSurf *s,I64 x,I64 y,Bool open,U32 c)
+{//The expand arrow of a tree row (Windows 7 style triangle).
+  I64 S=fde.s,i,n=4*S;
+  if (open)
+    for (i=0;i<n;i++)
+      GfxFill(s,x+i,y+i+S,2*n-1-2*i,1,c);
+  else
+    for (i=0;i<n;i++)
+      GfxFill(s,x+i+S,y+i,1,2*n-1-2*i,c);
+}
+
+I64 TmNice(I64 v)
+{//A round number at least v for a graph's top: 1, 2 or 5 times 10^k.
+  I64 m=1;
+  while (TRUE) {
+    if (v<=m) return m;
+    if (v<=2*m) return 2*m;
+    if (v<=5*m) return 5*m;
+    m*=10;
+  }
+}
+
+I64 TmHistMax(I64 *h1,I64 *h2)
+{
+  I64 i,m=0;
+  for (i=0;i<TM_HIST;i++) {
+    m=MaxI64(m,h1[i]);
+    if (h2) m=MaxI64(m,h2[i]);
+  }
+  return m;
+}
+
+U0 TmGraph(CGfxSurf *s,I64 x,I64 y,I64 w,I64 h,I64 *h1,I64 *h2,I64 max,
+	I64 shift,Bool small=FALSE)
+{//A Windows 7 graph: black, a green grid that moves with time, a green
+//line for h1 (filled below it, as Windows 10 does) and a yellow one for
+//h2.  Values go from 0 to max.
+  I64 S=fde.s,i,j,cell,px,py,lx,ly,off,v;
+  U32 lc;
+  CGfxSurf v_s;
+  if (w<4 || h<4) return;
+  if (max<=0) max=1;
+  GfxFill(s,x,y,w,h,0x000000);
+  GfxSurfView(&v_s,s,x,y,w,h);
+  GfxClipSet(&v_s,0,0,w,h);
+  cell=MaxI64(6*S,h/10);
+  if (small) cell=MaxI64(4*S,h/4);
+  off=shift*MaxI64(1,w/(TM_HIST-1))%cell;
+  for (i=h-1;i>=0;i-=cell)
+    GfxFill(&v_s,0,i,w,1,TM_GRID);
+  for (i=w-1-off;i>=0;i-=cell)
+    GfxFill(&v_s,i,0,1,h,TM_GRID);
+  for (j=0;j<2;j++) {
+    if (j) {
+      if (!h2) break;
+      lc=TM_LINE2;
+    } else
+      lc=TM_LINE;
+    lx=ly=-1;
+    for (i=0;i<TM_HIST;i++) {
+      if (j) v=h2[i];
+      else v=h1[i];
+      px=i*(w-1)/(TM_HIST-1);
+      py=h-1-ClampI64(v,0,max)*(h-2)/max;
+      if (!j && lx>=0) {//Fill below the line
+	for (off=lx+1;off<=px;off++)
+	  GfxBlend(&v_s,off,ly+(py-ly)*(off-lx)/MaxI64(1,px-lx),1,h,
+		0x00FF00,40);
+      }
+      if (lx>=0) {
+	GfxLine(&v_s,lx,ly,px,py,lc);
+	if (!small && S>1)
+	  GfxLine(&v_s,lx,ly+1,px,py+1,lc);
+      }
+      lx=px;
+      ly=py;
+    }
+  }
+  GfxFrame(s,x,y,w,h,0x404040);
+}
+
+U0 TmBttn(CTm *t,I64 id,I64 x,I64 y,I64 w,I64 h,U8 *label,Bool enabled=TRUE)
+{
+  CGfxSurf *s=&t->w->client;
+  if (enabled)
+    FdeBttnDraw(s,x,y,w,h,label,t->hot_bttn==id,FALSE);
+  else {
+    GfxRRect(s,x,y,w,h,3*fde.s,0xFFF4F4F4,0xFFF4F4F4);
+    GfxRRectLine(s,x,y,w,h,3*fde.s,0xFFADB2B5);
+    GfxFontTextC(s,x,y+(h-fde.f_ui->line_h)/2,w,label,0x838383,fde.f_ui);
+  }
+}

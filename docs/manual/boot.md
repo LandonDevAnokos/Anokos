@@ -20,16 +20,16 @@ KStart16.TC   VBE mode, E801/E820 memory maps, PCI BIOS bus count, A20, GDT, CR0
                       -> Kernel.BIN.C at 0x7C00, CORE0_64BIT_INIT in KStart64.TC:
                          boot GDT, leave long mode
 KStart32.TC   patch absolute addresses, build page tables, first code BlkPool
-KStart64.TC   long mode, boot CPU struct, Adam's heap and task, jump to KMain
+KStart64.TC   long mode, boot CPU struct, the Anokos task's heap and task, jump to KMain
 KMain.TC      KMain(): pools, globals, display, hardware detection, timers,
               interrupts, drivers, drives, other cores, keyboard/mouse,
               load the Compiler, ExeFile("StartOS")
-StartOS.TC    JIT-compile headers and the Anokos layer, registry, ~/MakeHome,
-              AnoTermStart
-KMain.TC      SrvTaskCont(): Adam becomes a server task, forever
+StartOS.TC    JIT-compile headers and the Anokos layer, registry, settings,
+              utilities, desktop environments, AnoTermStart
+KMain.TC      SrvTaskCont(): the Anokos task becomes a server task, forever
 ```
 
-Everything above runs in the Adam task, the first task, which never dies. See [Tasks](tasks.md).
+Everything above runs in the Anokos task, the first task, which never dies. See [Tasks](tasks.md).
 
 ## The kernel file and its header
 
@@ -79,7 +79,7 @@ while it loads the kernel at `0x7C00`. Each ends with a hand-coded far jump to
 | File | What it is |
 | --- | --- |
 | `BootDVD.TC` | El Torito stage 1 for CDs/DVDs. Checks for a 64-bit CPU, prints dots while it reads `BDVD_BLK_CNT` 2 KiB blocks, then shifts the image down to align it |
-| `BootDVDIns.TC` | `BootDVDIns` builds the kernel and moves it to `/0000Boot/0000Kernel.BIN.C` |
+| `BootDVDIns.TC` | `BootDVDIns` builds the kernel and moves it to `/System/0000Boot/0000Kernel.BIN.C` |
 | `DskISORedSea.TC` | Writes the ISO and patches `BDVD_BLK_LO`, `BDVD_BLK_CNT`, `BDVD_SHIFT_BLKS` into stage 1 |
 | `BootHD.TC` | Partition boot record. Reads `BHD_BLK_CNT` blocks from `BHD_DAP_BLK` with `INT 0x13` AH=0x42 |
 | `BootHDIns.TC` | `BootHDIns` builds the kernel, moves it to `/Kernel.BIN.C` and patches `BHD_BLK_CNT` and `BHD_DAP_BLK` into the partition's boot record |
@@ -145,7 +145,7 @@ block 88 in it, as on the CD. The loader writes its address and size into the ke
 3. `BootRAMDskMount`, after `BlkDevsInitAll`, removes the CD drive that wasn't probed, mounts the
    RAM disk as `A:` (`BDT_RAM`, `drv_offset` 88, the RAM disk driver in
    [RAMDsk.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Storage/RAMDsk.TC)) and makes it the boot drive, so
-   `DskChg(':')`, `/Compiler` and `~/` all come from it.
+   `DskChg(':')`, `/System/Compiler` and `~/` all come from it.
 
 The drive is writable, but writes stay in memory.
 
@@ -308,15 +308,15 @@ others). `CORE0_32BIT_INIT` is also the entry point for `BootRAM`.
 [KStart64.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KStart64.TC) is
 short. It sets `RLf_64BIT`, initializes the FPU and saves a clean FPU state in the
 `CSysFixedArea` at `SYS_FIXED_AREA` (`0x100000`). That fixed area holds the objects that must
-exist before any heap does: the boot `CCPU`, Adam's `CTask`, the first `CBlkPool` and Adam's
+exist before any heap does: the boot `CCPU`, the Anokos task's `CTask`, the first `CBlkPool` and the Anokos task's
 `CHeapCtrl`.
 
 1. `CPUStructInit` sets up the boot CPU's `CCPU`, and `SET_GS_BASE` makes it `Gs`.
-2. Adam's heap control is filled in by hand (the same work `HeapCtrlInit` does later in TerryC),
-   pointed at `sys_code_bp`, and used for both Adam's `code_heap` and `data_heap`. This sets
-   `RLf_16MEG_ADAM_HEAP_CTRL`.
-3. `TaskInit` builds Adam's task with a `MEM_ADAM_STK` stack, `SET_FS_BASE` makes it `Fs`, and
-   the stack pointer moves to Adam's stack.
+2. The Anokos task's heap control is filled in by hand (the same work `HeapCtrlInit` does later in TerryC),
+   pointed at `sys_code_bp`, and used for both the Anokos task's `code_heap` and `data_heap`. This sets
+   `RLf_16MEG_ANOKOS_HEAP_CTRL`.
+3. `TaskInit` builds the Anokos task with a `MEM_ANOKOS_STK` stack, `SET_FS_BASE` makes it `Fs`, and
+   the stack pointer moves to the Anokos task's stack.
 4. `JMP I32 &KMain`.
 
 `KStart64.TC` also holds `CORE0_64BIT_INIT`, the UEFI entry point (see
@@ -326,19 +326,19 @@ exist before any heap does: the boot `CCPU`, Adam's `CTask`, the first `CBlkPool
 
 `KMain` in
 [KMain.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KMain.TC#L200) is
-ordinary TerryC, running as Adam on CPU 0.
+ordinary TerryC, running as the Anokos task on CPU 0.
 
 | Step | What it does |
 | --- | --- |
-| `adam_task=Fs` | Remembers Adam |
+| `anokos_task=Fs` | Remembers the Anokos task |
 | `BootRAMDskReserve` | Takes the boot RAM disk, if any, out of the usable E820 memory |
 | `BlkPoolsInit` | Gives the rest of RAM to the code and data block pools, sets `RLf_FULL_HEAPS` ([Memory](memory.md#block-pools)) |
 | `SysGlblsInit` | Cache line width, bit tables, `ext` table, `KeyDevInit`, disk cache, `pow10_I64`, progress bars, `dev.mem64_ptr`, fault handler stubs |
 | `Mem32DevInit`, `UncachedAliasAlloc` | Device address bookkeeping and the uncached alias of the low 4 GiB |
 | `BootFwHooksSet` | Gives the firmware type and the UEFI loader's RSDP and SMBIOS addresses to the drivers |
-| `LoadKernel` | Registers the kernel's exported symbols in Adam's hash table (`LoadPass1` with `LDF_NO_ABSS`, since the addresses are already patched) |
+| `LoadKernel` | Registers the kernel's exported symbols in the Anokos task's hash table (`LoadPass1` with `LDF_NO_ABSS`, since the addresses are already patched) |
 | `SysGrInit` | Fills `vbe` from `sys_vbe_info` and clears the screen, or sets up the 80x25 text console; sets `text.cols`/`text.rows` |
-| Task name, `TaskDerivedValsUpdate` | Names Adam "Adam Task CPU00" |
+| Task name, `TaskDerivedValsUpdate` | Names the Anokos task "Anokos Task CPU00" |
 | `SysDefinesLoad` | Loads the system define lists (`ST_MONTHS`, `ST_FILE_ATTRS` and so on) |
 | `Core0Init`, `IntInit1` | Allocates `cpu_structs`, starts the local APIC, loads an IDT of `IntNop` entries |
 | `LBts(..,RLf_RAW)` | From here, `RawPrint` and the raw console work; before this only `Busy` can help you debug |
@@ -352,10 +352,10 @@ ordinary TerryC, running as Adam on CPU 0.
 | `BlkDevsInitAll`, `BootRAMDskMount`, `DskChg(':')` | Finds and mounts drives, changes to the boot drive, sets the home directory, sets `RLf_BLKDEV` ([I/O](io.md)) |
 | `Core0StartMP` | Unless built with `CFG_NO_MP`: wakes the other cores, sets `RLf_MP` ([Multicore](multicore.md)) |
 | `KbdMsInit`, `MsInit`, `KbdInit` | PS/2 keyboard and mouse; `Spawn(&MsHardDrvrInstall)` |
-| `Load("Compiler")` | Loads `/Compiler/Compiler.BIN` and links it to the kernel, sets `RLf_COMPILER` ([Compiler](compiler.md)) |
+| `Load("Compiler")` | Loads `/System/Compiler/Compiler.BIN` and links it to the kernel, sets `RLf_COMPILER` ([Compiler](compiler.md)) |
 | `DbgMode(OFF)`, `TimeCal` | Leaves debug mode, recalibrates |
-| `ExeFile("StartOS")` | JIT-compiles and runs `/StartOS.TC`. If it throws, the exception is shown and the debugger starts |
-| `RLf_ADAM_SERVER`, `SrvTaskCont` | Adam becomes a server task and never returns |
+| `ExeFile("StartOS")` | JIT-compiles and runs `/System/StartOS.TC`. If it throws, the exception is shown and the debugger starts |
+| `RLf_ANOKOS_SERVER`, `SrvTaskCont` | The Anokos task becomes a server task and never returns |
 
 Many lines in `KMain` are generated at compile time by `#exe` blocks that read `kernel_cfg`,
 the answers given when the kernel was compiled (see `KCfg.TC`). That is how the boot drive
@@ -365,28 +365,36 @@ kernel.
 ## StartOS.TC
 
 Once the compiler is loaded, the rest of the system is plain source compiled just-in-time.
-[StartOS.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/StartOS.TC) runs in Adam:
+[StartOS.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/StartOS.TC) runs in the Anokos task:
 
 1. Includes the kernel and compiler headers (`KernelA.TH`, `CompilerA.TH`, `KernelB.TH`,
    `KernelC.TH`, `CompilerB.TH`) so JIT code knows the kernel's types and functions, then calls
-   `HashTablePurge(adam_task->hash_table)`.
-2. Includes `/Anokos/MakeAnokos`, which compiles the Adam layer: math, memory reports, disk
+   `HashTablePurge(anokos_task->hash_table)`.
+2. Includes `/System/Anokos/MakeAnokos`, which compiles the system layer: math, memory reports, disk
    utilities, the debugger reports, DolDoc (after which `RLf_DOC` is set), the registry,
-   autocomplete, and finally the terminal `Term.TC`. (TempleOS also compiled its graphics
-   library, sound, menus, windows and window manager here; they were removed in Starved Rock
-   1.0.0.)
+   autocomplete, the terminal `Term.TC`, the Gfx library, the window system (`Wnd`) and the
+   desktop environment framework `DeskEnv.TC`. (TempleOS also compiled its graphics library,
+   sound, menus, windows and window manager here; they were removed in Starved Rock 1.0.0.)
 3. `RegInit` loads the registry and sets `RLf_REGISTRY`.
-4. Makes `/Tmp` if the drive is writable and sets `RLf_HOME`.
-5. Includes `~/MakeHome`: `HomeLocalize`, the boot and utility code in `/Anokos/Opt`,
-   `HomeWrappers`, the kernel and compiler map files (for the debugger), `HomeKeyPlugIns` and
-   `HomeSys`.
-6. Calls `AnoTermStart` ([Terminal](terminal.md)). It takes over the screen (the framebuffer, or
+4. Makes `/System/Tmp` if the drive is writable.
+5. Sets the keyboard repeat rate, the time zone offset and the mouse scale, and defines empty
+   `UserStartUp` and `SrvStartUp` functions. TempleOS kept these in start-up files in its
+   home directory, which Anokos no longer has. Then it sets `RLf_HOME`.
+6. Includes the boot and utility code in `/System/Anokos/Opt` (`Opt/Boot/MakeBoot` and
+   `Opt/Utils/MakeUtils`) and loads the kernel and compiler map files with `MapFileLoad`, for the
+   debugger.
+7. Includes `/System/DesktopEnvironments/Load`, which the build writes. It compiles each desktop
+   environment in the image, registers it with `DeskEnvAdd` and sets the default. See
+   [The desktop](desktop.md).
+8. Calls `AnoTermStart` ([Terminal](terminal.md)). It takes over the screen (the framebuffer, or
    80x25 VGA text mode without one), spawns the "Term Pump" and "Terminal" tasks, and returns.
+   Before its first prompt the Terminal task starts the default desktop environment, if
+   autostart is on and there is a 32-bit framebuffer.
 
-`StartOS.TC` then ends, `ExeFile` returns into `KMain`, and Adam enters `SrvTaskCont`. In that
-loop Adam waits for jobs other tasks send it (code to compile in Adam's context, for example) and
-runs them. Each task's hash table chains to its parent's, ending at Adam's, which holds the
-kernel's symbols, so anything compiled in Adam is visible to every task. See [Tasks](tasks.md).
+`StartOS.TC` then ends, `ExeFile` returns into `KMain`, and the Anokos task enters `SrvTaskCont`. In that
+loop the Anokos task waits for jobs other tasks send it (code to compile in the Anokos task's context, for example) and
+runs them. Each task's hash table chains to its parent's, ending at the Anokos task's, which holds the
+kernel's symbols, so anything compiled in the Anokos task is visible to every task. See [Tasks](tasks.md).
 
 ## Run levels
 
@@ -403,7 +411,7 @@ the framebuffer and VGA text mode. The `RLf_` constants are bit numbers for
 | `RLf_PATCHED` | `KStart32` | Absolute addresses relocated |
 | `RLf_16MEG_SYS_CODE_BP` | `PageTables.TC` | First code block pool ready |
 | `RLf_64BIT` | `KStart64` | Long mode |
-| `RLf_16MEG_ADAM_HEAP_CTRL` | `KStart64` | Adam can `MAlloc` |
+| `RLf_16MEG_ANOKOS_HEAP_CTRL` | `KStart64` | The Anokos task can `MAlloc` |
 | `RLf_FULL_HEAPS` | `BlkPoolsInit` | All RAM is in the block pools |
 | `RLf_RAW` | `KMain` | Raw screen output works |
 | `RLf_INTERRUPTS` | `KMain` | IDT and IRQs are on |
@@ -412,10 +420,10 @@ the framebuffer and VGA text mode. The `RLf_` constants are bit numbers for
 | `RLf_COMPILER` | `KMain` | The compiler is loaded |
 | `RLf_DOC` | `MakeAnokos.TC` | DolDoc is compiled |
 | `RLf_REGISTRY` | `StartOS.TC` | Registry loaded |
-| `RLf_HOME` | `StartOS.TC` | About to run `~/MakeHome` |
+| `RLf_HOME` | `StartOS.TC` | Settings made; utilities and desktop environments are next |
 | `RLf_AUTO_COMPLETE` | `ACInit.TC` | Autocomplete word lists ready |
-| `RLf_ADAM_SERVER` | `KMain` | Boot finished, Adam is serving |
-| `RLf_ONCE_ADAM`, `RLf_ONCE_USER` | `ARegistry.TC` | The registry's run-once code has run |
+| `RLf_ANOKOS_SERVER` | `KMain` | Boot finished, the Anokos task is serving |
+| `RLf_ONCE_ANOKOS`, `RLf_ONCE_USER` | `ARegistry.TC` | The registry's run-once code has run |
 
 Bits 1 and 14 were TempleOS's `RLf_VGA` (640x480 16-colour mode) and `RLf_WINMGR` (window manager
 running). They're unused since Starved Rock 1.0.0.
@@ -425,10 +433,10 @@ The order on a normal VBE boot:
 ```
 real mode    16BIT, VBE
 protected    32BIT, PATCHED, 16MEG_SYS_CODE_BP
-long mode    64BIT, 16MEG_ADAM_HEAP_CTRL
+long mode    64BIT, 16MEG_ANOKOS_HEAP_CTRL
 KMain        FULL_HEAPS, RAW, INTERRUPTS, BLKDEV, MP, COMPILER
 StartOS      DOC, REGISTRY, HOME
-KMain        ADAM_SERVER
+KMain        ANOKOS_SERVER
 ```
 
 ## On ARM64
@@ -472,13 +480,13 @@ fills `ARM64_RELOCS` and `ARM64_MAINS` with the offsets of two tables it appends
 **KMainArm64** does the work of `KStart64`, on the boot stack: `ArmBoardInit` picks the board
 from the layout, `ArmSerInit` starts the UART, `ArmBanner` prints the board, CPU, EL and load
 address, and `ArmMemInit` reads RAM into `MEM_E820` and seeds `sys_code_bp`. Then it sets `Fs`
-and `Gs` (`ArmSetFs`, `ArmSetGs`), fills in Adam's `CHeapCtrl` in `arm64_sys_fixed`, calls
-`TaskInit(adam,MEM_ADAM_STK)`, and switches to Adam's stack with
-`ArmSwitchStk(adam->rsp,&KMainArm64B)`.
+and `Gs` (`ArmSetFs`, `ArmSetGs`), fills in the Anokos task's `CHeapCtrl` in `arm64_sys_fixed`, calls
+`TaskInit(anokos,MEM_ANOKOS_STK)`, and switches to the Anokos task's stack with
+`ArmSwitchStk(anokos->rsp,&KMainArm64B)`.
 
 **KMainArm64B** follows `KMain` for the parts converted so far:
 
-- `ArmDtbSave` copies the device tree into Adam's heap first, because `BlkPoolsInit` hands out
+- `ArmDtbSave` copies the device tree into the Anokos task's heap first, because `BlkPoolsInit` hands out
   the RAM it sits in.
 - `BlkPoolsInit` (the ARM64 version), `ArmTextInit`, `ArmVideoInit` (ramfb on QEMU, the
   VideoCore mailbox on a Pi; sets `RLf_VBE`), `ArmSysGlblsInit`, `Mem32DevInit`,
@@ -492,7 +500,7 @@ and `Gs` (`ArmSetFs`, `ArmSetGs`), fills in Adam's `CHeapCtrl` in `arm64_sys_fix
 - There is no `StartOS.TC`. `Term.TC` is compiled into the ARM64 kernel (it is in
   `KernelArm64.PRJ`), so the kernel calls `AnoTermStart` itself. With no framebuffer it runs
   `ArmSerialConsole`, a shell on the serial port.
-- It sets `RLf_ADAM_SERVER`, then Adam sleeps in a loop. On x86 Adam runs `SrvTaskCont`, which
+- It sets `RLf_ANOKOS_SERVER`, then the Anokos task sleeps in a loop. On x86 the Anokos task runs `SrvTaskCont`, which
   needs the compiler.
 
 ```
@@ -500,7 +508,7 @@ loader (QEMU -kernel / Pi firmware), MMU off, X0=DTB
 ARM64_ENTRY   park CPUs, EL3/EL2 -> EL1, relocate, stack, VBAR
 ARM64_MMU_INIT  identity map, MMU+caches on
 top-level code blocks (ARM64_MAINS)
-KMainArm64    board, UART, banner, ArmMemInit, Adam heap+task, switch stack
+KMainArm64    board, UART, banner, ArmMemInit, Anokos task heap+task, switch stack
 KMainArm64B   pools, video, globals, IRQs, timer, keyboard, self tests,
-              AnoTermStart (or ArmSerialConsole), Adam idles
+              AnoTermStart (or ArmSerialConsole), the Anokos task idles
 ```

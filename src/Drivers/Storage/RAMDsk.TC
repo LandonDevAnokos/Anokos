@@ -1,4 +1,4 @@
-//RAM disk driver: drives A and B ($LK,"BDT_RAM",A="MN:BDT_RAM"$). The blocks are in Adam's heap, or
+//RAM disk driver: drives A and B ($LK,"BDT_RAM",A="MN:BDT_RAM"$). The blocks are in the Anokos task's heap, or
 //at an address given when the drive was mounted. A RAM disk is always RedSea.
 //The block layer ($LK,"BlkRead",A="MN:BlkRead"$, $LK,"BlkWrite",A="MN:BlkWrite"$, $LK,"BlkDevInit",A="MN:BlkDevInit"$) calls these.
 

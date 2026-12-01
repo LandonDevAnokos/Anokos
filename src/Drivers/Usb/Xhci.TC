@@ -9,7 +9,7 @@
 //controllers work too. The kernel's map is identity, so a pointer is its
 //physical address.
 //
-//What talks to devices is in $LK,"UsbCore",A="FI:::/Drivers/Usb/UsbCore.TC"$, $LK,"UsbHid",A="FI:::/Drivers/Usb/UsbHid.TC"$ and $LK,"UsbMsc",A="FI:::/Drivers/Usb/UsbMsc.TC"$.
+//What talks to devices is in $LK,"UsbCore",A="FI:::/System/Drivers/Usb/UsbCore.TC"$, $LK,"UsbHid",A="FI:::/System/Drivers/Usb/UsbHid.TC"$ and $LK,"UsbMsc",A="FI:::/System/Drivers/Usb/UsbMsc.TC"$.
 
 #help_index "Drivers/USB"
 
@@ -117,7 +117,8 @@ class CUsbEp
 class CUsbIf
 {
   I64	num,alt,cls,sub,proto,ep_cnt,
-	rd_len;		//HID: report descriptor length
+	rd_len,		//HID: report descriptor length
+	aux;		//CDC-ECM: the MAC address string index
   U8	*drvr;		//Which class driver took it, or NULL
   U8	*data;		//Its data
 };
@@ -182,15 +183,15 @@ U0 UsbGlblsInit()
 }
 
 U8 *UsbDmaAlloc(I64 size,I64 align=4096)
-{//Zeroed DMA memory below 2 GiB, in Adam's code heap, never freed while used.
-  return CAllocAligned(size,align,adam_task->code_heap);
+{//Zeroed DMA memory below 2 GiB, in the Anokos task's code heap, never freed while used.
+  return CAllocAligned(size,align,anokos_task->code_heap);
 }
 
 I64 *HwPtNext(I64 *e)
 {//The page table an entry points to; a new empty one if not present.
   I64 *t;
   if (!(*e&1)) {
-    t=CAllocAligned(4096,4096,adam_task->code_heap);
+    t=CAllocAligned(4096,4096,anokos_task->code_heap);
     *e=t(I64)|7;
   }
   return *e&0x000FFFFFFFFFF000;
@@ -902,7 +903,7 @@ I64 UsbClearHalt(CUsbDev *ud,CUsbEp *ep)
 }
 
 U8 *UsbStrGet(CUsbDev *ud,I64 idx)
-{//A string descriptor in ASCII (Adam's heap), or NULL.
+{//A string descriptor in ASCII (the Anokos task's heap), or NULL.
   U8 buf[256],*res;
   I64 i,n,lang;
   if (!idx)

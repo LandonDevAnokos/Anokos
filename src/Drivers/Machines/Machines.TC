@@ -5,7 +5,7 @@
 //machine's devices are matched to drivers the same way ($LK,"DrvrsBind",A="MN:DrvrsBind"$).
 //$LK,"MachineRep",A="MN:MachineRep"$() prints the chosen profile and what was found.
 //
-//To add a machine: a file in ::/Drivers/Machines with a function that
+//To add a machine: a file in ::/System/Drivers/Machines with a function that
 //calls $LK,"MachineNew",A="MN:MachineNew"$() and $LK,"MachNeedAdd",A="MN:MachNeedAdd"$(), included and called from
 //$LK,"MachinesReg",A="MN:MachinesReg"$() below.
 
@@ -99,10 +99,10 @@ public CHwDev *MachNeedDev(CMachNeed *n)
   return res;
 }
 
-#include "/Drivers/Machines/Generic"
-#include "/Drivers/Machines/VirtualBox"
-#include "/Drivers/Machines/QEMU"
-#include "/Drivers/Machines/Chromebook3180"
+#include "/System/Drivers/Machines/Generic"
+#include "/System/Drivers/Machines/VirtualBox"
+#include "/System/Drivers/Machines/QEMU"
+#include "/System/Drivers/Machines/Chromebook3180"
 
 U0 MachinesReg()
 {//Every known machine.

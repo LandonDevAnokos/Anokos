@@ -1,0 +1,488 @@
+//FdeFa Notepad: a plain text editor.
+//
+//It edits the text of a file.  DolDoc files (.TC, .DD, ...) can carry
+//binary sprite data after a 0 byte; Notepad keeps that part unchanged
+//and writes it back after the text.
+
+#help_index "Desktop/FdeFa"
+
+#define NOTE_TAB	4	//Spaces a tab takes
+
+#define NOTEM_NEW	1
+#define NOTEM_OPEN	2
+#define NOTEM_SAVE	3
+#define NOTEM_EXIT	4
+#define NOTEM_ABOUT	5
+
+class CFdeNote
+{
+  CWnd	*w;
+  U8	path[512],
+	*buf,		//The text, len bytes (cap allocated)
+	*tail;		//What followed the text's 0 byte, tail_len bytes
+  I64	len,cap,tail_len,cur,top,
+	*lines,nlines,lcap,	//Where each line starts
+	goal_x,menu_hot,mb_h,pad;
+  Bool	dirty,has_tail;
+};
+
+U0 NoteLinesUpdate(CFdeNote *n)
+{//Find where each line starts.
+  I64 i,*nl;
+  n->nlines=0;
+  for (i=0;i<=n->len;i++)
+    if (!i || n->buf[i-1]=='\n') {
+      if (n->nlines>=n->lcap) {
+	n->lcap=MaxI64(1024,n->lcap*2);
+	nl=MAlloc(n->lcap*sizeof(I64));
+	if (n->lines) {
+	  MemCpy(nl,n->lines,n->nlines*sizeof(I64));
+	  Free(n->lines);
+	}
+	n->lines=nl;
+      }
+      n->lines[n->nlines++]=i;
+    }
+}
+
+I64 NoteLineOf(CFdeNote *n,I64 off)
+{//The line that offset off is on.
+  I64 lo=0,hi=n->nlines-1,mid;
+  while (lo<hi) {
+    mid=(lo+hi+1)/2;
+    if (n->lines[mid]<=off)
+      lo=mid;
+    else
+      hi=mid-1;
+  }
+  return lo;
+}
+
+I64 NoteLineEnd(CFdeNote *n,I64 l)
+{//Offset of the end of line l (its '\n', or the end of the text).
+  if (l+1<n->nlines)
+    return n->lines[l+1]-1;
+  return n->len;
+}
+
+I64 NoteCharW(CFdeNote *n,U8 ch)
+{
+  if (ch=='\t')
+    return NOTE_TAB*GfxFontW(fde.f_ui," ");
+  return GfxFontGlyph(fde.f_ui,ch)->adv;
+}
+
+I64 NoteX(CFdeNote *n,I64 l,I64 off)
+{//Pixel x of offset off on line l.
+  I64 i,x=0;
+  for (i=n->lines[l];i<off;i++)
+    x+=NoteCharW(n,n->buf[i]);
+  return x;
+}
+
+I64 NoteOffAtX(CFdeNote *n,I64 l,I64 x)
+{//Offset on line l nearest pixel x.
+  I64 i,e=NoteLineEnd(n,l),px=0,cw;
+  for (i=n->lines[l];i<e;i++) {
+    cw=NoteCharW(n,n->buf[i]);
+    if (px+cw/2>x)
+      return i;
+    px+=cw;
+  }
+  return e;
+}
+
+I64 NoteRows(CFdeNote *n)
+{//Text lines that fit in the window.
+  return MaxI64(1,(n->w->client.h-n->mb_h-2*n->pad)/fde.f_ui->line_h);
+}
+
+U0 NoteTitle(CFdeNote *n)
+{
+  U8 title[WND_TITLE_LEN],name[64];
+  if (*n->path)
+    FdeShowName(name,FdeBaseName(n->path));
+  else
+    StrCpy(name,"Untitled");
+  if (n->dirty)
+    StrPrint(title,"*%s - Notepad",name);
+  else
+    StrPrint(title,"%s - Notepad",name);
+  WndTitleSet(n->w,title);
+}
+
+U0 NoteDraw(CFdeNote *n)
+{
+  CGfxSurf *s=&n->w->client;
+  I64 S=fde.s,l,y,x,i,e,k,lh=fde.f_ui->line_h,rows,cl,mx;
+  U8 line[512];
+  CGfxFont *f=fde.f_ui;
+//Menu bar
+  GfxGradVA(s,0,0,s->w,n->mb_h,0xFFFFFFFF,0xFFF0F0F0);
+  GfxFill(s,0,n->mb_h-1,s->w,1,0xFFD7D7D7);
+  mx=4*S;
+  for (i=0;i<2;i++) {
+    if (i) StrCpy(line,"Help");
+    else StrCpy(line,"File");
+    k=GfxFontW(f,line)+16*S;
+    if (n->menu_hot==i) {
+      GfxRRect(s,mx,2*S,k,n->mb_h-4*S,2*S,0xFFF1F6FC,0xFFDCE9F8);
+      GfxRRectLine(s,mx,2*S,k,n->mb_h-4*S,2*S,0xFFA8D2F2);
+    }
+    FdeText(s,mx+8*S,(n->mb_h-f->line_h)/2,line,0x000000);
+    mx+=k;
+  }
+//Text
+  GfxFill(s,0,n->mb_h,s->w,s->h-n->mb_h,0xFFFFFFFF);
+  rows=NoteRows(n);
+  cl=NoteLineOf(n,n->cur);
+  y=n->mb_h+n->pad;
+  for (l=n->top;l<n->nlines && l<n->top+rows+1;l++) {
+    e=NoteLineEnd(n,l);
+    k=0;
+    for (i=n->lines[l];i<e && k<500;i++)
+      if (n->buf[i]=='\t') {
+	MemSet(line+k,' ',NOTE_TAB);
+	k+=NOTE_TAB;
+      } else if (n->buf[i]>=32)
+	line[k++]=n->buf[i];
+      else
+	line[k++]='?';
+    line[k]=0;
+    FdeText(s,n->pad,y,line,0x000000,f,s->w-2*n->pad);
+    if (l==cl) {
+      x=n->pad+NoteX(n,l,n->cur);
+      GfxFill(s,x,y,MaxI64(1,S),lh,0xFF000000);
+    }
+    y+=lh;
+  }
+  WndUpdate(n->w);
+}
+
+U0 NoteShowCur(CFdeNote *n)
+{//Scroll so the cursor's line is visible.
+  I64 l=NoteLineOf(n,n->cur),rows=NoteRows(n);
+  if (l<n->top)
+    n->top=l;
+  if (l>=n->top+rows)
+    n->top=l-rows+1;
+  n->top=ClampI64(n->top,0,MaxI64(0,n->nlines-1));
+}
+
+U0 NoteMoveBytes(U8 *dst,U8 *src,I64 cnt)
+{//MemCpy copies forward only: copy backward when dst is after src.
+  if (dst>src)
+    while (cnt-->0)
+      dst[cnt]=src[cnt];
+  else
+    MemCpy(dst,src,cnt);
+}
+
+U0 NoteIns(CFdeNote *n,U8 ch)
+{
+  U8 *nb;
+  if (n->len+1>=n->cap) {
+    n->cap=MaxI64(4096,n->cap*2);
+    nb=MAlloc(n->cap);
+    MemCpy(nb,n->buf,n->len);
+    Free(n->buf);
+    n->buf=nb;
+  }
+  NoteMoveBytes(n->buf+n->cur+1,n->buf+n->cur,n->len-n->cur);
+  n->buf[n->cur++]=ch;
+  n->len++;
+  n->buf[n->len]=0;
+  n->dirty=TRUE;
+}
+
+U0 NoteDelAt(CFdeNote *n,I64 off)
+{
+  if (!(0<=off<n->len))
+    return;
+  NoteMoveBytes(n->buf+off,n->buf+off+1,n->len-off-1);
+  n->len--;
+  n->buf[n->len]=0;
+  if (n->cur>off)
+    n->cur--;
+  n->dirty=TRUE;
+}
+
+Bool NoteLoad(CFdeNote *n,U8 *path)
+{
+  U8 *data;
+  I64 size,i;
+  if (!FileFind(path) || !(data=FileRead(path,&size)))
+    return FALSE;
+  i=0;
+  while (i<size && data[i]) i++;
+  n->cap=MaxI64(4096,i*2+16);
+  n->buf=MAlloc(n->cap);
+  MemCpy(n->buf,data,i);
+  n->len=i;
+  n->buf[i]=0;
+  if (i<size) {//Binary data after the text: keep it as it is
+    n->has_tail=TRUE;
+    n->tail_len=size-i;
+    n->tail=MAlloc(n->tail_len);
+    MemCpy(n->tail,data+i,n->tail_len);
+  }
+  Free(data);
+  StrCpy(n->path,path);
+  return TRUE;
+}
+
+Bool NoteSave(CFdeNote *n)
+{//Write the file. A new one goes in ~/Documents as Untitled.TXT.
+  U8 *data,*abs;
+  I64 i;
+  if (!*n->path) {
+    if (!IsDir("~/Documents"))
+      DirMk("~/Documents");
+    for (i=1;i<1000;i++) {
+      if (i==1)
+	abs=MStrPrint("~/Documents/Untitled.TXT");
+      else
+	abs=MStrPrint("~/Documents/Untitled%d.TXT",i);
+      if (!FileFind(abs)) {
+	StrCpy(n->path,abs);
+	Free(abs);
+	break;
+      }
+      Free(abs);
+    }
+  }
+  data=MAlloc(n->len+n->tail_len+1);
+  MemCpy(data,n->buf,n->len);
+  if (n->has_tail)
+    MemCpy(data+n->len,n->tail,n->tail_len);
+  try {
+    FileWrite(n->path,data,n->len+n->tail_len);
+    n->dirty=FALSE;
+  } catch {
+    Fs->catch_except=TRUE;
+    Free(data);
+    FdeMsgBox("Notepad","The file couldn't be saved.\nThe drive may be read-only.",
+	  "Notepad");
+    return FALSE;
+  }
+  Free(data);
+  NoteTitle(n);
+  return TRUE;
+}
+
+Bool NoteClose(CFdeNote *n)
+{//TRUE if Notepad may close (the changes were saved or dropped).
+  U8 *st,name[64];
+  if (!n->dirty)
+    return TRUE;
+  if (*n->path)
+    FdeShowName(name,FdeBaseName(n->path));
+  else
+    StrCpy(name,"Untitled");
+  st=MStrPrint("Do you want to save changes to %s?",name);
+  if (FdeMsgBox("Notepad",st,"Notepad","Save","Don't Save",TRUE)==1) {
+    Free(st);
+    return NoteSave(n);
+  }
+  Free(st);
+  return TRUE;
+}
+
+I64 NoteMenuAt(CFdeNote *n,I64 x,I64 y,I64 *_x0)
+{//Menu bar title at x,y: 0 File, 1 Help, -1 none.
+  I64 i,mx=4*fde.s,k;
+  if (!(0<=y<n->mb_h))
+    return -1;
+  for (i=0;i<2;i++) {
+    if (i) k=GfxFontW(fde.f_ui,"Help")+16*fde.s;
+    else k=GfxFontW(fde.f_ui,"File")+16*fde.s;
+    if (mx<=x<mx+k) {
+      if (_x0) *_x0=mx;
+      return i;
+    }
+    mx+=k;
+  }
+  return -1;
+}
+
+Bool NoteMenu(CFdeNote *n,I64 which,I64 x0)
+{//Run a menu. FALSE if Notepad should close.
+  CFdeMenu m;
+  I64 id;
+  FdeMenuInit(&m);
+  if (which==0) {
+    FdeMenuAdd(&m,"New",NOTEM_NEW);
+    FdeMenuAdd(&m,"Open...",NOTEM_OPEN);
+    FdeMenuAdd(&m,"Save    Ctrl+S",NOTEM_SAVE);
+    FdeMenuAdd(&m,"-",0);
+    FdeMenuAdd(&m,"Exit",NOTEM_EXIT);
+  } else
+    FdeMenuAdd(&m,"About Notepad",NOTEM_ABOUT);
+  n->menu_hot=which;
+  NoteDraw(n);
+  id=FdeMenuRun(&m,n->w->x+n->w->cl_x+x0,n->w->y+n->w->cl_y+n->mb_h);
+  n->menu_hot=-1;
+  NoteDraw(n);
+  switch (id) {
+    case NOTEM_NEW:	FdeNoteNew;		break;
+    case NOTEM_OPEN:	FdeExplNew("~/Documents"); break;
+    case NOTEM_SAVE:	NoteSave(n);		break;
+    case NOTEM_EXIT:	return !NoteClose(n);
+    case NOTEM_ABOUT:
+      FdeMsgBox("About Notepad","Notepad for FdeFa.\n"
+	    "Open a text or TerryC file from File Explorer to edit it.\n"
+	    "Ctrl+S saves.","Notepad");
+      break;
+  }
+  return TRUE;
+}
+
+U0 NoteKey(CFdeNote *n,CWndEvt *e)
+{
+  I64 l=NoteLineOf(n,n->cur),k=e->sc&0xFF,rows=NoteRows(n),x;
+  Bool vert=FALSE;
+  if (e->ch==CH_CTRLS) {
+    NoteSave(n);
+    return;
+  }
+  switch (k) {
+    case SC_CURSOR_LEFT:
+      if (n->cur>0) n->cur--;
+      break;
+    case SC_CURSOR_RIGHT:
+      if (n->cur<n->len) n->cur++;
+      break;
+    case SC_CURSOR_UP:
+    case SC_CURSOR_DOWN:
+    case SC_PAGE_UP:
+    case SC_PAGE_DOWN:
+      vert=TRUE;
+      x=n->goal_x;
+      if (x<0) x=NoteX(n,l,n->cur);
+      if (k==SC_CURSOR_UP) l--;
+      if (k==SC_CURSOR_DOWN) l++;
+      if (k==SC_PAGE_UP) l-=rows;
+      if (k==SC_PAGE_DOWN) l+=rows;
+      l=ClampI64(l,0,n->nlines-1);
+      n->cur=NoteOffAtX(n,l,x);
+      n->goal_x=x;
+      break;
+    case SC_HOME:
+      n->cur=n->lines[l];
+      break;
+    case SC_END:
+      n->cur=NoteLineEnd(n,l);
+      break;
+    case SC_DELETE:
+      NoteDelAt(n,n->cur);
+      NoteLinesUpdate(n);
+      break;
+    default:
+      if (e->ch==CH_BACKSPACE) {
+	if (n->cur>0)
+	  NoteDelAt(n,n->cur-1);
+	NoteLinesUpdate(n);
+      } else if (e->ch=='\n' || e->ch=='\t' || 32<=e->ch<127) {
+	NoteIns(n,e->ch);
+	NoteLinesUpdate(n);
+      } else
+	return;
+  }
+  if (!vert)
+    n->goal_x=-1;
+  if (n->dirty && !StrOcc(n->w->title,'*'))
+    NoteTitle(n);
+  NoteShowCur(n);
+  NoteDraw(n);
+}
+
+U0 FdeNoteTask(U8 *path)
+{
+  CFdeNote n;
+  CWndEvt e;
+  I64 S=fde.s,i,x0,l;
+  MemSet(&n,0,sizeof(CFdeNote));
+  n.goal_x=-1;
+  n.menu_hot=-1;
+  n.mb_h=22*S;
+  n.pad=4*S;
+  if (path) {
+    if (!NoteLoad(&n,path)) {
+      StrPrint(n.path,"Notepad can't open\n%s",path);
+      FdeMsgBox("Notepad",n.path,"Notepad");
+      Free(path);
+      return;
+    }
+    Free(path);
+  }
+  if (!n.buf) {
+    n.cap=4096;
+    n.buf=CAlloc(n.cap);
+  }
+  NoteLinesUpdate(&n);
+  n.w=WndNew("Notepad",WND_AUTO,WND_AUTO,MinI64(760*S,gfx.w*2/3),
+	MinI64(520*S,(fde.bar_y-wnd.title_h)*3/4),
+	WND_DFT_FLAGS|WNDF_GLASS|WNDF_RESIZE|WNDF_CLOSE_MSG,0xFFFFFF,0,
+	FdeIcon("Notepad",16));
+  if (!n.w)
+    goto nt_done;
+  n.w->min_w=240*S;
+  n.w->min_h=120*S;
+  NoteTitle(&n);
+  NoteDraw(&n);
+  while (TRUE) {
+    WndEvtGet(&e);
+    switch (e.code) {
+      case WND_MSG_CLOSE:
+	if (NoteClose(&n))
+	  goto nt_close;
+	break;
+      case WND_MSG_SIZE:
+	WndResize(n.w,e.x,e.y);
+	NoteShowCur(&n);
+	NoteDraw(&n);
+	break;
+      case MSG_KEY_DOWN:
+	NoteKey(&n,&e);
+	break;
+      case WND_MSG_WHEEL:
+	n.top=ClampI64(n.top+e.x*3,0,MaxI64(0,n.nlines-NoteRows(&n)));
+	NoteDraw(&n);
+	break;
+      case MSG_MS_MOVE:
+	i=NoteMenuAt(&n,e.x,e.y,NULL);
+	if (i!=n.menu_hot) {
+	  n.menu_hot=i;
+	  NoteDraw(&n);
+	}
+	break;
+      case MSG_MS_L_DOWN:
+      case MSG_MS_L_D_DOWN:
+	i=NoteMenuAt(&n,e.x,e.y,&x0);
+	if (i>=0) {
+	  if (!NoteMenu(&n,i,x0))
+	    goto nt_close;
+	} else if (e.y>=n.mb_h) {
+	  l=n.top+(e.y-n.mb_h-n.pad)/fde.f_ui->line_h;
+	  l=ClampI64(l,0,n.nlines-1);
+	  n.cur=NoteOffAtX(&n,l,e.x-n.pad);
+	  n.goal_x=-1;
+	  NoteDraw(&n);
+	}
+	break;
+    }
+  }
+nt_close:
+  WndDel(n.w);
+nt_done:
+  Free(n.buf);
+  Free(n.tail);
+  Free(n.lines);
+}
+
+public CTask *FdeNoteNew(U8 *path=NULL)
+{//Open Notepad, with a file or empty.
+  if (path)
+    path=StrNew(path,anokos_task);
+  return Spawn(&FdeNoteTask,path,"Notepad");
+}

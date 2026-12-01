@@ -1,0 +1,192 @@
+//FdeFa window frames: Aero glass decorations, caption buttons, and the
+//theme (metrics and hooks) FdeFa gives the window system.
+
+#help_index "Desktop/FdeFa"
+
+U0 FdeCapRect(CWnd *w,I64 part,I64 *_x,I64 *_y,I64 *_w,I64 *_h)
+{//Where caption button part (WHP_CLOSE, WHP_MAX, WHP_MIN) is, in window
+//coordinates. *_w is 0 if the window doesn't have it.
+  I64 s=fde.s,cw=48*s,bw=28*s,x=w->w-6*s-cw;
+  *_y=0;
+  *_h=20*s;
+  *_w=0;
+  *_x=0;
+  if (!(w->flags&WNDF_DECOR))
+    return;
+  switch (part) {
+    case WHP_CLOSE:
+      *_x=x;
+      *_w=cw;
+      break;
+    case WHP_MAX:
+      if (w->flags&WNDF_RESIZE) {
+	*_x=x-bw;
+	*_w=bw;
+      }
+      break;
+    case WHP_MIN:
+      if (w->flags&WNDF_RESIZE)
+	*_x=x-2*bw;
+      else
+	*_x=x-bw;
+      *_w=bw;
+      break;
+  }
+}
+
+U0 FdeCapDraw(CWnd *w,I64 part,U8 *kind,Bool act)
+{
+  I64 x,y,ww,hh;
+  U8 name[32],st='N';
+  CGfxSurf *img;
+  FdeCapRect(w,part,&x,&y,&ww,&hh);
+  if (!ww) return;
+  if (wnd.hot==w && wnd.hot_part==part)
+    st='H';
+  else if (!act)
+    st='I';
+  StrPrint(name,"Cap%s%d%c",kind,fde.s,st);
+  img=FdeArt(name);
+  if (img)
+    GfxBlitOver(w->surf,x,y,img);
+  else {//No artwork: a plain button
+    if (part==WHP_CLOSE)
+      GfxRRect(w->surf,x,y,ww,hh,3*fde.s,0xF0E06A4F,0xF0C7432F,GFXM_SET,
+	    GFXC_BOTTOM);
+    else
+      GfxRRect(w->surf,x,y,ww,hh,3*fde.s,0xC0E8F0F8,0xC0B8C8DC,GFXM_SET,
+	    GFXC_BOTTOM);
+  }
+}
+
+U0 FdeGlassBand(CWnd *w,I64 x,I64 y,I64 ww,I64 hh,I64 r,Bool act)
+{//Fill part of the frame with glass: the whole frame's rounded shape,
+//clipped to (x,y,ww,hh).
+  CGfxSurf *s=w->surf;
+  U32 c0=FDE_GLASS_A,c1=FDE_GLASS_A2;
+  I64 corners=GFXC_ALL;
+  if (!act) {
+    c0=FDE_GLASS_I;
+    c1=FDE_GLASS_I2;
+  }
+  if (w->flags&WNDF_MAXED)
+    corners=0;
+  GfxClipSet(s,x,y,ww,hh);
+  GfxRRect(s,0,0,w->w,w->h,r,c0,c1,GFXM_SET,corners);
+  //Gloss: a light band over the top, and a soft diagonal streak
+  GfxRRect(s,0,0,w->w,MinI64(w->h,wnd.title_h*2/3),r,0x46FFFFFF,0x0CFFFFFF,
+	GFXM_OVER,corners&GFXC_TOP);
+  GfxClipAll(s);
+}
+
+U0 FdeDecor(CWnd *w)
+{//Draw w's Aero frame (wnd.decor hook).
+  CGfxSurf *s=w->surf;
+  I64 S=fde.s,b=wnd.border,th=wnd.title_h,cx=w->cl_x,cy=w->cl_y,
+	cw=w->client.w,ch=w->client.h,r=7*S,x,y,max_w,bx,by,bw,bh;
+  Bool act=w==wnd.focus;
+  CGfxFont *f=fde.f_title;
+  if (w->flags&WNDF_MAXED)
+    r=0;
+//Clear the frame, then glass in four bands around the client area.
+  GfxClipAll(s);
+  GfxFillA(s,0,0,w->w,cy,0,GFXM_SET);
+  GfxFillA(s,0,cy,cx,ch,0,GFXM_SET);
+  GfxFillA(s,cx+cw,cy,w->w-cx-cw,ch,0,GFXM_SET);
+  GfxFillA(s,0,cy+ch,w->w,w->h-cy-ch,0,GFXM_SET);
+  FdeGlassBand(w,0,0,w->w,cy,r,act);
+  FdeGlassBand(w,0,cy,cx,ch,r,act);
+  FdeGlassBand(w,cx+cw,cy,w->w-cx-cw,ch,r,act);
+  FdeGlassBand(w,0,cy+ch,w->w,w->h-cy-ch,r,act);
+//Edges: dark outside, light inside, and a line around the client area.
+  if (!(w->flags&WNDF_MAXED)) {
+    GfxRRectLine(s,0,0,w->w,w->h,r,0xB0182030);
+    GfxRRectLine(s,1,1,w->w-2,w->h-2,r-1,0x70FFFFFF);
+  }
+  GfxFillA(s,cx-1,cy-1,cw+2,1,0x90FFFFFF); //Light outer line
+  GfxFillA(s,cx-1,cy+ch,cw+2,1,0x90FFFFFF);
+  GfxFillA(s,cx-1,cy,1,ch,0x90FFFFFF);
+  GfxFillA(s,cx+cw,cy,1,ch,0x90FFFFFF);
+  if (!w->ext_top)
+    GfxFillA(s,cx,cy-1,cw,1,0xFF5D7088,GFXM_SET);
+//Title: icon and text with a glow
+  x=b+4*S;
+  if (w->icon) {
+    GfxBlitOver(s,x,(th-w->icon->h)/2+S,w->icon);
+    x+=w->icon->w+6*S;
+  }
+  FdeCapRect(w,WHP_MIN,&bx,&by,&bw,&bh);
+  max_w=bx-x-8*S;
+  if (f && max_w>0) {
+    y=(th-f->line_h)/2+S;
+    if (act)
+      GfxFontGlow(s,x,y,w->title,0x000000,0xFFFFFF,f,5*S,max_w);
+    else
+      GfxFontGlow(s,x,y,w->title,0x4A4F57,0xFFFFFF,f,5*S,max_w);
+  }
+//Caption buttons
+  FdeCapDraw(w,WHP_MIN,"Min",act);
+  if (w->flags&WNDF_MAXED)
+    FdeCapDraw(w,WHP_MAX,"Res",act);
+  else
+    FdeCapDraw(w,WHP_MAX,"Max",act);
+  FdeCapDraw(w,WHP_CLOSE,"Close",act);
+  if (w->ext_top && w->ext_draw)
+    (*w->ext_draw)(w);
+}
+
+I64 FdePart(CWnd *w,I64 x,I64 y)
+{//Which part of w screen point x,y is on (wnd.part hook).
+  I64 bx,by,bw,bh,part;
+  x-=w->x;
+  y-=w->y;
+  if (!(0<=x<w->w && 0<=y<w->h))
+    return WHP_NONE;
+  if (w->cl_x<=x<w->cl_x+w->client.w && w->cl_y<=y<w->cl_y+w->client.h)
+    return WHP_CLIENT;
+  if (!(w->flags&WNDF_DECOR))
+    return WHP_BORDER;
+  for (part=WHP_CLOSE;part<=WHP_MAX;part++)
+    if (part==WHP_CLOSE || part==WHP_MIN || part==WHP_MAX) {
+      FdeCapRect(w,part,&bx,&by,&bw,&bh);
+      if (bw && bx<=x<bx+bw && by<=y<by+bh)
+	return part;
+    }
+  if (w->ext_top && w->cl_x<=x<w->cl_x+w->client.w &&
+	wnd.title_h<=y<w->cl_y)
+    return WHP_CLIENT; //The owner's controls in the glass
+  if (y<wnd.title_h)
+    return WHP_TITLE;
+  return WHP_BORDER;
+}
+
+U0 FdeThemeInit()
+{//FdeFa's metrics and hooks for the window system. After WndStart().
+  I64 S=fde.s;
+  CGfxSurf *arrow;
+  wnd.border=8*S;
+  wnd.title_h=30*S;
+  wnd.bttn_sz=20*S;
+  wnd.shadow=14*S;
+  wnd.shadow_a=64;
+  wnd.blur=5*S;
+  wnd.glass_pad=wnd.blur*4;
+  wnd.grip=8*S;
+  wnd.bg=0x1B3A63;
+  wnd.client_bg=0xFFFFFF;
+  wnd.click_key=SC_GUI+1; //Right Command (Windows) key clicks, for touchpads
+			//whose clicks don't reach Anokos
+  wnd.decor=&FdeDecor;
+  wnd.part=&FdePart;
+  wnd.work_x0=0;
+  wnd.work_y0=0;
+  wnd.work_x1=gfx.w;
+  wnd.work_y1=fde.bar_y-fde.margin;
+  if (S>1) {//A bigger arrow for big screens
+    arrow=GfxImgTxt(12,19,"XFF000000oFFFFFFFF",WndArrowTxt);
+    GfxCursorSet(GfxScale(arrow,12*S,19*S),0,0);
+    GfxSurfDel(arrow);
+  } else
+    GfxCursorSet(GfxImgTxt(12,19,"XFF000000oFFFFFFFF",WndArrowTxt),0,0);
+  GfxCursorMove(wnd.ms_x,wnd.ms_y,ms_hard.installed);
+}

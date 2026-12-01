@@ -14,12 +14,14 @@ Only two parts of the system are compiled ahead of time:
 
 | Output | From | Used by |
 | --- | --- | --- |
-| `0000Boot/0000Kernel.BIN.C` | `src/Kernel/Kernel.PRJ` | the boot loader |
-| `Compiler/Compiler.BIN` | `src/Compiler/Compiler.PRJ` | the kernel, which loads it at boot |
+| `src/0000Boot/0000Kernel.BIN.C` | `src/Kernel/Kernel.PRJ` | the boot loader |
+| `src/Compiler/Compiler.BIN` | `src/Compiler/Compiler.PRJ` | the kernel, which loads it at boot |
 | `build/arm64/kernel8.img` | `src/Kernel/KernelArm64.PRJ` | ARM64 boards (see [ARM64](arm64.md)) |
 
-Everything else (`src/Anokos`, `src/StartOS.TC`, Home, apps) stays source and is compiled
-just-in-time at boot or when run. Changing those files needs only a new ISO, not a compile.
+Everything else (`src/Anokos`, `src/StartOS.TC`, `src/DesktopEnvironments`, Home, apps) stays
+source and is compiled just-in-time at boot or when run. Changing those files needs only a new
+ISO, not a compile. In the image the binaries are `/System/0000Boot/0000Kernel.BIN.C` and
+`/System/Compiler/Compiler.BIN`.
 
 The compiled binaries are checked into `src/`, so a fresh clone can build an ISO without
 compiling anything.
@@ -53,16 +55,25 @@ you start from nothing, so this path uses the stock TempleOS compiler from the r
 
 1. copies the stock TempleOS tree, and `src/Kernel`, `src/Compiler` and `src/Drivers` under the
    old `.HC`/`.HH` names into `AnokosSrc/`;
-2. adds `tools/stage1/AnokosBuild.HC` and a `HomeSys.HC` that runs it at start-up;
+2. adds `tools/stage1/AnokosBuild.HC`, and a start-up file for stock TempleOS that runs it;
 3. builds an ISO with `tools/build_iso.py` and boots it headless;
-4. `AnokosBuild.HC` compiles the compiler and the kernel, prints `@@ERRORS n`, then sends each
+4. `AnokosBuild.HC` copies the sources to `B:/System/Kernel`, `B:/System/Compiler` and
+   `B:/System/Drivers` (the paths the `#include` lines expect), compiles the compiler and the
+   kernel, prints `@@ERRORS n`, then sends each
    binary as hex between `@@BEGIN TAG size` and `@@END TAG` lines on COM1;
 5. the host reads `build/stage1_serial.log`, checks the sizes and writes `build/kernel/`.
 
 With `--update-src` the binaries and `.MAP` files are also copied into `src/`.
 
-**Stage 2** (`python tools/anokos_build.py iso` or `image`). `stage2()` copies `src/`, drops in
-the binaries from `build/kernel/` (or uses the ones in `src/`), and builds the boot loaders in
+**Stage 2** (`python tools/anokos_build.py iso` or `image`). `stage2()` lays out `src/` as the
+image with `stage_tree()`: the system goes under `/System` and the user's files under `/Home`,
+following `IMAGE_DIRS` in `tools/terryc/vfs.py` (see
+[The Anokos image layout](filesystem.md#the-anokos-image-layout)). It copies the desktop
+environments chosen with `--de` into `/System/DesktopEnvironments` and writes the `Load.TC` there
+that `StartOS.TC` includes (`write_desktops()`). `--de` takes names separated by commas, `all`
+(the default) or `none`; `--de-default NAME` picks the one `Desktop;` starts (default FdeFa), and
+`--no-de-autostart` makes Anokos boot to the terminal instead of the desktop. Then `stage2()`
+drops in the binaries from `build/kernel/` (or uses the ones in `src/`), and builds the boot loaders in
 `src/Boot` (`boot_loaders()`): terryc compiles `BootDisk.PRJ` (MBR and BIOS stage 2) and
 `BootEFI.PRJ` (the UEFI loader) into `build/boot/`, and `tools/mkefi.py` wraps `BootEFI.BIN` in a
 PE32+ application, `build/boot/BOOTX64.EFI`. These are build products, not checked in. Then
@@ -78,11 +89,13 @@ also writes the same bytes to `build/Anokos.img`. The layout and the boot paths 
 
 **Stage 3** (`python tools/anokos_build.py arm64`). By default `arm64_python()` compiles
 `src/Kernel/KernelArm64.PRJ` with terryc into `build/arm64/kernel8.img` (about 4 s). With
-`--compiler vm` the ARM64 kernel is compiled in Anokos itself, in QEMU: `arm64_hook()` copies `tools/stage3/Arm64Build.TC` into the ISO and adds an `#include` of it to
-`HomeSys.TC`. When Anokos boots, it runs
+`--compiler vm` the ARM64 kernel is compiled in Anokos itself, in QEMU: `arm64_hook()` copies
+`tools/stage3/Arm64Build.TC` into the root of the ISO, and `startos_hook()` adds
+`#include "::/Arm64Build"` to `/System/StartOS.TC`, just before `AnoTermStart;`. This image has no
+desktop environments. When Anokos boots, it runs
 
 ```c
-Cmp("::/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8");
+Cmp("::/System/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8");
 ```
 
 and sends `Kernel8.IMG` back over the serial port. `Arm64Build.TC` also adds a KeyDev hook that
@@ -91,8 +104,9 @@ copies all screen output to the serial log, so compile errors end up in
 
 **Self-check** (`python tools/anokos_build.py selfcheck`). Checks that the compiler inside
 Anokos and terryc, its Python port, produce the same bytes. It builds the compiler and kernel
-with terryc, boots an ISO with them and `tools/stage1/SelfCheck.TC`, and there the new in-OS
-compiler compiles `Compiler.PRJ`, `Kernel.PRJ` and `KernelArm64.PRJ` again. The binaries come
+with terryc, boots an ISO with them and `tools/stage1/SelfCheck.TC` (included from
+`/System/StartOS.TC` by `startos_hook()`, like `Arm64Build.TC`), and there the new in-OS
+compiler copies the sources to `B:/System` and compiles `Compiler.PRJ`, `Kernel.PRJ` and `KernelArm64.PRJ` again. The binaries come
 back over the serial port to `build/selfcheck/` and must equal terryc's byte for byte (MAP
 files too), with only the compile timestamp `SYS_COMPILE_TIME` masked. Both compilers zero
 every buffer they copy into a module, so the output doesn't depend on what the heap held.
@@ -109,6 +123,8 @@ every buffer they copy into a module, so the output doesn't depend on what the h
 | `tools/build_qemu.sh` | builds QEMU into `build/qemu/` (for macOS 14, which Homebrew no longer supports) |
 | `tools/redsea_extract.py` | reads RedSea ISOs; used to extract `src/` from the official TempleOS ISO |
 | `tools/codemap.py` | regenerates the website's Code City data from `src/` |
+| `tools/mkfont.py` | makes the anti-aliased fonts in `src/Anokos/Fonts` from DejaVu Sans |
+| `tools/fdefa_art.py` | makes FdeFa's icons in `src/DesktopEnvironments/FdeFa/Icons` |
 
 The VM is QEMU (`--vm-backend qemu`, on Windows, Linux and macOS hosts) or, on x86 hosts,
 VirtualBox (`--vm-backend vbox`). QEMU runs an i440FX PC with an IDE CD drive and standard VGA.
@@ -125,6 +141,14 @@ For kernel or compiler work:
 python tools/anokos_build.py kernel                       # terryc, about 15 s
 python tools/anokos_build.py all --update-src --headless  # rebuild, update src/, make the ISO
 python tools/anokos_build.py run --headless               # boot it, screenshot build/run.png
+```
+
+Anokos starts the default desktop environment at boot. To type commands into the terminal with
+`run --keys`, build the image with `--no-de-autostart` (or `--de none`):
+
+```sh
+python tools/anokos_build.py image --no-de-autostart
+python tools/anokos_build.py run --headless --keys 'Ver;\r'
 ```
 
 For ARM64 work, rebuild the compiler with `kernel` only if you changed the compiler, then:

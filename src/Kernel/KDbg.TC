@@ -591,7 +591,7 @@ U0 Fault3(I64 fault_num,I64 fault_err_code)
 }
 
 U0 Fault2(I64 fault_num,I64 fault_err_code)
-{//Called from $LK,"Fault2",A="FF:::/Kernel/KInts.TC,Fault2"$.
+{//Called from $LK,"Fault2",A="FF:::/System/Kernel/KInts.TC,Fault2"$.
 //$BK,1$Be careful not to swap-out and ruin the saved context$BK,0$
   Bool was_raw,was_single_user,was_silent,was_in_dbg;
   I64  i,old_raw_flags=text.raw_flags;

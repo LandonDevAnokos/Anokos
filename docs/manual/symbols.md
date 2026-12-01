@@ -31,7 +31,7 @@ allocates `size` buckets, which must be a power of two, and sets `mask=size-1`. 
 has `TASK_HASH_TABLE_SIZE` (1024) buckets.
 
 `CHashSrcSym` adds what a symbol from source needs: `src_link` (a DolDoc link such as
-`FL:/Kernel/KTask.TC,314`), `idx` (its help index), `dbg_info` (line-to-address table),
+`FL:/System/Kernel/KTask.TC,314`), `idx` (its help index), `dbg_info` (line-to-address table),
 `import_name` and `ie_lst` (pending import/export patches during AOT). Most entry classes
 derive from it.
 
@@ -91,11 +91,11 @@ Common masks are `HTG_SRC_SYM` (symbols that come from source), `HTG_ALL`, and
 `TaskInit` gives every task a table, and `Spawn` in
 [KTask.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KTask.TC) chains it
 to the parent's: `task->hash_table->next=parent->hash_table`. The default parent is the CPU's
-Seth task; the chain always ends at the Adam task. When the compiler loads, `AsmHashLoad`
-hangs its own table of keywords, registers, opcodes and internal types below Adam's:
+Seth task; the chain always ends at the Anokos task. When the compiler loads, `AsmHashLoad`
+hangs its own table of keywords, registers, opcodes and internal types below the Anokos task's:
 
 ```
-user task table --> parent table --> ... --> Adam table --> cmp.asm_hash
+user task table --> parent table --> ... --> the Anokos task table --> cmp.asm_hash
  (its own funs,                         (kernel, compiler,     (keywords, regs,
   globals, defines)                      Anokos layer)          opcodes, I64i ...)
 ```
@@ -103,8 +103,8 @@ user task table --> parent table --> ... --> Adam table --> cmp.asm_hash
 So a symbol is found in the current task first, then in each ancestor, and a task can define
 its own version of any name without affecting others. Symbols work like environment variables
 in other systems: children inherit them, siblings don't see each other's. To make something
-visible to every task, compile it in Adam, which is what `StartOS.TC` and `MakeHome.TC` do, or
-send it there with `Adam("...")` ([Job.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Job.TC)).
+visible to every task, compile it in the Anokos task, which is what `StartOS.TC` does, or
+send it there with `Anokos("...")` ([Job.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Job.TC)).
 
 `Who` in [AHash.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/AHash.TC) lists the
 symbols of a table and its parents (`"+p"` for public only, `"-r"` for just the local table).
@@ -156,7 +156,7 @@ LoadPass1(sys_boot_patch_table_base,mem_boot_base,LDF_NO_ABSS|LDF_SILENT);
 
 The absolute addresses were already patched by KStart32 during 32-bit start-up, hence
 `LDF_NO_ABSS`, and the kernel's top-level code isn't run. Every kernel symbol is now an
-`HTT_EXPORT_SYS_SYM` with just a name and an address in Adam's table. The kernel's references
+`HTT_EXPORT_SYS_SYM` with just a name and an address in the Anokos task's table. The kernel's references
 to later layers are imports that stay pending, quietly (`LDF_SILENT`):
 [KExts.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KExts.TC) imports
 `DocSave`, `Ed` and others from the Anokos layer, and the compiler headers are included with
@@ -167,7 +167,7 @@ imports. Then [StartOS.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/s
 includes KernelA.TH, CompilerA.TH, KernelB.TH, KernelC.TH and CompilerB.TH again in JIT mode.
 That gives the JIT compiler the classes and `#define`s, which the export table doesn't carry,
 and turns each `extern` into a typed `CHashFun` or `CHashGlblVar` bound to the export. The
-next line, `HashTablePurge(adam_task->hash_table)`, deletes the export entries that the new
+next line, `HashTablePurge(anokos_task->hash_table)`, deletes the export entries that the new
 entries shadow, and the import placeholders that were already resolved.
 
 ## The loader
@@ -197,7 +197,7 @@ base and where in the patch table the entry is. Later, `SysSymImportsResolve(nam
 placeholders in the current task's table, replays the patch, and sets their type to
 `HTT_INVALID`. The loader, `PrsFun`, JIT global variables, `_extern` and JIT asm exports
 (`CmpFixUpJITAsm`) all call it. Because it searches a single table, a pending kernel import is
-only satisfied by a definition made in Adam.
+only satisfied by a definition made in the Anokos task.
 
 ## MAP files and debug information
 
@@ -206,14 +206,15 @@ which writes a DolDoc file with one link per symbol that has a `src_link` and is
 private. A function's link also carries its `CDbgInfo` as an attached binary:
 
 ```
-$LK,"MAlloc",A="FL:::/Kernel/Mem/MAllocFree.TC.Z,391"$
-$LK,"KbdLEDsSet",A="FL:::/Drivers/Input/Keyboard.TC.Z,55",BI=3$
+$LK,"MAlloc",A="FL:::/System/Kernel/Mem/MAllocFree.TC.Z,391"$
+$LK,"KbdLEDsSet",A="FL:::/System/Drivers/Input/Keyboard.TC.Z,55",BI=3$
 ```
 
 A `CDbgInfo` holds `min_line`, `max_line` and the code address of each line in between.
 `MapFileLoad` in AHash.TC reads a MAP back: for each symbol in the task's table it sets the
 `src_link` and, for functions that have none, attaches the line table, adding the module's load
-address from its `HTT_MODULE` entry. `MakeHome.TC` does this for the kernel and the compiler, so
+address from its `HTT_MODULE` entry. `StartOS.TC` does this for the kernel and the compiler
+(`MapFileLoad("::/System/Kernel/Kernel")` and `MapFileLoad("::/System/Compiler/Compiler")`), so
 their functions get source links and line numbers even though the export table carries only
 addresses. JIT code gets both directly from `HashSrcFileSet` and `OptPass789A`.
 
@@ -249,7 +250,7 @@ in the help index.
 - The ARM64 image keeps no symbol table yet. `A64ImageWrite` in
   [Arm64Lib.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Compiler/Arm64Lib.TC#L483)
   reads the export entries only to find the slots `ARM64_RELOCS`, `ARM64_MAINS` and
-  `ARM64_IMAGE_SIZE`, and `KMainArm64B` in `Arm64/KMain.TC` doesn't call `LoadKernel`. Adam's table
+  `ARM64_IMAGE_SIZE`, and `KMainArm64B` in `Arm64/KMain.TC` doesn't call `LoadKernel`. The Anokos task's table
   holds only what is added at run time, such as the define lists from `SysDefinesLoad`.
 - There is no loader. A call to an import is compiled as a call to `ArmImportTrap`
   ([Arm64/Fault.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Arm64/Fault.TC)),

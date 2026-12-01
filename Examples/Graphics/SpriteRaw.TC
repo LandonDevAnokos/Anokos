@@ -1,6 +1,6 @@
 //Normally, you make sprites with <CTRL-r>.
 //This shows how to build a sprite by hand.
-//See $MA-X+PU,"::/Apps/GrModels",LM="Cd(\"::/Apps/GrModels\");Dir;View;\n"$.
+//See $MA-X+PU,"::/Home/Apps/GrModels",LM="Cd(\"::/Home/Apps/GrModels\");Dir;View;\n"$.
 
 class MySprite
 { // See $LK,"Sprite Elem Types",A="MN:SPT_LINE"$

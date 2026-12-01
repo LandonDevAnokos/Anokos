@@ -1,4 +1,4 @@
-//ARM64 parts of $LK,"KTask",A="FI:::/Kernel/KTask.TC"$.
+//ARM64 parts of $LK,"KTask",A="FI:::/System/Kernel/KTask.TC"$.
 
 asm {
 //argpop I64 CallStkGrow(I64 stk_size_threshold,I64 stk_size,

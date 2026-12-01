@@ -381,13 +381,13 @@ class CMemE820
 
 #define BIN_SIGNATURE_VAL	'TOSB'
 class CBinFile
-{//$LK,"Bin File Header Generation",A="FF:::/Compiler/CMain.TC,16 ALIGN"$ by compiler.
+{//$LK,"Bin File Header Generation",A="FF:::/System/Compiler/CMain.TC,16 ALIGN"$ by compiler.
   U16	jmp;
   U8	module_align_bits,
 	reserved;
   U32	bin_signature;
   I64	org,
-	patch_table_offset, //$LK,"Patch Table Generation",A="FF:::/Compiler/CMain.TC,IET_ABS_ADDR"$
+	patch_table_offset, //$LK,"Patch Table Generation",A="FF:::/System/Compiler/CMain.TC,IET_ABS_ADDR"$
 	file_size;
 };
 
@@ -428,8 +428,8 @@ class CPatchTableAbsAddr
 #help_index "Boot"
 class CVbeBootInfo
 {//Filled-in by the boot code: $LK,"VBE_SET_MODE",A="MN:VBE_SET_MODE"$ in real mode, or
-//the UEFI loader $LK,"BootEFI",A="FI:::/Boot/BootEFI.TC"$ from the GOP framebuffer.
-//See $LK,"SYS_VBE_INFO",A="FF:::/Kernel/KStart16.TC,SYS_VBE_INFO"$.
+//the UEFI loader $LK,"BootEFI",A="FI:::/System/Boot/BootEFI.TC"$ from the GOP framebuffer.
+//See $LK,"SYS_VBE_INFO",A="FF:::/System/Kernel/KStart16.TC,SYS_VBE_INFO"$.
   U16	mode,width,height,pitch,bpp,
 	pref_width,pref_height,pad;
   U32	fb;
@@ -442,7 +442,7 @@ class CVbeBootInfo
 #define BOOT_FW_UEFI		2
 
 class CKernel
-{//Must match $LK,"OSStartUp",A="FF:::/Kernel/KStart16.TC,MEM_BOOT_BASE"$
+{//Must match $LK,"OSStartUp",A="FF:::/System/Kernel/KStart16.TC,MEM_BOOT_BASE"$
   CBinFile h;
   U32	jmp,
 	boot_src,
@@ -480,7 +480,7 @@ class CKernel
 #define RLf_PATCHED		3
 #define RLf_16MEG_SYS_CODE_BP	4
 #define RLf_64BIT		5
-#define RLf_16MEG_ADAM_HEAP_CTRL 6
+#define RLf_16MEG_ANOKOS_HEAP_CTRL 6
 #define RLf_FULL_HEAPS		7
 #define RLf_RAW			8
 #define RLf_INTERRUPTS		9
@@ -492,8 +492,8 @@ class CKernel
 #define RLf_REGISTRY		15
 #define RLf_HOME		16
 #define RLf_AUTO_COMPLETE	17
-#define RLf_ADAM_SERVER		18
-#define RLf_ONCE_ADAM		19
+#define RLf_ANOKOS_SERVER		18
+#define RLf_ONCE_ANOKOS		19
 #define RLf_ONCE_USER		20
 #define RLf_VBE			21 //Anokos: VBE linear framebuffer is up
 
@@ -502,7 +502,7 @@ class CKernel
 #define RLF_PATCHED		0x000008
 #define RLF_16MEG_SYS_CODE_BP	0x000010
 #define RLF_64BIT		0x000020
-#define RLF_16MEG_ADAM_HEAP_CTRL 0x000040
+#define RLF_16MEG_ANOKOS_HEAP_CTRL 0x000040
 #define RLF_FULL_HEAPS		0x000080
 #define RLF_RAW			0x000100
 #define RLF_INTERRUPTS		0x000200
@@ -513,8 +513,8 @@ class CKernel
 #define RLF_REGISTRY		0x008000
 #define RLF_HOME		0x010000
 #define RLF_AUTO_COMPLETE	0x020000
-#define RLF_ADAM_SERVER		0x040000
-#define RLF_ONCE_ADAM		0x080000
+#define RLF_ANOKOS_SERVER		0x040000
+#define RLF_ONCE_ANOKOS		0x080000
 #define RLF_ONCE_USER		0x100000
 #define RLF_VBE			0x200000
 
@@ -563,6 +563,7 @@ class CKernel
 #define IA32F_SCE	0x001
 #define IA32F_LME	0x100
 #define IA32_LAPIC_BASE	0x01B
+#define IA32_PAT	0x277
 #define IA32_EFER	0xC0000080
 #define IA32_FS_BASE	0xC0000100
 #define IA32_GS_BASE	0xC0000101
@@ -673,7 +674,7 @@ public class CHashTable
 };
 
 #help_index "Hash/System"
-//Hash table types: $LK,"ST_HTT_TYPES",A="FF:::/Kernel/KDefine.TC,ST_HTT_TYPES"$
+//Hash table types: $LK,"ST_HTT_TYPES",A="FF:::/System/Kernel/KDefine.TC,ST_HTT_TYPES"$
 #define HTt_EXPORT_SYS_SYM	0
 #define HTt_IMPORT_SYS_SYM	1
 #define HTt_DEFINE_STR		2
@@ -713,8 +714,8 @@ public class CHashTable
 #define HTT_FUN			0x00040 //CHashFun
 #define HTT_WORD		0x00080 //CHashAC only in AutoComplete table
 #define HTT_DICT_WORD		0x00100 //CHashGeneric only in AutoComplete tbl
-#define HTT_KEYWORD		0x00200 //CHashGeneric $LK,"KEYWORD",A="FF:::/Compiler/OpCodes.DD,KEYWORD"$
-#define HTT_ASM_KEYWORD		0x00400 //CHashGeneric $LK,"ASM_KEYWORD",A="FF:::/Compiler/OpCodes.DD,ASM_KEYWORD"$
+#define HTT_KEYWORD		0x00200 //CHashGeneric $LK,"KEYWORD",A="FF:::/System/Compiler/OpCodes.DD,KEYWORD"$
+#define HTT_ASM_KEYWORD		0x00400 //CHashGeneric $LK,"ASM_KEYWORD",A="FF:::/System/Compiler/OpCodes.DD,ASM_KEYWORD"$
 #define HTT_OPCODE		0x00800 //CHashOpcode
 #define HTT_REG			0x01000 //CHashReg
 #define HTT_FILE		0x02000 //CHashGeneric
@@ -738,7 +739,7 @@ public class CHashTable
 			HTT_EXPORT_SYS_SYM|HTT_HELP_FILE)
 #define HTG_ALL 		-1
 
-#define KERNEL_MODULE_NAME	"/Kernel/Kernel"
+#define KERNEL_MODULE_NAME	"/System/Kernel/Kernel"
 
 //The Anokos release. $LK,"sys_os_version",A="MN:sys_os_version"$ is the same number as an F64.
 #define OS_RELEASE_NAME	"Starved Rock"
@@ -1507,9 +1508,9 @@ public class CAutoCompleteGlbls
 };
 
 #help_index "AutoComplete/Dictionary"
-#define ACD_WORD_FILENAME	"/Anokos/AutoComplete/ACWords.DATA.Z"
-#define ACD_DEF_FILENAME	"/Anokos/AutoComplete/ACDefs.DATA"
-#define ACD_DEF_FILENAME_Z	"/Anokos/AutoComplete/ACDefs.DATA.Z"
+#define ACD_WORD_FILENAME	"/System/Anokos/AutoComplete/ACWords.DATA.Z"
+#define ACD_DEF_FILENAME	"/System/Anokos/AutoComplete/ACDefs.DATA"
+#define ACD_DEF_FILENAME_Z	"/System/Anokos/AutoComplete/ACDefs.DATA.Z"
 
 #define ACD_H1			0
 #define ACD_H1_END		1
@@ -1753,7 +1754,7 @@ class CCodeMisc
 //Slash value
 #define SV_R_REG	8
 #define SV_I_REG	9
-#define SV_STI_LIKE	10 //$LK,"uasm_slash_val",A="FF:::/Compiler/AsmInit.TC,uasm_slash_val"$ only.
+#define SV_STI_LIKE	10 //$LK,"uasm_slash_val",A="FF:::/System/Compiler/AsmInit.TC,uasm_slash_val"$ only.
 #define SV_NONE		11
 class CInst
 {
@@ -1825,7 +1826,7 @@ I64 class CAbsCntsI64
 };
 
 class CAsmUndefHash
-{//Only place created is $LK,"Exp Parser",A="FF:::/Compiler/PrsExp.TC,sizeof(CAsmUndefHash)"$ when an undef is found in an ASM exp.
+{//Only place created is $LK,"Exp Parser",A="FF:::/System/Compiler/PrsExp.TC,sizeof(CAsmUndefHash)"$ when an undef is found in an ASM exp.
   CAsmUndefHash	*next;
   CHashExport	*hash;
 };
@@ -2619,7 +2620,7 @@ public class CDirEntry
 #define BDT_ISO_FILE_READ	3
 #define BDT_ISO_FILE_WRITE	4
 #define BDT_ATAPI		5
-#define BDT_DRVR		6 //A driver in ::/Drivers reads and writes: USB, eMMC
+#define BDT_DRVR		6 //A driver in ::/System/Drivers reads and writes: USB, eMMC
 #define BDT_TYPES_NUM		7
 
 #define BDF_REMOVABLE		0x001
@@ -2744,14 +2745,14 @@ class CCacheBlk
 };
 
 #help_index "File/System"
-#define DFT_ISO_FILENAME	"::/Tmp/CDDVD.ISO"
-#define DFT_ISO_C_FILENAME	"::/Tmp/CDDVD.ISO.C"
+#define DFT_ISO_FILENAME	"::/System/Tmp/CDDVD.ISO"
+#define DFT_ISO_C_FILENAME	"::/System/Tmp/CDDVD.ISO.C"
 
 public class CBlkDevGlbls
 {
   CBlkDev *blkdevs;
-  U8	*dft_iso_filename;	//$TX,"\"::/Tmp/CDDVD.ISO\"",D="DFT_ISO_FILENAME"$
-  U8	*dft_iso_c_filename;	//$TX,"\"::/Tmp/CDDVD.ISO.C\"",D="DFT_ISO_C_FILENAME"$
+  U8	*dft_iso_filename;	//$TX,"\"::/System/Tmp/CDDVD.ISO\"",D="DFT_ISO_FILENAME"$
+  U8	*dft_iso_c_filename;	//$TX,"\"::/System/Tmp/CDDVD.ISO.C\"",D="DFT_ISO_C_FILENAME"$
   U8	*tmp_filename;
   U8	*home_dir;
   CCacheBlk *cache_base,*cache_ctrl,**cache_hash_table;
@@ -2857,7 +2858,7 @@ class CMemRange
 //We add 2 pags, so a request is not rounded-up to next power of two.
 #define MEM_EXTRA_HASH2_PAGS	2
 
-#define MEM_ADAM_STK		(MEM_PAG_SIZE*512) //Like 16384*MEM_PAG_SIZE
+#define MEM_ANOKOS_STK		(MEM_PAG_SIZE*512) //Like 16384*MEM_PAG_SIZE
 #define MEM_SETH_STK		(MEM_PAG_SIZE*512)
 #define MEM_INTERRUPT_STK	(MEM_PAG_SIZE*512)
 #define MEM_DFT_STK		(MEM_PAG_SIZE*512)
@@ -3170,7 +3171,7 @@ public class CTask //The Fs segment reg points to current CTask.
 	scroll_x,scroll_y,scroll_z;
 
   //These must be in this order
-  //for $LK,"TASK_CONTEXT_SAVE",A="FF:::/Kernel/Sched.TC,TASK_CONTEXT_SAVE"$ and $LK,"_TASK_CONTEXT_RESTORE",A="FF:::/Kernel/Sched.TC,_TASK_CONTEXT_RESTORE"$
+  //for $LK,"TASK_CONTEXT_SAVE",A="FF:::/System/Kernel/Sched.TC,TASK_CONTEXT_SAVE"$ and $LK,"_TASK_CONTEXT_RESTORE",A="FF:::/System/Kernel/Sched.TC,_TASK_CONTEXT_RESTORE"$
   I64	rip,rflags,rsp,rsi,rax,rcx,rdx,rbx,rbp,rdi,
 	r8,r9,r10,r11,r12,r13,r14,r15;
   CCPU	*gs;
@@ -3283,9 +3284,9 @@ public class CSysFixedArea
 {
   CFPU	init_fpu_mmx;
   CCPU	boot_cpu;
-  CTask	adam;
+  CTask	anokos;
   CBlkPool sys_code_bp;
-  CHeapCtrl adam_hc;
+  CHeapCtrl anokos_hc;
   $$=($$+0x1000-1)&-0x1000;
 };
 

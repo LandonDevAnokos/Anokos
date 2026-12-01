@@ -135,7 +135,7 @@ I64 RedSeaISOPass1(CDirEntry *tmpde)
 }
 public I64 RedSeaISO(U8 *_iso_filename=NULL,U8 *_src_dir,
 	U8 *_stage2_filename=NULL)
-{//See $LK,"::/Misc/DoDistro.TC"$. Must be ISO.C
+{//See $LK,"::/Home/Misc/DoDistro.TC"$. Must be ISO.C
   I64 i,res,root_cnt,root_dir_blks,bitmap_blks,bitmap_blks1;
   CDirEntry *tmpde;
   U8 buf[STR_LEN],*iso_filename,*src_dir,*stage2_filename;

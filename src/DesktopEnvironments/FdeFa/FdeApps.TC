@@ -1,0 +1,394 @@
+//FdeFa apps: message boxes, buttons, the Terminal window and Photo
+//Viewer.  Each app window runs in its own task.
+
+#help_index "Desktop/FdeFa"
+
+extern CTask *FdeExplNew(U8 *dir);
+extern CTask *FdeNoteNew(U8 *path=NULL);
+extern CTask *FdeTaskMonNew();
+
+//***** Buttons *****
+
+public U0 FdeBttnDraw(CGfxSurf *s,I64 x,I64 y,I64 w,I64 h,U8 *label,
+	Bool hot=FALSE,Bool dft=FALSE)
+{//A Windows 7 push button.
+  I64 S=fde.s;
+  CGfxFont *f=fde.f_ui;
+  if (hot) {
+    GfxRRect(s,x,y,w,h,3*S,0xFFEAF6FD,0xFFA7D9F5);
+    GfxRRectLine(s,x,y,w,h,3*S,0xFF3C7FB1);
+  } else {
+    GfxRRect(s,x,y,w,h,3*S,0xFFF6F6F6,0xFFDADADA);
+    if (dft)
+      GfxRRectLine(s,x,y,w,h,3*S,0xFF3399DD);
+    else
+      GfxRRectLine(s,x,y,w,h,3*S,0xFF707070);
+  }
+  GfxRRectLine(s,x+1,y+1,w-2,h-2,2*S,0x80FFFFFF);
+  GfxFontTextC(s,x,y+(h-f->line_h)/2,w,label,0x000000,f);
+}
+
+//***** Message box *****
+
+class CFdeMsg
+{
+  U8	*title,*text,*ok,*cancel,*icon;
+  I64	res;		//1 OK, 0 cancel, -1 still open
+  Bool	waited;		//The caller frees it
+};
+
+U0 FdeMsgFree(CFdeMsg *mb)
+{
+  Free(mb->title);
+  Free(mb->text);
+  Free(mb->ok);
+  Free(mb->cancel);
+  Free(mb->icon);
+  Free(mb);
+}
+
+U0 FdeMsgDraw(CWnd *w,CFdeMsg *mb,I64 hot)
+{
+  CGfxSurf *s=&w->client;
+  I64 S=fde.s,y,lh=fde.f_ui->line_h+3*S,bw=80*S,bh=24*S,by=s->h-bh-10*S,i;
+  U8 line[256],*p,*q;
+  CGfxSurf *ic=FdeIcon(mb->icon,32);
+  GfxFill(s,0,0,s->w,s->h,0xFFFFFFFF);
+  GfxFill(s,0,by-10*S,s->w,s->h-by+10*S,0xFFF0F0F0);
+  GfxFill(s,0,by-10*S,s->w,1,0xFFDFDFDF);
+  if (ic) GfxBlitAlpha(s,14*S,14*S,ic);
+  y=16*S;
+  p=mb->text;
+  while (*p) {
+    q=StrFirstOcc(p,"\n");
+    if (q) i=q-p;
+    else i=StrLen(p);
+    i=MinI64(i,255);
+    MemCpy(line,p,i);
+    line[i]=0;
+    FdeText(s,58*S,y,line,0x000000);
+    y+=lh;
+    p+=i;
+    if (*p=='\n') p++;
+  }
+  if (mb->cancel) {
+    FdeBttnDraw(s,s->w-2*bw-18*S,by,bw,bh,mb->ok,hot==1,TRUE);
+    FdeBttnDraw(s,s->w-bw-10*S,by,bw,bh,mb->cancel,hot==2);
+  } else
+    FdeBttnDraw(s,s->w-bw-10*S,by,bw,bh,mb->ok,hot==1,TRUE);
+  WndUpdate(w);
+}
+
+I64 FdeMsgHit(CWnd *w,CFdeMsg *mb,I64 x,I64 y)
+{
+  I64 S=fde.s,bw=80*S,bh=24*S,by=w->client.h-bh-10*S;
+  if (!(by<=y<by+bh)) return 0;
+  if (mb->cancel) {
+    if (w->client.w-2*bw-18*S<=x<w->client.w-bw-18*S) return 1;
+    if (w->client.w-bw-10*S<=x<w->client.w-10*S) return 2;
+  } else if (w->client.w-bw-10*S<=x<w->client.w-10*S)
+    return 1;
+  return 0;
+}
+
+U0 FdeMsgTask(CFdeMsg *mb)
+{
+  CWnd *w;
+  CWndEvt e;
+  I64 S=fde.s,cw,ch,n=1,hot=0,h;
+  U8 *p;
+  for (p=mb->text;*p;p++)
+    if (*p=='\n') n++;
+  cw=300*S;
+  for (p=mb->text;*p;) {//Width of the longest line
+    h=0;
+    while (p[h] && p[h]!='\n') h++;
+    cw=MaxI64(cw,MinI64(gfx.w-80*S,GfxFontW(fde.f_ui,p,h)+80*S));
+    p+=h;
+    if (*p) p++;
+  }
+  ch=MaxI64(60*S,n*(fde.f_ui->line_h+3*S)+28*S)+44*S;
+  w=WndNew(mb->title,(gfx.w-cw)/2,(gfx.h-ch)/3,cw,ch,
+	WND_DFT_FLAGS|WNDF_GLASS|WNDF_CLOSE_MSG,0xFFFFFF,0,
+	FdeIcon(mb->icon,16));
+  if (w) {
+    FdeMsgDraw(w,mb,0);
+    while (mb->res<0) {
+      WndEvtGet(&e);
+      switch (e.code) {
+	case WND_MSG_CLOSE:
+	  mb->res=0;
+	  break;
+	case MSG_KEY_DOWN:
+	  if (e.ch==CH_ESC) mb->res=0;
+	  if (e.ch=='\n') mb->res=1;
+	  break;
+	case MSG_MS_MOVE:
+	  n=FdeMsgHit(w,mb,e.x,e.y);
+	  if (n!=hot) {
+	    hot=n;
+	    FdeMsgDraw(w,mb,hot);
+	  }
+	  break;
+	case MSG_MS_L_UP:
+	  n=FdeMsgHit(w,mb,e.x,e.y);
+	  if (n==1) mb->res=1;
+	  if (n==2) mb->res=0;
+	  break;
+      }
+    }
+    WndDel(w);
+  } else
+    mb->res=0;
+  if (!mb->waited)
+    FdeMsgFree(mb);
+}
+
+public I64 FdeMsgBox(U8 *title,U8 *text,U8 *icon="AnokosLogo",U8 *ok="OK",
+	U8 *cancel=NULL,Bool wait=FALSE)
+{//A message box in its own window. wait: block until it closes and return
+//1 for ok, 0 for cancel. Otherwise return at once.
+  CFdeMsg *mb=CAlloc(sizeof(CFdeMsg),anokos_task);
+  I64 res;
+  mb->title=StrNew(title,anokos_task);
+  mb->text=StrNew(text,anokos_task);
+  mb->ok=StrNew(ok,anokos_task);
+  if (cancel)
+    mb->cancel=StrNew(cancel,anokos_task);
+  mb->icon=StrNew(icon,anokos_task);
+  mb->res=-1;
+  mb->waited=wait;
+  Spawn(&FdeMsgTask,mb,"Message");
+  if (!wait)
+    return -1;
+  while (mb->res<0)
+    Sleep(20);
+  res=mb->res;
+  FdeMsgFree(mb);
+  return res;
+}
+
+public U0 FdeAbout()
+{//The About Anokos box.
+  U8 *st=MStrPrint("Anokos %s %s\n\n"
+	"FdeFa, the Fancy Desktop Environment For Anokos.\n"
+	"A small operating system written in TerryC,\n"
+	"descended from TempleOS by Terry A. Davis.\n\n"
+	"Display: %dx%d, scale %d\nGraphics: %s\nCPU cores: %d",
+	OS_RELEASE_NAME,OS_RELEASE,gfx.w,gfx.h,fde.s,gfx.be->name,mp_cnt);
+  FdeMsgBox("About Anokos",st,"AnokosLogo");
+  Free(st);
+}
+
+//***** Terminal *****
+
+U0 FdeTermDrawn(CAnoTerm *t,I64 y,I64 h)
+{//The terminal redrew pixel rows y..y+h-1: show them.
+  CWnd *w=t->user_data;
+  WndDirty(w,0,y+4*fde.s,w->client.w,h);
+}
+
+U0 FdeTermWndDel(CWnd *w)
+{
+  CAnoTerm *t=w->data;
+  w->data=NULL;
+  if (t)
+    TermDel(t);
+}
+
+U0 FdeTermTick(CWnd *w)
+{//From the window server: blink the cursor and flush.
+  CAnoTerm *t=w->data;
+  if (t) {
+    t->focused=w==wnd.focus;
+    TermTick(t);
+  }
+}
+
+U0 FdeTermTask(U8 *arg)
+{//A shell in a window: the TerryC command line. arg: the title, a 0,
+//then TerryC to run first (maybe empty), then a 0 and the start folder.
+  CWnd *w;
+  CAnoTerm *t;
+  I64 ts=MaxI64(1,gfx.h/540),pad=4*fde.s,cols=80,rows=25;
+  U8 *cmd=arg+StrLen(arg)+1,*dir=cmd+StrLen(cmd)+1;
+  Fs->win_inhibit=WIG_USER_TASK_DFT; //So Ctrl+Alt+C works
+  LBts(&Fs->display_flags,DISPLAYf_NOT_RAW);
+  while (cols*FONT_WIDTH*ts+2*pad>gfx.w-80*fde.s && ts>1) ts--;
+  w=WndNew(arg,WND_AUTO,WND_AUTO,cols*FONT_WIDTH*ts+2*pad,
+	rows*FONT_HEIGHT*ts+2*pad,WND_DFT_FLAGS|WNDF_GLASS,0x0C0C0C,0,
+	FdeIcon("Terminal",16));
+  if (!w) {
+    Free(arg);
+    return;
+  }
+  t=TermNew(w->client.px+pad*w->client.stride+pad,
+	w->client.stride*sizeof(U32),cols,rows,ts,0xCCCCCC,0x0C0C0C);
+  t->user_data=w;
+  t->drawn=&FdeTermDrawn;
+  w->data=t;
+  w->on_destroy=&FdeTermWndDel;
+  TermAttach(t);
+  if (*dir)
+    Cd(dir);
+  else
+    Cd("~");
+  "Anokos %s %s. Commands are TerryC. Exit; closes the window.\n\n",
+	OS_RELEASE_NAME,OS_RELEASE;
+  if (*cmd)
+    try
+      ExePutS(cmd);
+    catch
+      PutExcept;
+  Free(arg);
+  while (TRUE)
+    UserTaskCont;
+}
+
+public CTask *FdeTermNew(U8 *cmd=NULL,U8 *title="Terminal",U8 *dir=NULL)
+{//Open a Terminal window. cmd: TerryC to run first. dir: where to start.
+  U8 *arg;
+  I64 n,m;
+  if (!fde.running) {
+    "FdeFa isn't running. Desktop(\"FdeFa\"); starts it.\n";
+    return NULL;
+  }
+  if (!cmd) cmd="";
+  if (!dir) dir="";
+  n=StrLen(title);
+  m=StrLen(cmd);
+  arg=MAlloc(n+m+StrLen(dir)+3,anokos_task);
+  StrCpy(arg,title);
+  StrCpy(arg+n+1,cmd);
+  StrCpy(arg+n+m+2,dir);
+  return Spawn(&FdeTermTask,arg,"Terminal Window");
+}
+
+//***** Photo Viewer *****
+
+class CFdeView
+{
+  CWnd	*w;
+  CGfxSurf *img,*fit;
+  U8	path[512];
+};
+
+U0 FdeViewDraw(CFdeView *v)
+{//Fit the picture in the window, keeping its shape.
+  CGfxSurf *s=&v->w->client;
+  I64 S=fde.s,bh=36*S,aw=s->w-16*S,ah=s->h-bh-16*S,fw,fh;
+  GfxFill(s,0,0,s->w,s->h-bh,0xFFFFFFFF);
+  GfxGradVA(s,0,s->h-bh,s->w,bh,0xFFE9F1FA,0xFFCFDDEE);
+  GfxFill(s,0,s->h-bh,s->w,1,0xFFB9C9DA);
+  if (v->img && aw>0 && ah>0) {
+    fw=aw;
+    fh=v->img->h*aw/v->img->w;
+    if (fh>ah) {
+      fh=ah;
+      fw=v->img->w*ah/v->img->h;
+    }
+    if (fw>v->img->w && fh>v->img->h) {//Don't blow small pictures up
+      fw=v->img->w;
+      fh=v->img->h;
+    }
+    if (!v->fit || v->fit->w!=fw || v->fit->h!=fh) {
+      GfxSurfDel(v->fit);
+      v->fit=GfxScaleSmooth(v->img,0,0,v->img->w,v->img->h,MaxI64(1,fw),
+	    MaxI64(1,fh));
+    }
+    GfxBlit(s,(s->w-fw)/2,8*S+(ah-fh)/2,v->fit);
+  }
+  FdeText(s,10*S,s->h-bh+(bh-fde.f_ui->line_h)/2,FdeBaseName(v->path),
+	0x1E395B);
+  WndUpdate(v->w);
+}
+
+U0 FdeViewTask(U8 *path)
+{
+  CFdeView v;
+  CWndEvt e;
+  I64 S=fde.s,cw,ch;
+  U8 title[128];
+  MemSet(&v,0,sizeof(CFdeView));
+  StrCpy(v.path,path);
+  Free(path);
+  v.img=GfxImgRead(v.path);
+  if (!v.img) {
+    StrPrint(title,"Photo Viewer can't open this picture:\n%s",v.path);
+    FdeMsgBox("Photo Viewer",title,"ImageViewer");
+    return;
+  }
+  cw=MinI64(v.img->w+16*S,gfx.w*3/4);
+  ch=MinI64(v.img->h+52*S,
+	(wnd.work_y1-wnd.work_y0-wnd.title_h-wnd.border)*4/5);
+  cw=MaxI64(cw,360*S);
+  ch=MaxI64(ch,260*S);
+  StrPrint(title,"%s - Photo Viewer",FdeBaseName(v.path));
+  v.w=WndNew(title,WND_AUTO,WND_AUTO,cw,ch,
+	WND_DFT_FLAGS|WNDF_GLASS|WNDF_RESIZE|WNDF_CLOSE_MSG,0xFFFFFF,0,
+	FdeIcon("ImageViewer",16));
+  if (v.w) {
+    v.w->min_w=200*S;
+    v.w->min_h=150*S;
+    FdeViewDraw(&v);
+    while (TRUE) {
+      WndEvtGet(&e);
+      if (e.code==WND_MSG_CLOSE || e.code==MSG_KEY_DOWN && e.ch==CH_ESC)
+	break;
+      if (e.code==WND_MSG_SIZE) {
+	WndResize(v.w,e.x,e.y);
+	FdeViewDraw(&v);
+      }
+    }
+    WndDel(v.w);
+  }
+  GfxSurfDel(v.fit);
+  GfxSurfDel(v.img);
+}
+
+public CTask *FdeViewNew(U8 *path)
+{//Show a picture (JPEG or GFX) in Photo Viewer.
+  return Spawn(&FdeViewTask,StrNew(path,anokos_task),"Photo Viewer");
+}
+
+//***** Opening things *****
+
+public U0 FdeOpen(U8 *path,Bool is_dir=FALSE,Bool run=FALSE)
+{//What a double click does: open a folder, show a picture, edit text,
+//or run TerryC code (run).
+  U8 *cmd,ext[16];
+  if (is_dir) {
+    FdeExplNew(path);
+    return;
+  }
+  FdeExt(FdeBaseName(path),ext);
+  if (run && (!StrCmp(ext,"TC") || !StrCmp(ext,"HC"))) {
+    cmd=MStrPrint("#include \"%Q\";\n",path);
+    FdeTermNew(cmd,FdeBaseName(path));
+    Free(cmd);
+    return;
+  }
+  switch (FdeFileApp(FdeBaseName(path))) {
+    case FDA_VIEWER:
+      FdeViewNew(path);
+      break;
+    case FDA_NOTEPAD:
+      FdeNoteNew(path);
+      break;
+    default:
+      cmd=MStrPrint("Anokos has no app that opens\n%s",path);
+      FdeMsgBox("Open",cmd,"FileGeneric");
+      Free(cmd);
+  }
+}
+
+public U0 FdeAppRun(I64 app)
+{//Start an app from the taskbar or the start menu.
+  switch (app) {
+    case FDA_EXPLORER:	FdeExplNew("~");	break;
+    case FDA_TERM:	FdeTermNew;		break;
+    case FDA_NOTEPAD:	FdeNoteNew;		break;
+    case FDA_VIEWER:	FdeExplNew("~/Pictures");	break;
+    case FDA_TASKMON:	FdeTaskMonNew;		break;
+  }
+}

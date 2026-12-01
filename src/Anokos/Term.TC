@@ -395,7 +395,7 @@ U0 TermHistAdd(CAnoTerm *t,U8 *st)
       t->hist[i-1]=t->hist[i];
     t->hist_cnt--;
   }
-  t->hist[t->hist_cnt++]=StrNew(st,adam_task);
+  t->hist[t->hist_cnt++]=StrNew(st,anokos_task);
 }
 
 #ifdef ARCH_ARM64
@@ -555,15 +555,15 @@ public CAnoTerm *TermNew(U32 *fb,I64 pitch,I64 cols,I64 rows,I64 scale=1,
 	U32 fg=0xFFFFFF,U32 bg=0x000000)
 {//A terminal drawing cols x rows chars at fb (pitch bytes per pixel row).
 //Attach it to a task with $LK,"TermAttach",A="MN:TermAttach"$() so the task prints to it.
-  CAnoTerm *t=CAlloc(sizeof(CAnoTerm),adam_task);
+  CAnoTerm *t=CAlloc(sizeof(CAnoTerm),anokos_task);
   t->fb=fb;
   t->pitch=pitch;
   t->cols=cols;
   t->rows=rows;
   t->scale=scale;
-  t->chars=CAlloc(cols*rows,adam_task);
-  t->dirty=CAlloc(rows*sizeof(Bool),adam_task);
-  t->line_buf=CAlloc(cols*FONT_WIDTH*scale*sizeof(U32),adam_task);
+  t->chars=CAlloc(cols*rows,anokos_task);
+  t->dirty=CAlloc(rows*sizeof(Bool),anokos_task);
+  t->line_buf=CAlloc(cols*FONT_WIDTH*scale*sizeof(U32),anokos_task);
   t->fg=fg;
   t->bg=bg;
   t->cursor_vis=TRUE;
@@ -619,7 +619,7 @@ U0 AnoTermPumpTask(I64)
   while (TRUE) {
 //Free tasks that died on this core. (The TempleOS window manager did
     //this on core 0; Seth tasks do it on the others.)
-    if (Bt(&sys_run_level,RLf_ADAM_SERVER))
+    if (Bt(&sys_run_level,RLf_ANOKOS_SERVER))
       TaskKillDying;
     if (term.paused) //Another input pump (the desktop) is running
       goto pump_sleep;

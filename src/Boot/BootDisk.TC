@@ -1,15 +1,15 @@
 //Anokos BIOS boot loader for hard disks and USB drives.
-//tools/build_iso.py compiles $LK,"BootDisk.PRJ",A="FI:::/Boot/BootDisk.PRJ"$ with terryc: the first 512
+//tools/build_iso.py compiles $LK,"BootDisk.PRJ",A="FI:::/System/Boot/BootDisk.PRJ"$ with terryc: the first 512
 //bytes of the module become the MBR (it fills in the partition table)
-//and the rest is stage 2, from block 1. See $LK,"Boot.TH",A="FI:::/Boot/Boot.TH"$.
+//and the rest is stage 2, from block 1. See $LK,"Boot.TH",A="FI:::/System/Boot/Boot.TH"$.
 //
 //Anokos has no USB, SATA or eMMC driver, so stage 2 uses the BIOS
 //(INT 0x13 AH=0x42) to read the system files into a RAM disk: image
 //blocks [0,ramdsk_blks), which hold the RedSea file system, 32 KiB at a
 //time into a buffer at 0x80000, copied above 16 MiB in unreal mode. Then it
 //reads the kernel to BOOT_RAM_BASE, writes the RAM disk's place into the
-//kernel's $LK,"CKernel",A="MN:CKernel"$ and jumps to it like $LK,"BootHD",A="FI:::/Anokos/Opt/Boot/BootHD.TC"$.
-//$LK,"KStart16",A="FL:::/Kernel/KStart16.TC,1"$ takes over and $LK,"BootRAMDskMount",A="MN:BootRAMDskMount"$ mounts the RAM disk.
+//kernel's $LK,"CKernel",A="MN:CKernel"$ and jumps to it like $LK,"BootHD",A="FI:::/System/Anokos/Opt/Boot/BootHD.TC"$.
+//$LK,"KStart16",A="FL:::/System/Kernel/KStart16.TC,1"$ takes over and $LK,"BootRAMDskMount",A="MN:BootRAMDskMount"$ mounts the RAM disk.
 //
 //The assembler only does short conditional jumps in 16-bit code and
 //no far jumps, so far jumps are hand-coded and routines are kept small.
@@ -268,6 +268,6 @@ BD_S2_START::
 	MOV	EAX,BOOT_SRC_HARDDRV
 	DU8	0xEA;	//JMP BOOT_RAM_BASE:0000
 	DU16	0,BOOT_RAM_BASE/16;
-//Continues in $LK,"KStart16",A="FL:::/Kernel/KStart16.TC,1"$.
+//Continues in $LK,"KStart16",A="FL:::/System/Kernel/KStart16.TC,1"$.
 BD_END::
 }

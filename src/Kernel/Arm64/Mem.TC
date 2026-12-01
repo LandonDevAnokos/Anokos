@@ -6,7 +6,7 @@
 //the same MEM_E820 table the x86 BIOS fills, so $LK,"BIOSTotalMem",A="MN:BIOSTotalMem"$() and
 //$LK,"Mem32DevInit",A="MN:Mem32DevInit"$() work unchanged. The code heap starts after the image:
 //the first 16 MiB go to sys_code_bp now (like x86's low 16 MiB) and
-//$LK,"BlkPoolsInit",A="MN:BlkPoolsInit"$() adds the rest once Adam's task exists.
+//$LK,"BlkPoolsInit",A="MN:BlkPoolsInit"$() adds the rest once the Anokos task exists.
 
 #define ARM_BOOT_HEAP_SIZE	0x1000000
 

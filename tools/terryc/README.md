@@ -19,7 +19,8 @@ python tools/anokos_build.py selfcheck   # compare with the in-OS compiler, in a
 ```
 
 Options: `--map FILE` writes the MAP file, `--root DIR` is the directory
-that plays the build's `B:` drive (default `src/`), `--cfg` replaces the
+that plays the build's `B:` drive (default `src/`, seen through `IMAGE_DIRS`
+in `vfs.py`, so `/System/Kernel/...` is `src/Kernel/...`), `--cfg` replaces the
 kernel configuration answers, `--compile-time N` fixes the CDate `Now`
 returns (which ends up in `SYS_COMPILE_TIME`), `-v` shows compiler output.
 A compile takes about 5 s (Kernel.PRJ) to 7 s (Compiler.PRJ).
@@ -49,10 +50,12 @@ python tools/anokos_build.py selfcheck --vm-backend vbox --vm AnokosBuild   # or
    (stage 1), and `KernelArm64.PRJ` with `--compile-time 0x0123456789ABCDEF`
    so the timestamp can be found in the image;
 2. builds `build/selfcheck.ISO` from `src/` with those binaries and
-   [`tools/stage1/SelfCheck.TC`](../stage1/SelfCheck.TC) included at the end
-   of `HomeSys.TC`;
-3. boots it; `SelfCheck.TC` copies `::/Kernel`, `::/Compiler` and
-   `::/Anokos` to the RAM drive `B:`, runs `Cmp` on the three projects like
+   [`tools/stage1/SelfCheck.TC`](../stage1/SelfCheck.TC), which
+   `startos_hook()` in `anokos_build.py` includes from `/System/StartOS.TC`
+   just before `AnoTermStart;` (the image has no desktop environments);
+3. boots it; `SelfCheck.TC` copies `::/System/Kernel`, `::/System/Compiler`,
+   `::/System/Drivers` and `::/System/Anokos` to `B:/System` on the RAM drive
+   `B:`, runs `Cmp` on the three projects like
    `AnokosBuild.HC` does (same configuration answers), and sends the
    results over COM1 as hex (`build/selfcheck_serial.log`, all screen
    output included);
@@ -68,10 +71,11 @@ if wanted.
 ## How the in-OS build works (what we reproduce)
 
 `tools/stage1/AnokosBuild.HC` runs inside stock TempleOS: it copies
-`src/Kernel` and `src/Compiler` to the RAM drive `B:`, `Cd("B:/")`, then
-`Cmp("/Compiler/Compiler","Compiler",,':')` and, after
-`In("TB\nScale2Mem(2048,0x40000)\nT\n\n\n\n\n")` (the distro's kernel
-configuration answers), `Cmp("/Kernel/Kernel","Kernel",,':')`. The compiler
+`src/Kernel`, `src/Compiler` and `src/Drivers` to `B:/System/Kernel`,
+`B:/System/Compiler` and `B:/System/Drivers` on the RAM drive `B:`,
+`Cd("B:/")`, then `Cmp("/System/Compiler/Compiler","Compiler",,':')` and,
+after `In("TB\nScale2Mem(2048,0x40000)\nT\n\n\n\n\n")` (the distro's kernel
+configuration answers), `Cmp("/System/Kernel/Kernel","Kernel",,':')`. The compiler
 doing this is TempleOS's own; its x86-64 code is identical to
 `src/Compiler` (only ARM64 additions and `.TC` file names differ), so
 porting `src/Compiler` reproduces it.
@@ -87,7 +91,7 @@ can be compared with its original line by line:
 | `structs.py` | the compiler's classes (`CCmpCtrl`, `CIntermediateCode`, `CHashClass`...) |
 | `rt.py` | kernel helpers: integers, `Bt`/`Bts`, queues, strings, hash tables (`KHashA.TC`) |
 | `mem.py` | emulated memory for code the compiler runs while compiling |
-| `vfs.py` | `B:/...` file names on the host file system |
+| `vfs.py` | `B:/...` file names on the host file system; `IMAGE_DIRS` maps image paths such as `/System/Kernel/KMain.TC` to `src/Kernel/KMain.TC` |
 | `doldoc.py` | DolDoc reading of source files (`DocPutS`, `$TX$`, `$$`) |
 | `lexer.py` | `LexLib.TC`, `Lex.TC`, error reporting from `CExcept.TC` |
 | `cinit.py`, `asm_init.py` | `CInit.TC`, `AsmInit.TC` (`OpCodes.DD` tables) |
@@ -99,7 +103,7 @@ can be compared with its original line by line:
 | `cmisc.py`, `cmain.py` | `Option`, `StreamPrint`, `Cmp`, `CmpJoin`, `ExeCmdLine` |
 | `arm64_lib.py`, `back_arm64.py`, `asm_arm64.py` | `Arm64Lib.TC`, `BackArm64.TC`, `AsmArm64.TC` |
 | `x86emu.py`, `x87.py` | x86-64 emulator for compile-time code; bit-exact `Pow10` for float literals |
-| `kernel.py`, `prelude.TC` | kernel/Adam functions compile-time code calls; the JIT environment |
+| `kernel.py`, `prelude.TC` | kernel and Anokos task functions compile-time code calls; the JIT environment |
 | `link.py` | joins the modules into one namespace |
 | `terryc.py`, `verify.py` | command line, verification harness |
 
@@ -114,10 +118,10 @@ the compile is the same) and runs it on a small x86-64 emulator
 blocks and string constants live (below 2 GB, as in TempleOS, because the
 code uses 32-bit absolute addresses).
 
-`kernel.init()` sets up what the Adam task has when the in-OS build runs:
+`kernel.init()` sets up what the Anokos task has when the in-OS build runs:
 the compiler's tables (`CInit`), `src/Kernel/KernelA.TH` and
 `src/Compiler/CompilerA.TH` JIT-compiled for their classes and `#define`s,
-and `prelude.TC`, which declares the kernel and Adam functions that `#exe`
+and `prelude.TC`, which declares the kernel and the Anokos task functions that `#exe`
 code calls (`StreamPrint`, `Option`, `Cd`, `StrNew`, `GetStr`, `Mount2`,
 `DocNew`...) with `_extern` labels bound to Python functions in `kernel.py`.
 The kernel configuration questions of `KCfg.TC` get the same answers as

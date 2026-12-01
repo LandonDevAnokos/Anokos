@@ -1,0 +1,12 @@
+//Task Monitor for FdeFa, the Anokos task manager.  FdeFa's Load.TC
+//includes this after FdeApps; FdeTaskMonNew; or Ctrl+Shift+Esc opens it.
+//Source: https://github.com/LandonDevAnokos/AnokosTaskMonitor
+Cd(__DIR__);;
+#include "TmDefs"
+#include "TmHook"
+#include "TmData"
+#include "TmDraw"
+#include "TmList"
+#include "TmPerf"
+#include "TmMain"
+Cd("..");;

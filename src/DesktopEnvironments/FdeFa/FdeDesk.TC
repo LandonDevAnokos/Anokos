@@ -1,0 +1,351 @@
+//FdeFa desktop: the wallpaper and the desktop icons (Computer, the
+//user's folder, the Recycle Bin, then what is in ~/Desktop).
+
+#help_index "Desktop/FdeFa"
+
+#define FDEM_OPEN	1
+#define FDEM_RUN	2
+#define FDEM_REFRESH	3
+#define FDEM_TERM	4
+#define FDEM_EXPLORER	5
+#define FDEM_ABOUT	6
+#define FDEM_LEAVE	7
+#define FDEM_EMPTY	8
+
+#define FDE_CMD_WALL	101	//WND_MSG_CMD: load the wallpaper again
+
+U0 FdeWallMake()
+{//Load the wallpaper and scale it to cover the screen.
+  CGfxSurf *img=GfxImgRead(fde_cfg.wall);
+  if (!img && StrCmp(fde_cfg.wall,FDE_WALL_DFT))
+    img=GfxImgRead(FDE_WALL_DFT);
+  GfxSurfDel(fde.wall);
+  if (img) {
+    fde.wall=GfxScaleCover(img,gfx.w,gfx.h);
+    GfxSurfDel(img);
+  } else {
+    fde.wall=GfxSurfNew(gfx.w,gfx.h);
+    GfxGradV(fde.wall,0,0,gfx.w,gfx.h,0x2C6AA8,0x0B2A50);
+  }
+  GfxImgOpaque(fde.wall);
+}
+
+public U0 FdeWallpaper(U8 *filename=NULL)
+{//Use a JPEG or GFX picture as the wallpaper (saved in the registry).
+//No filename: back to the Starved Rock photo.
+  if (!filename) filename=FDE_WALL_DFT;
+  StrCpy(fde_cfg.wall,filename);
+  FdeCfgSave;
+  if (fde.running && fde.wd) //The desktop task redraws it
+    TaskMsg(fde.task,0,WND_MSG_CMD,FDE_CMD_WALL,fde.wd,0);
+}
+
+//***** Icons *****
+
+U0 FdeDeskFree()
+{
+  I64 i;
+  for (i=0;i<fde.desk_cnt;i++)
+    Free(fde.desk[i].path);
+  fde.desk_cnt=0;
+}
+
+U0 FdeDeskAdd(U8 *label,U8 *path,U8 *icon,I64 kind)
+{
+  CFdeDeskIcon *d;
+  if (fde.desk_cnt>=FDE_DESK_MAX) return;
+  d=&fde.desk[fde.desk_cnt++];
+  MemSet(d,0,sizeof(CFdeDeskIcon));
+  MemCpy(d->label,label,MinI64(StrLen(label),47));
+  if (path) d->path=StrNew(path);
+  d->icon=icon;
+  d->kind=kind;
+}
+
+Bool FdeBinFull()
+{
+  CDirEntry *lst;
+  Bool res=FALSE;
+  if (!IsDir(FDE_BIN_DIR))
+    return FALSE;
+  try {
+    lst=FilesFind(FDE_BIN_DIR "/*");
+    if (lst) {
+      res=TRUE;
+      DirTreeDel(lst);
+    }
+  } catch
+    Fs->catch_except=TRUE;
+  return res;
+}
+
+U0 FdeDeskLayout()
+{//Place the icons in columns from the top left.
+  I64 i,S=fde.s,rows,x0=6*S,y0=8*S;
+  fde.desk_cell_w=90*S;
+  fde.desk_cell_h=92*S;
+  rows=MaxI64(1,(fde.bar_y-y0)/fde.desk_cell_h);
+  for (i=0;i<fde.desk_cnt;i++) {
+    fde.desk[i].x=x0+i/rows*fde.desk_cell_w;
+    fde.desk[i].y=y0+i%rows*fde.desk_cell_h;
+  }
+}
+
+U0 FdeDeskLoad()
+{//The fixed icons, then the files in ~/Desktop.
+  CDirEntry *lst=NULL,*de;
+  U8 name[64],*path;
+  FdeDeskFree;
+  FdeDeskAdd("Computer",NULL,"Computer",FDK_COMPUTER);
+  FdeDeskAdd("Anokos User",NULL,"UserFolder",FDK_HOME);
+  if (FdeBinFull)
+    FdeDeskAdd("Recycle Bin",NULL,"RecycleBinFull",FDK_BIN);
+  else
+    FdeDeskAdd("Recycle Bin",NULL,"RecycleBin",FDK_BIN);
+  try {
+    if (IsDir("~/Desktop"))
+      lst=FilesFind("~/Desktop/*");
+  } catch
+    Fs->catch_except=TRUE;
+  for (de=lst;de;de=de->next)
+    if (de->name[0]!='.') {
+      FdeShowName(name,de->name);
+      path=MStrPrint("~/Desktop/%s",de->name);
+      if (de->attr&RS_ATTR_DIR)
+	FdeDeskAdd(name,path,FdeFileIcon(name,TRUE),FDK_DIR);
+      else
+	FdeDeskAdd(name,path,FdeFileIcon(de->name,FALSE),FDK_FILE);
+      Free(path);
+    }
+  if (lst)
+    DirTreeDel(lst);
+  FdeDeskLayout;
+}
+
+U0 FdeWrap(U8 *label,CGfxFont *f,I64 max_w,U8 *l1,U8 *l2)
+{//Split a label into two lines that fit max_w (the second may be cut).
+  I64 n=StrLen(label),i,best=-1;
+  *l2=0;
+  if (GfxFontW(f,label)<=max_w) {
+    StrCpy(l1,label);
+    return;
+  }
+  for (i=1;i<n;i++)
+    if (label[i]==' ' && GfxFontW(f,label,i)<=max_w)
+      best=i;
+  if (best<0)
+    best=MaxI64(1,GfxFontFit(f,label,max_w));
+  MemCpy(l1,label,best);
+  l1[best]=0;
+  if (label[best]==' ') best++;
+  StrCpy(l2,label+best);
+}
+
+U0 FdeDeskIconDraw(CGfxSurf *s,I64 i)
+{
+  CFdeDeskIcon *d=&fde.desk[i];
+  I64 S=fde.s,cw=fde.desk_cell_w,ch=fde.desk_cell_h,y;
+  CGfxSurf *ic=FdeIcon(d->icon,48);
+  U8 l1[48],l2[48];
+  CGfxFont *f=fde.f_ui;
+  if (d->sel) {
+    GfxRRect(s,d->x+2*S,d->y,cw-4*S,ch-6*S,3*S,0x6CA6D2F5,0x58A6D2F5,
+	  GFXM_OVER);
+    GfxRRectLine(s,d->x+2*S,d->y,cw-4*S,ch-6*S,3*S,0xB0D6EEFF);
+  } else if (i==fde.desk_hot) {
+    GfxRRect(s,d->x+2*S,d->y,cw-4*S,ch-6*S,3*S,0x34C8E6FA,0x24C8E6FA,
+	  GFXM_OVER);
+    GfxRRectLine(s,d->x+2*S,d->y,cw-4*S,ch-6*S,3*S,0x70E0F2FF);
+  }
+  if (ic)
+    GfxBlitAlpha(s,d->x+(cw-ic->w)/2,d->y+4*S,ic);
+  FdeWrap(d->label,f,cw-6*S,l1,l2);
+  y=d->y+4*S+48*S+3*S;
+  FdeTextShadow(s,d->x+(cw-GfxFontW(f,l1))/2,y,l1,0xFFFFFF,f);
+  if (*l2) {
+    y+=f->line_h;
+    FdeTextShadow(s,d->x+(cw-MinI64(GfxFontW(f,l2),cw-8*S))/2,y,l2,
+	  0xFFFFFF,f,cw-8*S);
+  }
+}
+
+U0 FdeDeskRedraw(I64 x,I64 y,I64 w,I64 h)
+{//Redraw part of the desktop: wallpaper, then the icons on it.
+  CGfxSurf *s;
+  I64 i;
+  CFdeDeskIcon *d;
+  if (!fde.wd) return;
+  s=&fde.wd->client;
+  GfxClipSet(s,x,y,w,h);
+  GfxBlit(s,x,y,fde.wall,x,y,w,h);
+  for (i=0;i<fde.desk_cnt;i++) {
+    d=&fde.desk[i];
+    if (d->x<x+w && d->x+fde.desk_cell_w>x && d->y<y+h &&
+	  d->y+fde.desk_cell_h>y)
+      FdeDeskIconDraw(s,i);
+  }
+  GfxClipAll(s);
+  WndDirty(fde.wd,x,y,w,h);
+}
+
+U0 FdeDeskRedrawAll()
+{
+  FdeDeskRedraw(0,0,gfx.w,gfx.h);
+}
+
+U0 FdeDeskRedrawIcon(I64 i)
+{
+  if (0<=i<fde.desk_cnt)
+    FdeDeskRedraw(fde.desk[i].x,fde.desk[i].y,fde.desk_cell_w,
+	  fde.desk_cell_h);
+}
+
+I64 FdeDeskAt(I64 x,I64 y)
+{
+  I64 i;
+  CFdeDeskIcon *d;
+  for (i=0;i<fde.desk_cnt;i++) {
+    d=&fde.desk[i];
+    if (d->x+2*fde.s<=x<d->x+fde.desk_cell_w-2*fde.s && d->y<=y<d->y+
+	  fde.desk_cell_h-6*fde.s)
+      return i;
+  }
+  return -1;
+}
+
+U0 FdeDeskSel(I64 i)
+{//Select icon i only (-1: none).
+  I64 j;
+  for (j=0;j<fde.desk_cnt;j++)
+    if (fde.desk[j].sel!=(j==i)) {
+      fde.desk[j].sel=j==i;
+      FdeDeskRedrawIcon(j);
+    }
+}
+
+I64 FdeDeskSelected()
+{
+  I64 i;
+  for (i=0;i<fde.desk_cnt;i++)
+    if (fde.desk[i].sel)
+      return i;
+  return -1;
+}
+
+U0 FdeDeskOpen(I64 i,Bool run=FALSE)
+{
+  CFdeDeskIcon *d;
+  if (!(0<=i<fde.desk_cnt)) return;
+  d=&fde.desk[i];
+  switch (d->kind) {
+    case FDK_COMPUTER:	FdeExplNew("/");		break;
+    case FDK_HOME:	FdeExplNew("~");		break;
+    case FDK_BIN:
+      if (!IsDir(FDE_BIN_DIR)) {
+	try
+	  DirMk(FDE_BIN_DIR);
+	catch
+	  Fs->catch_except=TRUE;
+      }
+      FdeExplNew(FDE_BIN_DIR);
+      break;
+    case FDK_DIR:	FdeExplNew(d->path);		break;
+    default:		FdeOpen(d->path,FALSE,run);
+  }
+}
+
+U0 FdeLeave(I64 how)
+{//Leave FdeFa: FDE_QUIT_TERM, _REBOOT or _OFF.
+  fde.quit=how;
+}
+
+U0 FdeDeskMenu(I64 i,I64 x,I64 y)
+{//Right-click menu for icon i, or the desktop (i<0).
+  CFdeMenu m;
+  U8 ext[16];
+  FdeMenuInit(&m);
+  if (i>=0) {
+    FdeMenuAdd(&m,"Open",FDEM_OPEN,NULL,TRUE);
+    FdeExt(fde.desk[i].label,ext);
+    if (fde.desk[i].kind==FDK_FILE && (!StrCmp(ext,"TC") || !StrCmp(ext,"HC")))
+      FdeMenuAdd(&m,"Run in Terminal",FDEM_RUN,FdeIcon("Terminal",16));
+    if (fde.desk[i].kind==FDK_BIN)
+      FdeMenuAdd(&m,"Empty Recycle Bin",FDEM_EMPTY);
+  } else {
+    FdeMenuAdd(&m,"Refresh",FDEM_REFRESH);
+    FdeMenuAdd(&m,"-",0);
+    FdeMenuAdd(&m,"Open Terminal",FDEM_TERM,FdeIcon("Terminal",16));
+    FdeMenuAdd(&m,"File Explorer",FDEM_EXPLORER,FdeIcon("Explorer",16));
+    FdeMenuAdd(&m,"-",0);
+    FdeMenuAdd(&m,"About Anokos",FDEM_ABOUT,FdeIcon("AnokosLogo",16));
+    FdeMenuAdd(&m,"Leave Desktop",FDEM_LEAVE);
+  }
+  switch (FdeMenuRun(&m,x,y)) {
+    case FDEM_OPEN:	FdeDeskOpen(i);			break;
+    case FDEM_RUN:	FdeDeskOpen(i,TRUE);		break;
+    case FDEM_REFRESH:
+      FdeDeskLoad;
+      FdeDeskRedrawAll;
+      break;
+    case FDEM_TERM:	FdeTermNew(NULL,"Terminal","~/Desktop");	break;
+    case FDEM_EXPLORER:	FdeExplNew("~");		break;
+    case FDEM_ABOUT:	FdeAbout;			break;
+    case FDEM_LEAVE:	FdeLeave(FDE_QUIT_TERM);	break;
+    case FDEM_EMPTY:
+      if (FdeMsgBox("Empty Recycle Bin",
+	    "Delete everything in the Recycle Bin for good?","RecycleBin",
+	    "Delete","Cancel",TRUE)==1) {
+	try {
+	  DelTree(FDE_BIN_DIR);
+	  DirMk(FDE_BIN_DIR);
+	} catch
+	  Fs->catch_except=TRUE;
+      }
+      FdeDeskLoad;
+      FdeDeskRedrawAll;
+      break;
+  }
+}
+
+U0 FdeDeskMs(CWndEvt *e)
+{//Mouse on the desktop.
+  I64 i=FdeDeskAt(e->x,e->y),old;
+  switch (e->code) {
+    case MSG_MS_MOVE:
+      if (i!=fde.desk_hot) {
+	old=fde.desk_hot;
+	fde.desk_hot=i;
+	FdeDeskRedrawIcon(old);
+	FdeDeskRedrawIcon(i);
+      }
+      break;
+    case MSG_MS_L_DOWN:
+      FdeDeskSel(i);
+      break;
+    case MSG_MS_L_D_DOWN:
+      FdeDeskSel(i);
+      if (i>=0)
+	FdeDeskOpen(i);
+      break;
+    case MSG_MS_R_DOWN:
+      FdeDeskSel(i);
+      FdeDeskMenu(i,e->x,e->y);
+      break;
+  }
+}
+
+U0 FdeDeskKey(CWndEvt *e)
+{
+  I64 i=FdeDeskSelected,k=e->sc&0xFF;
+  switch (k) {
+    case SC_CURSOR_UP:	 FdeDeskSel(MaxI64(0,i-1));		break;
+    case SC_CURSOR_DOWN: FdeDeskSel(MinI64(fde.desk_cnt-1,i+1));	break;
+    case SC_F5:
+      FdeDeskLoad;
+      FdeDeskRedrawAll;
+      break;
+    default:
+      if (e->ch=='\n' && i>=0)
+	FdeDeskOpen(i);
+  }
+}

@@ -177,6 +177,38 @@ U0 UncachedAliasAlloc() //Make uncached alias for 4 lowest Gig.
   } while (a-dev.uncached_alias<1<<32);
 }
 
+Bool MemRamIn(I64 lo,I64 hi)
+{//Does usable RAM (an E820 type 1 range) overlap lo..hi-1?
+  CMemE820 *m=MEM_E820;
+  if (lo>=hi)
+    return FALSE;
+  while (m->type) {
+    if (m->type==1 && m->base(I64)<hi && lo<m->base(I64)+m->len)
+      return TRUE;
+    m++;
+  }
+  return FALSE;
+}
+
+public U0 MemWcSet(U8 *a,I64 size)
+{//Make identity-mapped device memory write-combining, like a framebuffer:
+//writes are buffered and sent in bursts. PAT entry 1 is WC (see
+//SYS_ENTER_LONG_MODE); it overrides an uncached MTRR. Pages are 2 MiB. The
+//partial ones at the ends are changed only if they hold no RAM, because WC
+//is weakly ordered and wrong for normal memory.
+  I64 lo=a(I64)&~(mem_page_size-1),hi=a(I64)+size+mem_page_size-1,*pte;
+  hi&=~(mem_page_size-1);
+  if (MemRamIn(lo,a))
+    lo+=mem_page_size;
+  if (MemRamIn(a+size,hi))
+    hi-=mem_page_size;
+  for (;lo<hi;lo+=mem_page_size) {
+    pte=MemPageTable(lo);
+    *pte=*pte&~0x18|0x08;
+    InvlPg(lo);
+  }
+}
+
 #endif
 
 I64 BIOSTotalMem()

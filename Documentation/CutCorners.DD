@@ -1,0 +1,18 @@
+$WW,1$$FG,5$$TX+CX,"Cut Corners"$
+$FG$
+There are a few places where corners are cut to keep the code simple.  Anokos avoids legacy compatibility code where it can.
+
+* The type-casting operator is post-fix because it makes the compiler simpler.
+
+* Anokos does not figure-out $FG,2$FAT32$FG$ short name alias numbers.  $LK,"FAT32DirNew",A="MN:FAT32DirNew"$().  This can cause hard drive corruption, but fixing it would take a lot of code.  The $LK,"RedSea",A="FI:::/Doc/RedSea.DD"$ 64-bit file system does not have this problem.  $FG,2$FAT32$FG$ is useful because it helps transfer files to and from other operating systems.
+
+* The $LK,"asm opcodes",A="FI:::/System/Compiler/OpCodes.DD"$ names are changed to remove the ambiguity between insts with different numbers of arguments, making the $LK,"assembler",A="FI:::/System/Compiler/Asm.TC"$ simpler, and 16-bit asm support is minimal, since 64-bit is what you should be using, unless you're doing a $LK,"boot loader",A="FI:::/System/Anokos/Opt/Boot/BootDVD.TC"$.
+
+* There are no user-controlled file-sharing locks.  However, the drive and file system have locks and concurrent operations should be fine. 
+
+
+* Even if a local function variable is declared less than 64 bits, the compiler does calculations with 64-bit.
+
+* $LK,"Print",A="FI:::/Doc/Print.DD"$() uses $LK,"StrPrintJoin",A="MN:StrPrintJoin"$().  You cannot use vastly over-sized fields for %f.
+
+ 

@@ -1,4 +1,4 @@
-//UEFI definitions for the Anokos UEFI loader $LK,"BootEFI",A="FI:::/Boot/BootEFI.TC"$, from the UEFI
+//UEFI definitions for the Anokos UEFI loader $LK,"BootEFI",A="FI:::/System/Boot/BootEFI.TC"$, from the UEFI
 //specification (x64). Offsets are bytes into the firmware's tables;
 //TerryC classes are packed, so tables are read through these offsets.
 

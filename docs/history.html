@@ -25,6 +25,54 @@
     <a href="https://github.com/LandonDevAnokos/Anokos">repository</a>.</p>
 
   <hr>
+  <div class="release" id="starved-rock-desktop">
+      <h2>Starved Rock: desktop environments (in development)</h2>
+      <p class="date"><time datetime="2026-11-30">2026-11-30</time></p>
+      <p>Not released yet. x86-64 only; the ARM64 port is unchanged.</p>
+      <ol class="goals">
+        <li><span class="num">01</span><div>
+          <h3>A tidier boot drive</h3>
+          <ul>
+            <li>The system is under <code>/System</code> (Kernel, Compiler, Anokos, Drivers, Boot, 0000Boot,
+              DesktopEnvironments, StartOS.TC) and the user's files under <code>/Home</code> (Apps, Misc,
+              Downloads, Desktop, Documents, Music, Pictures, Videos). The repository keeps its layout;
+              <code>IMAGE_DIRS</code> in <code>tools/terryc/vfs.py</code> maps it.</li>
+            <li>TempleOS's help pages moved out of the image to <code>Documentation/</code>. The Home start-up
+              files (HomeSys, HomeLocalize, HomeWrappers, HomeKeyPlugIns, MakeHome, PersonalNotes) and
+              <code>/Tmp/ScrnShots</code> were removed; what was still needed moved into <code>StartOS.TC</code>.</li>
+            <li>The Adam task is now called the Anokos task everywhere (<code>anokos_task</code>,
+              <code>Anokos()</code>, <code>RLf_ANOKOS_SERVER</code>, ...).</li>
+          </ul>
+        </div></li>
+        <li><span class="num">02</span><div>
+          <h3>Desktop environments</h3>
+          <ul>
+            <li>Desktop environments are folders in <code>src/DesktopEnvironments</code>. <code>Desktop;</code>
+              starts the default one; <code>anokos_build.py --de</code> picks which go in the image.</li>
+            <li>FdeFa, the Fancy Desktop Environment For Anokos: Windows 7 style with Aero glass, a floating
+              taskbar with the start button at its right, a start menu, File Explorer, Notepad, Terminal and
+              Photo Viewer, and the Starved Rock photo as the wallpaper. Anokos boots into it.</li>
+            <li>The 1.0.0 desktop is now the AnoDesk desktop environment.</li>
+            <li>Gfx gained alpha drawing, blur, smooth scaling, anti-aliased fonts (DejaVu Sans) and a JPEG
+              decoder; the window system gained glass windows, theme hooks, resizing and maximizing.</li>
+          </ul>
+        </div></li>
+        <li><span class="num">03</span><div>
+          <h3>Networking and the MacBook Pro</h3>
+          <ul>
+            <li>Anokos boots on a 2015 MacBook Pro: an interrupt acknowledge on the other cores read the wrong
+              address, the missing PS/2 controller is skipped, and the trackpad's HID reports are read in full.</li>
+            <li>A network stack (Ethernet, ARP, IPv4, ICMP, UDP), a DHCP client and a driver for USB Ethernet
+              adapters (CDC-ECM). A remote console runs commands and takes screenshots over the network
+              (<code>tools/anoremote.py</code>).</li>
+            <li>Wi-Fi: a driver for the MacBook's Broadcom BCM43602 that loads the chip's firmware, scans, joins
+              WPA2 networks and gets an address with DHCP. In FdeFa, the tray's signal bars open a Wi-Fi
+              window.</li>
+          </ul>
+        </div></li>
+      </ol>
+  </div>
+  <hr>
   <div class="release" id="starved-rock-1-0-0">
       <h2>Starved Rock 1.0.0</h2>
       <p class="date"><time datetime="2026-11-29">2026-11-29</time></p>

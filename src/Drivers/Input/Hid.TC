@@ -187,8 +187,8 @@ U0 HidFldSet(CHidFld *f,I64 off,CHidPrsState *s,Bool rel)
   f->sign=s->lmin<0;
 }
 
-public Bool HidPtrParse(CHidPtr *hp,U8 *d,I64 len)
-{//Find the pointer in a report descriptor. FALSE if it has none.
+Bool HidPtrParse1(CHidPtr *hp,U8 *d,I64 len,I64 want_id)
+{//One pass of $LK,"HidPtrParse",A="MN:HidPtrParse"$. want_id>=0: only fields in that report.
   CHidPrsState *s=CAlloc(sizeof(CHidPrsState));
   I64 i,b,size,type,tag,val,uval,usage,off,flags,chosen_id=-1,app=0;
   Bool rel;
@@ -231,7 +231,8 @@ public Bool HidPtrParse(CHidPtr *hp,U8 *d,I64 len)
 	      } else
 		usage=0;
 	      if (!Bt(&flags,0) && Bt(&flags,1) && //Data, variable
-		    (chosen_id<0 || chosen_id==s->id) &&
+		    (want_id<0 && (chosen_id<0 || chosen_id==s->id) ||
+		    want_id>=0 && want_id==s->id) &&
 		    (s->app_page==1 && (s->app_usage==1 || s->app_usage==2) ||
 		    s->app_page==0x0D && (s->app_usage==4 || s->app_usage==5))) {
 		if (usage>>16==0)
@@ -333,6 +334,18 @@ public Bool HidPtrParse(CHidPtr *hp,U8 *d,I64 len)
       hp->kind=HID_PTR_ABS;
   }
   Free(s);
+  return hp->kind!=HID_PTR_NONE;
+}
+
+public Bool HidPtrParse(CHidPtr *hp,U8 *d,I64 len)
+{//Find the pointer in a report descriptor. FALSE if it has none.
+//The first pass finds the report with X and Y. A descriptor can list
+  //buttons for another report first (Apple's trackpads do), so a second
+  //pass takes the buttons, wheel and tip only from that report.
+  if (!HidPtrParse1(hp,d,len,-1))
+    return FALSE;
+  if (hp->has_ids)
+    HidPtrParse1(hp,d,len,hp->report_id);
   return hp->kind!=HID_PTR_NONE;
 }
 

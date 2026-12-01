@@ -1,0 +1,174 @@
+//Task Monitor: CPU time of each task.
+//
+//The kernel counts, for each core, the timer ticks (1000 a second) and
+//the ticks that found a waiting task (CCPU.total_jiffies, idle_pt_hits),
+//which gives the load of a core, but not which task used it.  The timer
+//interrupt calls CCPU.profiler_timer_irq with the task it interrupted, so
+//TmTimerInt, hooked there on every core, counts ticks per task.  A task
+//with TASKf_IDLE set is waiting (in Yield, Sleep or for a message) while
+//the core has nothing to do, so its ticks go to the core's idle task, the
+//way idle_pt_hits counts them.
+//
+//Each core has two tick tables.  The timer adds to one, and TmTick, which
+//the window server calls every frame, switches the core to the other one
+//every TM_DRAIN_MS and adds what the first one counted to tm.times, the
+//CPU time of each task.  A table is cleared just before the timer gets it
+//back, so a tick a late interrupt adds after the drain is lost, not
+//counted twice.  If the profiler (Prof) has a core's hook, that core's
+//tasks get no CPU time until ProfRep gives it back.
+
+#help_index "Desktop/FdeFa/Task Monitor"
+
+U0 TmTimerInt(CTask *task)
+{//The timer interrupt of every core, interrupts off: count a tick for the
+//task that was running.  It mustn't call anything or use the FPU.
+  I64 c=Gs->num,i,n;
+  CTmHit *tbl,*h;
+  if (c>=TM_CPUS)
+    return;
+  tbl=tm.cur[c];
+  if (!tbl)
+    return;
+  if (task->task_flags&(1<<TASKf_IDLE))
+    task=Gs->idle_task; //Waiting in Yield or Sleep: the kernel counts the
+			//tick as idle, and so does Task Monitor
+  i=((task(I64)>>4)^(task(I64)>>11))&(TM_SLOTS-1);
+  for (n=0;n<TM_SLOTS;n++) {
+    h=&tbl[i];
+    if (h->task==task) {
+      h->hits++;
+      return;
+    }
+    if (!h->task) {
+      h->num=task->task_num;
+      h->hits=1;
+      h->task=task;
+      return;
+    }
+    i=(i+1)&(TM_SLOTS-1);
+  }
+  tm.lost++;
+}
+
+U0 TmLock()
+{
+  while (LBts(&tm.lock,0))
+    Yield;
+}
+
+U0 TmUnlock()
+{
+  LBtr(&tm.lock,0);
+}
+
+U0 TmHook()
+{//Put TmTimerInt on every core whose hook is free.
+  I64 c,n=MinI64(mp_cnt,TM_CPUS);
+  if (!tm.ready) {
+    for (c=0;c<n;c++) {
+      tm.a[c]=CAlloc(sizeof(CTmHit)*TM_SLOTS,anokos_task);
+      tm.b[c]=CAlloc(sizeof(CTmHit)*TM_SLOTS,anokos_task);
+      tm.cur[c]=tm.a[c];
+    }
+    tm.drain_jiffy=cnts.jiffies;
+    tm.ready=TRUE;
+  }
+  for (c=0;c<n;c++)
+    if (!cpu_structs[c].profiler_timer_irq)
+      cpu_structs[c].profiler_timer_irq=&TmTimerInt;
+  tm.hooked=TRUE;
+}
+
+public U0 TmUnhook()
+{//Take TmTimerInt off the cores (FdeFa does this when it stops).
+  I64 c;
+  for (c=0;c<MinI64(mp_cnt,TM_CPUS);c++)
+    if (cpu_structs[c].profiler_timer_irq==&TmTimerInt)
+      cpu_structs[c].profiler_timer_irq=NULL;
+  tm.hooked=FALSE;
+}
+
+U0 TmPrune()
+{//Forget tasks that have ended.
+  I64 i=0;
+  CTmTime *t;
+  while (i<tm.times_cnt) {
+    t=&tm.times[i];
+    if (!TaskValidate(t->task) || t->task->task_num!=t->num) {
+      tm.times_cnt--;
+      if (i<tm.times_cnt)
+	MemCpy(t,&tm.times[tm.times_cnt],sizeof(CTmTime));
+    } else
+      i++;
+  }
+}
+
+U0 TmAdd(CTmHit *h,I64 c)
+{//Add a tick table entry to the CPU times.
+  I64 i;
+  CTmTime *t;
+  for (i=0;i<tm.times_cnt;i++) {
+    t=&tm.times[i];
+    if (t->task==h->task && t->num==h->num) {
+      t->hits+=h->hits;
+      t->core=c;
+      return;
+    }
+  }
+  if (tm.times_cnt>=TM_TIMES)
+    TmPrune;
+  if (tm.times_cnt<TM_TIMES) {
+    t=&tm.times[tm.times_cnt++];
+    t->task=h->task;
+    t->num=h->num;
+    t->hits=h->hits;
+    t->core=c;
+  }
+}
+
+U0 TmDrain()
+{//Switch every core to its other table and add up the one it filled.
+  I64 c,i,n=MinI64(mp_cnt,TM_CPUS);
+  CTmHit *old,*nxt;
+  TmLock;
+  for (c=0;c<n;c++) {
+    old=tm.cur[c];
+    if (old==tm.a[c])
+      nxt=tm.b[c];
+    else
+      nxt=tm.a[c];
+    MemSet(nxt,0,sizeof(CTmHit)*TM_SLOTS);
+    tm.cur[c]=nxt;
+    for (i=0;i<TM_SLOTS;i++)
+      if (old[i].task && old[i].hits)
+	TmAdd(&old[i],c);
+  }
+  if (!(++tm.drains&15))
+    TmPrune;
+  TmUnlock;
+}
+
+public U0 TmTick()
+{//From the window server every frame: keep the CPU times current.
+  if (!tm.hooked)
+    TmHook;
+  if (cnts.jiffies-tm.drain_jiffy>=TM_DRAIN_MS) {
+    tm.drain_jiffy=cnts.jiffies;
+    TmDrain;
+    TmHook; //Again, in case ProfRep gave a core's hook back
+  }
+}
+
+public I64 TmTaskTime(CTask *task,I64 num,I64 *_core=NULL)
+{//CPU time of a task, in ms, while Task Monitor's hook has been on.
+  I64 i,res=0;
+  TmLock;
+  for (i=0;i<tm.times_cnt;i++)
+    if (tm.times[i].task==task && tm.times[i].num==num) {
+      res=tm.times[i].hits;
+      if (_core) *_core=tm.times[i].core;
+      break;
+    }
+  TmUnlock;
+  return res;
+}

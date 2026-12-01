@@ -24,9 +24,9 @@ import re
 
 from consts import *  # noqa: F401,F403
 
-# Defines the stock Adam task has (Adam/ADefine.HC) that sources use in
+# Defines stock TempleOS's first task has (Adam/ADefine.HC) that sources use in
 # $TX,...,D="..."$ entries.
-ADAM_DEFINES = {
+ANOKOS_DEFINES = {
     b"DD_MEM_MIN_MEG": b"512Meg",
 }
 
@@ -103,7 +103,7 @@ def PrsDollarCmd(doc, st):
         if d:
             e.de_flags |= DOCEF_DEFINE
             e.define_str = d.group(1)
-            e.tag = ADAM_DEFINES.get(e.define_str, b"")
+            e.tag = ANOKOS_DEFINES.get(e.define_str, b"")
             e.max_col = len(e.tag)
         e.cmd = st
         return e

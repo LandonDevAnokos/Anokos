@@ -4,7 +4,7 @@ or USB drive, with a BIOS or UEFI.
 
 Usage:
   python tools/build_iso.py <tree_dir> <out.iso> [--base TempleOS/TempleOS.ISO]
-                            [--kernel 0000Boot/0000Kernel.BIN.C]
+                            [--kernel System/0000Boot/0000Kernel.BIN.C]
                             [--boot-disk BootDisk.BIN --efi BOOTX64.EFI]
                             [--slack BLKS] [--img out.img]
 
@@ -48,7 +48,9 @@ COMPRESS_EXTS = {"TC", "TH", "HC", "HH", "DD", "IN", "PRJ", "MAP", "BIN", "DATA"
 
 def wants_z(rel_path):
     parts = rel_path.replace("\\", "/").split("/")
-    if parts[0] == "Downloads":
+    if parts[0] == "Downloads" or parts[:2] == ["Home", "Downloads"]:
+        return False
+    if parts[:2] == ["System", "Firmware"]:  # device firmware: kept byte for byte
         return False
     name = parts[-1]
     ext = name.rsplit(".", 1)[-1].upper() if "." in name else ""
@@ -401,7 +403,7 @@ def main():
     ap.add_argument("out")
     here = os.path.dirname(os.path.abspath(__file__))
     ap.add_argument("--base", default=os.path.join(here, "..", "TempleOS", "TempleOS.ISO"))
-    ap.add_argument("--kernel", default="0000Boot/0000Kernel.BIN.C")
+    ap.add_argument("--kernel", default="System/0000Boot/0000Kernel.BIN.C")
     ap.add_argument("--boot-disk", help="BootDisk.BIN (MBR and BIOS stage 2) for a hybrid image")
     ap.add_argument("--efi", help="BOOTX64.EFI for a hybrid image")
     ap.add_argument("--slack", type=int, default=0,

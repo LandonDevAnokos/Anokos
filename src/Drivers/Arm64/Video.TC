@@ -99,7 +99,7 @@ Bool ArmRamfbInit(I64 w,I64 h,U32 **_fb)
       key=EndianU16(sel);
   }
   if (!key) return FALSE; //QEMU started without -device ramfb
-  fb=MAllocAligned(w*h*4,4096,adam_task);
+  fb=MAllocAligned(w*h*4,4096,anokos_task);
   MemSetU32(fb,0,w*h);
   cfg=MAllocAligned(sizeof(CArmRamfbCfg),16);
   cfg->addr=EndianI64(fb);

@@ -1,4 +1,4 @@
-//ARM64 version of the asm in $LK,"Mem/MAllocFree",A="FI:::/Kernel/Mem/MAllocFree.TC"$: MAlloc, Free, MSize,
+//ARM64 version of the asm in $LK,"Mem/MAllocFree",A="FI:::/System/Kernel/Mem/MAllocFree.TC"$: MAlloc, Free, MSize,
 //MSize2 and MHeapCtrl, written in TerryC with the same algorithm, data
 //structures and locking as the x86 asm. The original labels branch here,
 //so the _extern declarations in MAllocFree.TC are unchanged.

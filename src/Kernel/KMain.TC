@@ -64,12 +64,14 @@ U0 SysGrInit()
   text.vga_text_alias	=dev.uncached_alias+VGAM_TEXT;
   if (Bt(&sys_run_level,RLf_VBE)) { //Anokos: native-res framebuffer
     vbe.fb_phys	=sys_vbe_info.fb;
-//Use the cacheable identity mapping when the framebuffer is inside it;
-//the firmware's MTRRs keep video memory uncached or write-combining on
-//real hardware. Otherwise use the uncached alias of the low 4 Gig.
-    if (vbe.fb_phys+vbe.pitch*sys_vbe_info.height<=dev.uncached_alias)
+//Use the identity mapping, made write-combining, when the framebuffer is
+//inside it. Otherwise use the uncached alias of the low 4 Gig.
+    if (vbe.fb_phys+vbe.pitch*sys_vbe_info.height<=dev.uncached_alias) {
       vbe.fb	=vbe.fb_phys;
-    else
+//Some firmware (the MacBook Pro's) leaves it uncached: a full-screen
+      //copy took 1.4 s there instead of 1 ms.
+      MemWcSet(vbe.fb,sys_vbe_info.pitch*sys_vbe_info.height);
+    } else
       vbe.fb	=dev.uncached_alias+vbe.fb_phys;
     vbe.mode	=sys_vbe_info.mode;
     vbe.width	=sys_vbe_info.width;
@@ -144,7 +146,7 @@ U0 BootRAMDskReserve()
 
 U0 BootFwHooksSet()
 {//Anokos: hand what the boot loader found to the drivers
-//($LK,"FwHooks",A="FI:::/Drivers/Firmware/FwHooks.TC"$) before $LK,"HwDetect",A="MN:HwDetect"$. With a BIOS the tables are found by
+//($LK,"FwHooks",A="FI:::/System/Drivers/Firmware/FwHooks.TC"$) before $LK,"HwDetect",A="MN:HwDetect"$. With a BIOS the tables are found by
 //scanning low memory.
   if (sys_boot_firmware==BOOT_FW_UEFI)
     sys_fw_type=FW_UEFI;
@@ -158,7 +160,7 @@ U0 BootFwHooksSet()
 
 U0 BootRAMDskMount()
 {//Anokos: mount the RAM disk that the boot loader filled with the system
-//files ($LK,"BootDisk",A="FI:::/Boot/BootDisk.TC"$, $LK,"BootEFI",A="FI:::/Boot/BootEFI.TC"$) and make it the boot drive.
+//files ($LK,"BootDisk",A="FI:::/System/Boot/BootDisk.TC"$, $LK,"BootEFI",A="FI:::/System/Boot/BootEFI.TC"$) and make it the boot drive.
 //It holds the boot image from its first block, so the RedSea file system
 //starts where it does on the CD.
   CBlkDev *bd;
@@ -198,10 +200,10 @@ U0 BootInfoRep()
 }
 
 U0 KMain()
-{//Continued from $LK,"KStart64.TC",A="FF:::/Kernel/KStart64.TC,I32 &KMain"$
+{//Continued from $LK,"KStart64.TC",A="FF:::/System/Kernel/KStart64.TC,I32 &KMain"$
   CBlkDev *bd;
   OutU8(0x61,InU8(0x61)&~3); //PC speaker off
-  adam_task=Fs;
+  anokos_task=Fs;
   BootRAMDskReserve;
   BlkPoolsInit;
   SysGlblsInit;
@@ -210,7 +212,7 @@ U0 KMain()
   BootFwHooksSet;
   LoadKernel;
   SysGrInit;
-  StrCpy(Fs->task_name,"Adam Task CPU00");
+  StrCpy(Fs->task_name,"Anokos Task CPU00");
   StrCpy(Fs->task_title,Fs->task_name);
   Fs->title_src=TTS_TASK_NAME;
   Fs->win_right=text.cols-2;
@@ -235,7 +237,7 @@ U0 KMain()
   } else
     "Display: VBE unavailable, using 80x25 VGA text mode\n\n";
 
-  HwDetect; //CPU, ACPI, SMBIOS, PCI: see ::/Drivers
+  HwDetect; //CPU, ACPI, SMBIOS, PCI: see ::/System/Drivers
   TimersInit;
   if (BIOSTotalMem<ToI64(0.95*MEM_MIN_MEG*0x100000))
     RawPrint(4000,"!!! Requires $TX,"512Meg",D="DD_MEM_MIN_MEG"$ of RAM Memory !!!");
@@ -282,17 +284,17 @@ U0 KMain()
   MsInit;
   KbdInit;
   Spawn(&MsHardDrvrInstall);
-  DrvrsLateInit; //USB, eMMC, I2C: see ::/Drivers/DrvList.TC
+  DrvrsLateInit; //USB, eMMC, I2C: see ::/System/Drivers/DrvList.TC
 
   "Loading Compiler\n";
-  Cd("/Compiler");
+  Cd("/System/Compiler");
   Load("Compiler",LDF_SILENT);
   LBts(&sys_run_level,RLf_COMPILER);
 
   DbgMode(OFF);
   cnts.time_stamp_freq_initial=TimeCal;
-  Cd("/");
-  try ExeFile("StartOS"); //Continues $LK,"/StartOS.TC",A="FL:/StartOS.TC,1"$
+  Cd("/System");
+  try ExeFile("StartOS"); //Continues $LK,"/System/StartOS.TC",A="FL:/System/StartOS.TC,1"$
   catch {
     Raw(ON);
     Silent(OFF);
@@ -301,7 +303,7 @@ U0 KMain()
     Dbg;
   }
 
-  LBts(&sys_run_level,RLf_ADAM_SERVER);
+  LBts(&sys_run_level,RLf_ANOKOS_SERVER);
   SrvTaskCont; //Never to return
 }
 

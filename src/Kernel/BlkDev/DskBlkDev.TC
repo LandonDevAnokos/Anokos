@@ -92,7 +92,7 @@ Bool BlkDevInit(CBlkDev *bd)
 	if (res=ATAInit(bd))
 	  dv->size=bd->max_blk+1;
 	break;
-      case BDT_DRVR: //The driver set it up, see ::/Drivers/Storage/DskDrvr.TC
+      case BDT_DRVR: //The driver set it up, see ::/System/Drivers/Storage/DskDrvr.TC
 	res=TRUE;
 	break;
     }

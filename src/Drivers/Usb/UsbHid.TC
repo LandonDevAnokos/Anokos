@@ -1,7 +1,7 @@
 //USB HID: keyboards (boot protocol) and pointers. A keyboard's keys go to
 //the PS/2 keyboard path as set 1 scan codes, so typing works the same.
 //Mice, tablets and touchpads use the report protocol, read with the
-//report descriptor parser in $LK,"Hid",A="FI:::/Drivers/Input/Hid.TC"$; a mouse whose descriptor
+//report descriptor parser in $LK,"Hid",A="FI:::/System/Drivers/Input/Hid.TC"$; a mouse whose descriptor
 //can't be used falls back to the boot protocol. The USB task polls them.
 
 #help_index "Drivers/USB"
@@ -15,7 +15,8 @@ class CUsbHid
   CUsbDev *ud;
   CUsbIf *ifc;
   CUsbEp *ep;
-  I64	kind,leds,errs,reports;
+  I64	kind,leds,errs,reports,raw_len;
+  U8	raw[16];	//The last report, for $LK,"HidTest",A="MN:HidTest"$
   CHidKbd kbd;
   CHidPtr ptr;
 };
@@ -56,7 +57,10 @@ Bool UsbHidAttach(CUsbDev *ud,CUsbIf *ifc)
     rd_len=MinI64(rd_len,4096);
     rd=MAlloc(rd_len);
     n=XhciCtrl(ud,0x81,6,0x2200,ifc->num,rd_len,rd);
-    if (n>0 && HidPtrParse(&h->ptr,rd,n)) {
+    if (n>0 && HidPtrParse(&h->ptr,rd,n) &&
+	  !(ifc->sub==1 && ifc->proto==2 && !h->ptr.bttn[0].found)) {
+//A boot mouse whose report has no buttons we can find uses the boot
+      //protocol instead, where byte 0 is always the buttons.
       h->kind=UHK_PTR;
       if (ifc->sub==1)
 	XhciCtrl(ud,0x21,0x0B,1,ifc->num,0); //SET_PROTOCOL report
@@ -100,6 +104,8 @@ U0 UsbHidPoll(CUsbHid *h)
   if (ep->cc==XCC_SUCCESS || ep->cc==XCC_SHORT) {
     len=ep->len-ep->residual;
     h->reports++;
+    h->raw_len=MinI64(len,16);
+    MemCpy(h->raw,ep->buf,h->raw_len);
     switch (h->kind) {
       case UHK_KBD:
 	if (len>=8)
@@ -128,6 +134,61 @@ U0 UsbHidPoll(CUsbHid *h)
       UsbClearHalt(ud,ep);
   }
   XhciXferStart(ud,ep,MinI64(ep->mps,64));
+}
+
+public U0 HidTest(F64 secs=20.0)
+{//Show the raw reports of USB mice and touchpads as they change, and the
+//buttons Anokos sees. Move and click to see where the buttons are.
+  CUsbDev *ud;
+  CUsbIf *ifc;
+  CUsbHid *h;
+  I64 i,j,last[64],bttns=-1,b;
+  F64 t0=tS;
+  MemSet(last,0,sizeof(last));
+  ud=usb.dev_head.next;
+  while (ud!=&usb.dev_head) {
+    for (i=0;i<ud->if_cnt;i++) {
+      ifc=&ud->ifs[i];
+      h=ifc->data;
+      if (ifc->cls==3 && h && h->kind!=UHK_KBD) {
+	"USB %d interface %d %02X/%02X: %z\n",ud->num,ifc->num,ifc->sub,
+	      ifc->proto,h->kind,"\0keyboard\0report protocol\0boot protocol\0";
+	if (h->kind==UHK_PTR)
+	  HidPtrRep(&h->ptr);
+      }
+    }
+    ud=ud->next;
+  }
+  "Move and click for %d seconds.\n",ToI64(secs);
+  while (tS-t0<secs) {
+    j=0;
+    ud=usb.dev_head.next;
+    while (ud!=&usb.dev_head) {
+      for (i=0;i<ud->if_cnt;i++) {
+	ifc=&ud->ifs[i];
+	h=ifc->data;
+	if (j<64 && ifc->cls==3 && h && h->kind!=UHK_KBD &&
+	      h->reports!=last[j]) {
+	  last[j]=h->reports;
+	  "USB %d if %d:",ud->num,ifc->num;
+	  for (b=0;b<h->raw_len;b++)
+	    " %02X",h->raw[b];
+	  '\n';
+	}
+	j++;
+      }
+      ud=ud->next;
+    }
+    b=ms_hard.bttns[0]!=0;
+    if (ms_hard.bttns[1]) b|=2;
+    if (ms_hard.bttns[2]) b|=4;
+    if (b!=bttns) {
+      bttns=b;
+      "Buttons Anokos sees: left %d right %d middle %d\n",
+	    b&1,b>>1&1,b>>2&1;
+    }
+    Sleep(30);
+  }
 }
 
 U0 UsbHidRep(CUsbHid *h)

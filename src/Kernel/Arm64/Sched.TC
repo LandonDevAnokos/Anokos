@@ -1,4 +1,4 @@
-//ARM64 version of the asm in $LK,"Sched",A="FI:::/Kernel/Sched.TC"$: task switching.
+//ARM64 version of the asm in $LK,"Sched",A="FI:::/System/Kernel/Sched.TC"$: task switching.
 //
 //Same scheduler as x86: a round-robin walk of the core's task queue,
 //skipping tasks that are waiting for a message, suspended or asleep until
@@ -8,7 +8,7 @@
 //rbp is X29, rsp is SP, rip is the resume address. rflags keeps the x86
 //format (bit 9 set: interrupts on), see $LK,"GetRFlags",A="MN:GetRFlags"$.
 //
-//An IRQ resumes through ARM64_IRQ_RESUME (see $LK,"ARM64_IRQ",A="FF:::/Kernel/Arm64/KStart.TC,ARM64_IRQ"$).
+//An IRQ resumes through ARM64_IRQ_RESUME (see $LK,"ARM64_IRQ",A="FF:::/System/Kernel/Arm64/KStart.TC,ARM64_IRQ"$).
 //
 //Not done yet on ARM64: the <CTRL-ALT-key> events (there's no keyboard
 //driver yet), breakpoints and saving FP/SIMD registers (TerryC code

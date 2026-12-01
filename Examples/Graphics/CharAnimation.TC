@@ -1,6 +1,6 @@
 U8 *old_font=text.font;
 
-// See $LK,"::/Kernel/FontStd.TC"$, $LK,"::/Demo/ScrnCodes.TC"$,
+// See $LK,"::/System/Kernel/FontStd.TC"$, $LK,"::/Demo/ScrnCodes.TC"$,
 //$LK,"::/Demo/ExtChars.TC"$, and $LK,"::/Demo/Graphics/FontEd.TC"$.
 
 U64 waves[4]={

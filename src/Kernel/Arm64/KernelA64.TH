@@ -1,4 +1,4 @@
-//ARM64 kernel declarations: the boot values $LK,"KStart",A="FI:::/Kernel/Arm64/KStart.TC"$ stores and
+//ARM64 kernel declarations: the boot values $LK,"KStart",A="FI:::/System/Kernel/Arm64/KStart.TC"$ stores and
 //the small asm helpers it provides.
 
 #help_index "ARM64"

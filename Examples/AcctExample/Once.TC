@@ -17,7 +17,7 @@ U0 Tmp()
 	    "Install onto hard drive ";
       if (YorN) {
 	DocBottom;
-	if (RunFile("::/Misc/OSInstall",,FALSE)) {
+	if (RunFile("::/Home/Misc/OSInstall",,FALSE)) {
 	  Del("C:/Home/DoDistro.TC.Z");
 	  Del("D:/Home/DoDistro.TC.Z");
 	  OnceDrv('C',"\"\n\nRun TOSStaffIns;\n\n\n\";");

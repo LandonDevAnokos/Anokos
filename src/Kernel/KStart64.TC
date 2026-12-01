@@ -7,14 +7,14 @@ USE64
 	FXSAVE	U64 [RAX]
 
 //Init CPU0 Struct
-	PUSH	SYS_FIXED_AREA+CSysFixedArea.adam
+	PUSH	SYS_FIXED_AREA+CSysFixedArea.anokos
 	PUSH	SYS_FIXED_AREA+CSysFixedArea.boot_cpu
 	PUSH	0
 	CALL	&CPUStructInit
 	CALL	SET_GS_BASE
 
-//Init Adam HeapCtrl
-	MOV	EDI,U32 SYS_FIXED_AREA+CSysFixedArea.adam_hc
+//Init the Anokos task's HeapCtrl
+	MOV	EDI,U32 SYS_FIXED_AREA+CSysFixedArea.anokos_hc
 	MOV	EAX,U32 SYS_FIXED_AREA+CSysFixedArea.sys_code_bp
 	MOV	U64 CHeapCtrl.bp[RDI],RAX
 	MOV	U32 CHeapCtrl.hc_signature[RDI],HEAP_CTRL_SIGNATURE_VAL
@@ -23,16 +23,16 @@ USE64
 	MOV	U64 CHeapCtrl.next_um[RDI],RAX
 	MOV	U64 CHeapCtrl.last_um[RDI],RAX
 
-	MOV	EAX,U32 SYS_FIXED_AREA+CSysFixedArea.adam
+	MOV	EAX,U32 SYS_FIXED_AREA+CSysFixedArea.anokos
 	MOV	U64 CHeapCtrl.mem_task[RDI],RAX
 	MOV	U64 CTask.code_heap[RAX],RDI
 	MOV	U64 CTask.data_heap[RAX],RDI
 	MOV	U32 CTask.task_signature[RAX],TASK_SIGNATURE_VAL
 	
-	BTS	U32 [SYS_RUN_LEVEL],RLf_16MEG_ADAM_HEAP_CTRL
+	BTS	U32 [SYS_RUN_LEVEL],RLf_16MEG_ANOKOS_HEAP_CTRL
 
-	PUSH	MEM_ADAM_STK
-	PUSH	U32 SYS_FIXED_AREA+CSysFixedArea.adam
+	PUSH	MEM_ANOKOS_STK
+	PUSH	U32 SYS_FIXED_AREA+CSysFixedArea.anokos
 	CALL	&TaskInit
 	CALL	SET_FS_BASE
 	MOV	RSP,U64 CTask.rsp[RAX]
@@ -40,11 +40,11 @@ USE64
 	JMP	I32 &KMain
 
 //************************************
-//Anokos: UEFI entry point. The UEFI loader $LK,"BootEFI",A="FI:::/Boot/BootEFI.TC"$ copies the
+//Anokos: UEFI entry point. The UEFI loader $LK,"BootEFI",A="FI:::/System/Boot/BootEFI.TC"$ copies the
 //kernel to BOOT_RAM_BASE, fills in the boot information in $LK,"CKernel",A="MN:CKernel"$
 //(memory map, framebuffer, RAM disk, ACPI), calls ExitBootServices() and
 //jumps here: long mode, the firmware's identity-mapped page tables and
-//GDT, interrupts off.  This does what the end of $LK,"KStart16",A="FF:::/Kernel/KStart16.TC,MEM_BOOT_BASE"$ does
+//GDT, interrupts off.  This does what the end of $LK,"KStart16",A="FF:::/System/Kernel/KStart16.TC,MEM_BOOT_BASE"$ does
 //(boot base, patch table, boot GDT entries), leaves long mode the way
 //$LK,"SYS_RAM_REBOOT",A="MN:SYS_RAM_REBOOT"$ does and continues at CORE0_32BIT_INIT, which
 //relocates the kernel, builds Anokos's page tables and enters long mode
@@ -115,6 +115,11 @@ SYS_ENTER_LONG_MODE:: //Switch to long 64-bit mode
 	MOV	EAX,[MEM_PML4]
 	MOV_CR3_EAX
 
+	MOV	ECX,IA32_PAT		//Every core: PAT entry 1 (PWT without PCD)
+	MOV	EAX,0x00070106		//is write-combining, not write-through.
+	MOV	EDX,0x00070406		//MemWcSet uses it for framebuffers.
+	WRMSR
+
 	MOV	ECX,IA32_EFER
 	XOR	EDX,EDX
 	MOV	EAX,IA32F_LME
@@ -137,7 +142,7 @@ USE64
 	RET
 
 //************************************
-SYS_RAM_REBOOT:: //This gets copied high.  $LK,"SYS_RAM_REBOOT",A="FF:::/Anokos/Opt/Boot/BootRAM.TC,SYS_RAM_REBOOT:2"$
+SYS_RAM_REBOOT:: //This gets copied high.  $LK,"SYS_RAM_REBOOT",A="FF:::/System/Anokos/Opt/Boot/BootRAM.TC,SYS_RAM_REBOOT:2"$
 	PUSH	U32 CGDT.ds		//stk seg
 	PUSH	U32 BOOT_RAM_LIMIT	//stk
 	PUSH	U32 0			//flags

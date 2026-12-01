@@ -5,7 +5,7 @@
 //
 //coreboot can put the LPSS (I2C) and SCC (eMMC, SD) devices in ACPI mode,
 //which hides them from PCI; then they only show up as ACPI devices with
-//the ids below, found by the AML reader (::/Drivers/Firmware/Aml.TC). Check
+//the ids below, found by the AML reader (::/System/Drivers/Firmware/Aml.TC). Check
 //what the machine reports with $LK,"MachineRep",A="MN:MachineRep"$, $LK,"PciRep",A="MN:PciRep"$ and $LK,"AcpiDevRep",A="MN:AcpiDevRep"$. The
 //manual page is docs/manual/chromebook-3180.md.
 
@@ -47,7 +47,7 @@ U0 Kefka3180Quirks(CMachine *m)
 //TODO: the Chrome EC (GOOG0004) also has the battery, the keyboard
   //backlight and the power button; a host command driver comes later.
 //Power off and reboot use the FADT (\_S5 sleep type, reset register),
-  //see ::/Drivers/Power/Power.TC; on coreboot that's the PMC's PM1 control
+  //see ::/System/Drivers/Power/Power.TC; on coreboot that's the PMC's PM1 control
   //and port 0xCF9.
 }
 

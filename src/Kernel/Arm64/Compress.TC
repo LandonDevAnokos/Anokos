@@ -1,4 +1,4 @@
-//ARM64 version of the asm in $LK,"Compress",A="FI:::/Kernel/Compress.TC"$: ArcEntryGet, in
+//ARM64 version of the asm in $LK,"Compress",A="FI:::/System/Kernel/Compress.TC"$: ArcEntryGet, in
 //TerryC from the reference version in the comment there.
 
 U0 ArmArcEntryGet(CArcCtrl *c)

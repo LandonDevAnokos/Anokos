@@ -5,13 +5,13 @@ and continues in $LK,"TerryC",A="FI:::/Doc/TerryC.DD"$ at $LK,"KMain",A="MN:KMai
 
 The boot loader jumps here in real-mode (16-bit).
 It actually jumps to the $LK,"CBinFile",A="MN:CBinFile"$ header which is
-placed just before this by $LK,"the compiler",A="FF:::/Compiler/CMain.TC,16 ALIGN"$.
+placed just before this by $LK,"the compiler",A="FF:::/System/Compiler/CMain.TC,16 ALIGN"$.
 The header begins with a short jmp to
 the start of this file's code which begins
 with the following small jump past some data.
 
 This file is first in the Kernel image
-because it is #included first.$LK,"Kernel.PRJ",A="FF:::/Kernel/Kernel.PRJ,KStart16:1"$
+because it is #included first.$LK,"Kernel.PRJ",A="FF:::/System/Kernel/Kernel.PRJ,KStart16:1"$
 */
 USE16
 SYS_KERNEL:: //This must match $LK,"CKernel",A="MN:CKernel"$.
@@ -51,14 +51,14 @@ GDT_TR_RING3:	DU8	MP_PROCESSORS_NUM*16 DUP(0);
 
 //************************************
 //Anokos: boot information, part of $LK,"CKernel",A="MN:CKernel"$ so $LK,"BootRAM",A="MN:BootRAM"$ keeps it
-//and the UEFI loader $LK,"BootEFI",A="FI:::/Boot/BootEFI.TC"$ can fill it in.
+//and the UEFI loader $LK,"BootEFI",A="FI:::/System/Boot/BootEFI.TC"$ can fill it in.
 //The VESA BIOS Extensions linear framebuffer (or the UEFI GOP one) is
 //filled in here in real mode and read by $LK,"SysGrInit",A="MN:SysGrInit"$().
 SYS_VBE_INFO:: //See $LK,"CVbeBootInfo",A="MN:CVbeBootInfo"$.
 	DU8	sizeof(CVbeBootInfo) DUP (0);
-SYS_BOOT_RAMDSK_BASE::	DU64	0; //Set by $LK,"BootDisk",A="FI:::/Boot/BootDisk.TC"$ and $LK,"BootEFI",A="FI:::/Boot/BootEFI.TC"$.
+SYS_BOOT_RAMDSK_BASE::	DU64	0; //Set by $LK,"BootDisk",A="FI:::/System/Boot/BootDisk.TC"$ and $LK,"BootEFI",A="FI:::/System/Boot/BootEFI.TC"$.
 SYS_BOOT_RAMDSK_SIZE::	DU64	0;
-SYS_BOOT_ACPI_RSDP::	DU64	0; //KMain copies these to $LK,"FwHooks",A="FI:::/Drivers/Firmware/FwHooks.TC"$.
+SYS_BOOT_ACPI_RSDP::	DU64	0; //KMain copies these to $LK,"FwHooks",A="FI:::/System/Drivers/Firmware/FwHooks.TC"$.
 SYS_BOOT_SMBIOS::	DU64	0;
 SYS_BOOT_FIRMWARE::	DU32	BOOT_FW_BIOS; //The UEFI loader writes BOOT_FW_UEFI.
 SYS_BOOT_ENTRY64::	DU32	CORE0_64BIT_INIT;
@@ -194,12 +194,12 @@ VBE_LIMIT_H:	DU16	0;
 
 //************************************
 CORE0_16BIT_INIT::
-//EAX is $LK,"SYS_BOOT_SRC",A="FF:::/Kernel/KStart16.TC,[SYS_BOOT_SRC]"$. (Val passed from boot blk, $LK,"BootHD",A="FF:::/Anokos/Opt/Boot/BootHD.TC,BOOT_SRC_HARDDRV"$, $LK,"BootDVD",A="FF:::/Anokos/Opt/Boot/BootDVD.TC,BOOT_SRC_DVD"$, & $LK,"BootRAM",A="FF:::/Anokos/Opt/Boot/BootRAM.TC,BOOT_SRC_RAM"$.)
+//EAX is $LK,"SYS_BOOT_SRC",A="FF:::/System/Kernel/KStart16.TC,[SYS_BOOT_SRC]"$. (Val passed from boot blk, $LK,"BootHD",A="FF:::/System/Anokos/Opt/Boot/BootHD.TC,BOOT_SRC_HARDDRV"$, $LK,"BootDVD",A="FF:::/System/Anokos/Opt/Boot/BootDVD.TC,BOOT_SRC_DVD"$, & $LK,"BootRAM",A="FF:::/System/Anokos/Opt/Boot/BootRAM.TC,BOOT_SRC_RAM"$.)
 	MOV	ECX,EAX
 	MOV	AX,(BOOT_RAM_LIMIT-BOOT_STK_SIZE)/16
 	MOV	SS,AX
 	MOV	SP,BOOT_STK_SIZE
-	PUSH	ECX	//Will be $LK,"SYS_BOOT_SRC",A="FF:::/Kernel/KStart16.TC,[SYS_BOOT_SRC]"$. See $LK,"BootHD",A="FF:::/Anokos/Opt/Boot/BootHD.TC,BOOT_SRC_HARDDRV"$, $LK,"BootDVD",A="FF:::/Anokos/Opt/Boot/BootDVD.TC,BOOT_SRC_DVD"$ & $LK,"BootRAM",A="FF:::/Anokos/Opt/Boot/BootRAM.TC,BOOT_SRC_RAM"$.
+	PUSH	ECX	//Will be $LK,"SYS_BOOT_SRC",A="FF:::/System/Kernel/KStart16.TC,[SYS_BOOT_SRC]"$. See $LK,"BootHD",A="FF:::/System/Anokos/Opt/Boot/BootHD.TC,BOOT_SRC_HARDDRV"$, $LK,"BootDVD",A="FF:::/System/Anokos/Opt/Boot/BootDVD.TC,BOOT_SRC_DVD"$ & $LK,"BootRAM",A="FF:::/System/Anokos/Opt/Boot/BootRAM.TC,BOOT_SRC_RAM"$.
 	PUSH	EBX
 
 	CALL	U16 GET_RIP
@@ -303,7 +303,7 @@ GET_RIP:	POP	BX
 	OUT	0x92,AL
 
 	POP	U32 [SYS_BOOT_BLK]
-	POP	U32 [SYS_BOOT_SRC]	//See $LK,"BootHD",A="FF:::/Anokos/Opt/Boot/BootHD.TC,BOOT_SRC_HARDDRV"$, $LK,"BootDVD",A="FF:::/Anokos/Opt/Boot/BootDVD.TC,BOOT_SRC_DVD"$, & $LK,"BootRAM",A="FF:::/Anokos/Opt/Boot/BootRAM.TC,BOOT_SRC_RAM"$.
+	POP	U32 [SYS_BOOT_SRC]	//See $LK,"BootHD",A="FF:::/System/Anokos/Opt/Boot/BootHD.TC,BOOT_SRC_HARDDRV"$, $LK,"BootDVD",A="FF:::/System/Anokos/Opt/Boot/BootDVD.TC,BOOT_SRC_DVD"$, & $LK,"BootRAM",A="FF:::/System/Anokos/Opt/Boot/BootRAM.TC,BOOT_SRC_RAM"$.
 
 	CLD
 	XOR	EAX,EAX

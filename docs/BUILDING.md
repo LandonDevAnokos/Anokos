@@ -25,6 +25,10 @@ python tools/anokos_build.py all                # compiler, kernel, then build/A
 python tools/anokos_build.py all --update-src   # same, and copy the new binaries into src/
 python tools/anokos_build.py iso                # only rebuild build/Anokos.ISO from src/
 python tools/anokos_build.py image              # rebuild build/Anokos.ISO and build/Anokos.img from src/
+python tools/anokos_build.py all --de FdeFa     # put only FdeFa in the image (default: all of them)
+python tools/anokos_build.py all --de none      # no desktop environment: boot to the terminal
+python tools/anokos_build.py image --de-default AnoDesk   # make AnoDesk the default desktop
+python tools/anokos_build.py image --no-de-autostart      # boot to the terminal, not the desktop
 python tools/anokos_build.py run                # boot build/Anokos.ISO in a VM and take a screenshot
 python tools/anokos_build.py run --firmware efi --medium img   # boot the disk image with UEFI
 python tools/anokos_build.py run --keys 'Ver;\r'               # type a command, then screenshot
@@ -35,6 +39,9 @@ python tools/anokos_build.py selfcheck          # in-OS compiler vs. terryc, byt
 
 Add `--headless` to `run` or `run-arm64` to run without a QEMU window. The ARM64 port is described
 in [ARM64-PORT.md](ARM64-PORT.md).
+
+Anokos starts its default desktop at boot when it has a 32-bit framebuffer. `run --keys` types into the terminal, so build the image with
+`--no-de-autostart` or `--de none` before you use it.
 
 With VirtualBox the tools create a VM called `AnokosBuild` (or the one `--vm` names) in
 `build/vm/`. With QEMU they run a PC (i440FX, IDE CD, standard VGA) and talk to it through a monitor
@@ -75,7 +82,7 @@ to a VM (VirtualBox: `VBoxManage convertfromraw build/Anokos.img Anokos.vdi --fo
 `--vm AnokosBoot` and `--vm AnokosEfi`); it can't boot USB drives with its legacy BIOS. With QEMU,
 `efi` uses the OVMF firmware that comes with QEMU (or `--ovmf FILE`) and `usb` is a `qemu-xhci`
 `usb-storage` drive. `--keys 'Dir;\r'` types a command after `--wait` seconds and takes the
-screenshot `--wait2` seconds later.
+screenshot `--wait2` seconds later (on an image built with `--no-de-autostart`).
 
 ## How the build works
 
@@ -92,12 +99,19 @@ TerryC's compiler runs inside the OS, and also as terryc, a port of it to Python
 2. **Stage 2** (`anokos_build.py iso` or `image`): compiles the boot loaders in `src/Boot` with
    terryc (`BootDisk.PRJ`, the MBR; `BootEFI.PRJ`, wrapped into `BOOTX64.EFI` by
    `tools/mkefi.py`) and writes `build/Anokos.ISO` from `src/` with the new compiler and kernel.
-   `image` (and `all`) also writes `build/Anokos.img`.
+   `image` (and `all`) also writes `build/Anokos.img`. The image isn't laid out like `src/`: the
+   system goes under `/System` (`/System/Kernel`, `/System/Compiler`, `/System/Anokos`,
+   `/System/Drivers`, `/System/Boot`, `/System/0000Boot`, `/System/DesktopEnvironments`,
+   `/System/StartOS.TC`) and the user's files under `/Home` (`src/Home`, plus `/Home/Apps`,
+   `/Home/Misc` and `/Home/Downloads`). `IMAGE_DIRS` in
+   [tools/terryc/vfs.py](../tools/terryc/vfs.py) is the table; terryc uses the same table to find
+   `/System/...` paths in `src/`. See
+   [the image layout](manual/filesystem.md#the-anokos-image-layout).
 
 3. **Stage 3** (`anokos_build.py arm64`, optional): terryc compiles
    `src/Kernel/KernelArm64.PRJ` with its ARM64 back end into `build/arm64/kernel8.img`.
-   With `--compiler vm` it boots x86-64 Anokos in QEMU with `tools/stage3/Arm64Build.TC` added to
-   its start-up instead; the Anokos compiler builds the same image and sends it back over the
+   With `--compiler vm` it boots x86-64 Anokos in QEMU with `tools/stage3/Arm64Build.TC` included
+   from `/System/StartOS.TC` instead; the Anokos compiler builds the same image and sends it back over the
    serial port. See [ARM64-PORT.md](ARM64-PORT.md).
 
 terryc compiles independent projects at the same time, each in its own process: the compiler,
@@ -107,14 +121,14 @@ can't be split, because TerryC compiles it as one stream and runs its `#exe` blo
 compiles one project at a time. On a 16-core PC, `all` takes about 10 s instead of 15 s. Each
 project's output goes to `build/terryc-logs/` and is printed when it finishes.
 
-Everything outside `Kernel/`, `Drivers/` and `Compiler/` (the Anokos system layer and apps) is compiled
-just-in-time at boot, so changes there only need stage 2.
+Everything outside `Kernel/`, `Drivers/` and `Compiler/` (the Anokos system layer, the desktop
+environments and apps) is compiled just-in-time at boot, so changes there only need stage 2.
 
 ### Checking the in-OS compiler against terryc
 
 `python tools/anokos_build.py selfcheck` checks that the compiler inside Anokos and terryc are
 still the same compiler. It compiles the compiler and the kernel with terryc (stage 1), builds an
-ISO with them plus `tools/stage1/SelfCheck.TC`, and boots it (VirtualBox or QEMU, as above; pick
+ISO with them plus `tools/stage1/SelfCheck.TC` (included from `/System/StartOS.TC`), and boots it (VirtualBox or QEMU, as above; pick
 a VM with `--vm NAME`). In Anokos, the compiler that terryc just built compiles `src/Compiler`,
 `src/Kernel` and `src/Kernel/KernelArm64.PRJ` again, and sends the results over the serial port
 to `build/selfcheck/` (log: `build/selfcheck_serial.log`). The tool then requires them to equal
@@ -131,6 +145,13 @@ build badge shows the result. Each run keeps `Anokos.img` and the ARM64 `kernel8
 download for 30 days (under the run's "Artifacts"). It doesn't boot the images and doesn't run
 `selfcheck`, which needs a VM.
 
+### Debugging another machine over the network
+
+With a USB Ethernet adapter (CDC-ECM, such as most RTL8153 gigabit adapters) on the Anokos machine
+and a cable to this computer, `tools/anoremote.py` runs commands and takes screenshots remotely.
+Give this computer's Ethernet port 192.168.77.1/24, then
+`python tools/anoremote.py run "Ver;"`. See [Networking](manual/networking.md).
+
 ## The Anokos terminal
 
 At boot the kernel asks the video BIOS (VBE) for the monitor's native resolution (from its EDID)
@@ -141,12 +162,36 @@ firmware reports.
 
 The banner shows the release, `Anokos Starved Rock 1.0.0`, and `Ver;` prints it with the boot
 method and display. The terminal runs the TerryC command line: type statements such as `Dir;` or
-`Cd("/Kernel");`. It supports line editing (arrows, Home/End, Delete), command history (Up/Down),
+`Cd("/System/Kernel");`. It supports line editing (arrows, Home/End, Delete), command history (Up/Down),
 `Cls;` or Ctrl+L to clear, and Ctrl+Alt+C to stop a running command. `Desktop;` starts the
-desktop (windows, a Terminal and a Files app; see [the desktop](manual/desktop.md)).
+default desktop environment and returns to the terminal when you leave it.
 TempleOS's graphics, window manager, sound and text editor were removed in Starved Rock 1.0.0.
 There is no text editor or sound yet: `Man("Dir");` and `Ed("file")` print source lines instead
 of opening an editor.
+
+## Desktop environments
+
+With a 32-bit framebuffer, Anokos starts its default desktop environment at boot, after the
+terminal. Without one, it stays in the terminal. Each desktop environment is a folder in
+[`src/DesktopEnvironments`](../src/DesktopEnvironments) (`/System/DesktopEnvironments` in the
+image) with a `Load.TC` that compiles it and registers it with `DeskEnvAdd`. There are two:
+
+- **FdeFa** (Fancy Desktop Environment For Anokos), a Windows 7 style desktop with Aero glass
+  windows. It's the default.
+- **AnoDesk**, the Xfce-like desktop from Starved Rock 1.0.0.
+
+At the terminal, `Desktop;` starts the default one, `Desktop("AnoDesk");` a named one and
+`DeskEnvList;` lists the ones in the image. `DeskEnvDefault("AnoDesk");` changes the default and
+`DeskAutoStart(OFF);` makes Anokos boot to the terminal; both are saved in the registry (under
+`Anokos/Desktop`). The framework is
+[`src/Anokos/DeskEnv.TC`](../src/Anokos/DeskEnv.TC); all of them draw with the Gfx library and
+the window system in `src/Anokos`.
+
+The build chooses which ones go in the image and writes `/System/DesktopEnvironments/Load.TC`:
+`--de FdeFa,AnoDesk` (names separated by commas, `all` by default, or `none`), `--de-default NAME`
+(default FdeFa) and `--no-de-autostart`. These options work with `iso`, `image` and `all`.
+`tools/fdefa_art.py` makes FdeFa's icons and `tools/mkfont.py` the anti-aliased fonts in
+`src/Anokos/Fonts` (from DejaVu Sans). See [the desktop](manual/desktop.md).
 
 ## TerryC
 

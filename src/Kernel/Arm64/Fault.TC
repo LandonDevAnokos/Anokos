@@ -1,4 +1,4 @@
-//ARM64 CPU exceptions (faults). The vectors in $LK,"KStart",A="FF:::/Kernel/Arm64/KStart.TC,ARM64_VECTORS"$ call this with the saved
+//ARM64 CPU exceptions (faults). The vectors in $LK,"KStart",A="FF:::/System/Kernel/Arm64/KStart.TC,ARM64_VECTORS"$ call this with the saved
 //registers. Interrupts aren't enabled yet, so every exception is a crash
 //report for now.
 

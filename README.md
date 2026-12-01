@@ -33,7 +33,8 @@ spirit of the Commodore 64.
 
 The kernel, compiler, drivers and desktop are written in **TerryC** (formerly HolyC). Anokos runs
 on x86-64 PCs with a legacy BIOS or UEFI, from a CD, hard disk or USB drive, and an ARM64 port is
-in progress. The latest release is **Starved Rock 1.0.0**
+in progress. It boots into FdeFa, a Windows 7 style desktop, and has a full-screen terminal for the
+TerryC command line. The latest release is **Starved Rock 1.0.0**
 ([release notes](docs/releases/starved-rock-1.0.0-notes.md)).
 
 > [!NOTE]
@@ -60,10 +61,11 @@ To run Anokos on a real PC, write `build/Anokos.img` to a USB drive. See
 
 | Folder | Contents |
 | --- | --- |
-| [`src/`](src/) | the operating system: kernel, drivers, boot loaders, compiler, system layer and desktop |
+| [`src/`](src/) | the operating system: kernel, drivers, boot loaders, compiler, system layer and desktop environments |
 | [`tools/`](tools/) | build tools, including terryc, the TerryC compiler in Python |
 | [`docs/`](docs/) | the [manual](docs/manual/), build guide, roadmap, release notes and website |
 | [`Examples/`](Examples/) | TerryC programming examples |
+| [`Documentation/`](Documentation/) | TempleOS's help pages in DolDoc, updated for Anokos names (not in the built image) |
 | [`TempleOS/`](TempleOS/) | the original TempleOS ISO, kept unmodified |
 
 ## License

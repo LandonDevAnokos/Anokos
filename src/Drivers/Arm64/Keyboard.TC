@@ -1,4 +1,4 @@
-//ARM64 version of the PS/2 port code in $LK,"Keyboard",A="FI:::/Drivers/Input/Keyboard.TC"$: the serial console is
+//ARM64 version of the PS/2 port code in $LK,"Keyboard",A="FI:::/System/Drivers/Input/Keyboard.TC"$: the serial console is
 //the keyboard.
 //
 //Bytes from the UART (a VT100/xterm terminal) are turned into the PS/2

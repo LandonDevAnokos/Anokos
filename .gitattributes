@@ -1,21 +1,22 @@
 # Store the OS tree byte-exact: DolDoc files mix text with binary sprite
 # data, so git must never convert line endings or treat them as text.
 src/** -text
+Documentation/** -text
 TempleOS/** binary
 *.ISO binary
 *.iso binary
 *.BIN binary
 *.DATA binary
 *.GR binary
+src/Firmware/*.bin binary
 
 # Language detection on GitHub. TerryC is not in GitHub's language list;
 # its syntax highlighter knows the language under its TempleOS name.
 *.TC linguist-language=HolyC
 *.TH linguist-language=HolyC
 *.DD linguist-documentation
-src/Misc/Bible.TXT linguist-vendored
-src/Adam/AutoComplete/*.DATA linguist-vendored
-src/Demo/WebLogDemo/*.log linguist-vendored
+src/Anokos/AutoComplete/*.DATA linguist-vendored
+Examples/WebLogDemo/*.log linguist-vendored
 
 # Host tooling is plain text with LF endings
 tools/** text eol=lf

@@ -1,0 +1,304 @@
+//Task Monitor: taking a snapshot of the tasks, the CPU, memory, disk and
+//network, and keeping the history the graphs show.
+
+#help_index "Desktop/FdeFa/Task Monitor"
+
+U0 TmNetFind(CTmData *d)
+{//The kernel's network interfaces: the exported global "net" starts with
+//CNetIf ifs[NET_IFS_MAX], then I64 if_cnt (Drivers/Net/Net.TC).
+  CHashExport *ex=HashFind("net",Fs->hash_table,HTT_EXPORT_SYS_SYM);
+  d->ifs=NULL;
+  d->if_cnt=NULL;
+  if (ex && ex->val) {
+    d->ifs=ex->val(CNetIf *);
+    d->if_cnt=(ex->val+sizeof(CNetIf)*NET_IFS_MAX)(I64 *);
+  }
+}
+
+I64 TmNifCnt(CTmData *d)
+{
+  if (!d->if_cnt) return 0;
+  return ClampI64(*d->if_cnt,0,NET_IFS_MAX);
+}
+
+U0 TmHistPush(I64 *h,I64 v)
+{//Add a point at the right end of a graph.
+  MemCpy(h,h+1,(TM_HIST-1)*sizeof(I64));
+  h[TM_HIST-1]=v;
+}
+
+U8 *TmSysName(CTask *task,U8 *name,I64 *_crit)
+{//A friendly name for an Anokos process, or NULL if task isn't one.
+  I64 c;
+  *_crit=FALSE;
+  if (task==anokos_task) {
+    *_crit=TRUE;
+    return "Anokos kernel";
+  }
+  for (c=0;c<mp_cnt;c++)
+    if (task==cpu_structs[c].seth_task) {
+      *_crit=TRUE;
+      return "Seth (core server)";
+    }
+  if (task==wnd.srv_task) {
+    *_crit=TRUE;
+    return "Window Server";
+  }
+  if (task==fde.task)
+    return "FdeFa Desktop";
+  if (!StrCmp(name,"Term Pump"))
+    return "Terminal input pump";
+  if (!StrCmp(name,"Terminal"))
+    return "Full-screen terminal";
+  if (!StrCmp(name,"Remote Console"))
+    return "Remote Console";
+  if (!StrCmp(name,"USB"))
+    return "USB host";
+  if (!StrCmp(name,"I2C input"))
+    return "I2C input";
+  if (!StrCmp(name,"Wi-Fi") || !StrCmp(name,"Wi-Fi Worker"))
+    return "Wi-Fi";
+  if (!StrCmp(name,"Input Filter"))
+    return "Input Filter";
+  if (!StrCmp(name,"Servant"))
+    return "Servant";
+  return NULL;
+}
+
+Bool TmListWnd(CWnd *w)
+{//Is w a window the taskbar shows (an app's window)?
+  return w->flags&WNDF_DECOR && !(w->flags&(WNDF_NOLIST|WNDF_POPUP));
+}
+
+CTmProc *TmOld(CTmData *d,I64 num)
+{//The process with task number num in the last snapshot, or NULL.
+  I64 i;
+  for (i=0;i<d->old_n;i++)
+    if (d->old[i].num==num)
+      return &d->old[i];
+  return NULL;
+}
+
+U0 TmProcAdd(CTmData *d,CTask *task,I64 core,Bool idle)
+{
+  CTmProc *p;
+  U8 *sys;
+  I64 crit;
+  if (d->n>=TM_PROCS || !TaskValidate(task))
+    return;
+  p=&d->p[d->n++];
+  MemSet(p,0,sizeof(CTmProc));
+  p->task=task;
+  p->num=task->task_num;
+  p->core=core;
+  p->flags=task->task_flags;
+  p->parent=task->parent_task;
+  if (TaskValidate(p->parent))
+    p->parent_num=p->parent->task_num;
+  else
+    p->parent=NULL;
+  MemCpy(p->name,task->task_name,TASK_NAME_LEN-1);
+  p->name[TASK_NAME_LEN-1]=0;
+  MemCpy(p->title,task->task_title,63);
+  p->title[63]=0;
+  p->suspended=Bt(&p->flags,TASKf_SUSPENDED);
+  p->self=task==Fs;
+  if (idle) {
+    p->kind=TMK_IDLE;
+    p->crit=TRUE;
+    StrPrint(p->show,"System Idle (core %d)",core);
+    StrCpy(p->name,"Idle");
+  } else {
+    p->mem=TaskMemUsed(task);
+    p->alloc=TaskMemAlloced(task);
+    if (sys=TmSysName(task,p->name,&crit)) {
+      p->kind=TMK_SYS;
+      p->crit=crit;
+      StrCpy(p->show,sys);
+    } else {
+      p->kind=TMK_BG;
+      StrCpy(p->show,p->name);
+    }
+  }
+}
+
+U0 TmSnapTasks(CTmData *d)
+{//Every task on every core, plus the idle tasks.
+  I64 c,guard;
+  CTask *task,*first;
+  d->n=0;
+  for (c=0;c<mp_cnt;c++) {
+    first=cpu_structs[c].seth_task;
+    if (!TaskValidate(first))
+      goto ts_idle;
+    task=first;
+    guard=0;
+    do {
+      TmProcAdd(d,task,c,FALSE);
+      task=task->next_task;
+      if (!TaskValidate(task))
+	break;
+    } while (task!=first && ++guard<TM_PROCS);
+ts_idle:
+    TmProcAdd(d,cpu_structs[c].idle_task,c,TRUE);
+  }
+}
+
+U0 TmSnapWnds(CTmData *d)
+{//Which processes own windows on the taskbar: those are the apps.
+  I64 i,j;
+  CWnd *w;
+  CTmProc *p;
+  for (i=0;i<wnd.cnt;i++) {
+    w=wnd.z[i];
+    if (!TmListWnd(w))
+      goto sw_next;
+    for (j=0;j<d->n;j++) {
+      p=&d->p[j];
+      if (p->task==w->task && p->num==w->task_num) {
+	if (p->kind==TMK_BG)
+	  p->kind=TMK_APP;
+	if (p->nwnd<TM_WNDS)
+	  p->wnds[p->nwnd++]=w;
+	break;
+      }
+    }
+sw_next:
+    j=0;
+  }
+}
+
+Bool TmMsgsWaiting(CTask *task)
+{//Does task have messages it hasn't taken?
+  return task->srv_ctrl.next_waiting!=&task->srv_ctrl.next_waiting;
+}
+
+U0 TmSample(CTmData *d)
+{//Take a new snapshot and add a point to every graph.
+  I64 c,i,n=MinI64(mp_cnt,TM_CPUS),tot,idle,dt,di,all_t=0,all_i=0,
+	now_ms=ToI64(tS*1000),v;
+  F64 t=tS,secs;
+  CTmProc *p,*o;
+  CNetIf *nif;
+  MemCpy(d->old,d->p,sizeof(CTmProc)*d->n);
+  d->old_n=d->n;
+  secs=t-d->t;
+  if (secs<=0.0) secs=1.0;
+  d->t=t;
+//CPU: ticks and idle ticks of each core since the last sample
+  for (c=0;c<n;c++) {
+    tot=cpu_structs[c].total_jiffies;
+    idle=cpu_structs[c].idle_pt_hits;
+    dt=tot-d->tot_j[c];
+    di=idle-d->idle_j[c];
+    if (d->samples && dt>0)
+      d->core10[c]=ClampI64(1000-di*1000/dt,0,1000);
+    else
+      d->core10[c]=0;
+    d->tot_j[c]=tot;
+    d->idle_j[c]=idle;
+    all_t+=dt;
+    all_i+=di;
+    TmHistPush(d->h_core[c],d->core10[c]);
+  }
+  if (d->samples && all_t>0)
+    d->cpu10=ClampI64(1000-all_i*1000/all_t,0,1000);
+  else
+    d->cpu10=0;
+  d->ticks=all_t;
+  TmHistPush(d->h_cpu,d->cpu10);
+//Tasks
+  TmSnapTasks(d);
+  TmSnapWnds(d);
+  MemSet(d->cnt,0,sizeof(I64)*TMK_CNT);
+  for (i=0;i<d->n;i++) {
+    p=&d->p[i];
+    p->hits=TmTaskTime(p->task,p->num);
+    o=TmOld(d,p->num);
+    if (o && d->ticks>0)
+      p->cpu10=ClampI64((p->hits-o->hits)*1000/d->ticks,0,1000);
+    if (p->kind==TMK_IDLE && d->ticks>0 && !tm.hooked)
+      p->cpu10=1000-d->cpu10;
+    if (p->kind==TMK_APP && TmMsgsWaiting(p->task)) {
+      if (o && o->pend_t)
+	p->pend_t=o->pend_t;
+      else
+	p->pend_t=now_ms;
+      p->hung=now_ms-p->pend_t>=ToI64(TM_HUNG_S*1000);
+    }
+    if (p->kind<TMK_CNT)
+      d->cnt[p->kind]++;
+  }
+//Memory: the code and data block pools hold the RAM tasks get
+  d->mem_total=sys_code_bp->alloced_u8s;
+  d->mem_used=sys_code_bp->used_u8s;
+  if (sys_data_bp && sys_data_bp!=sys_code_bp) {
+    d->mem_total+=sys_data_bp->alloced_u8s;
+    d->mem_used+=sys_data_bp->used_u8s;
+  }
+  d->mem_phys=MaxI64(hw_info.ram_total,d->mem_total);
+  d->cache=blkdev.cache_size;
+  v=0;
+  if (d->mem_total>0)
+    v=d->mem_used*1000/d->mem_total;
+  TmHistPush(d->h_mem,v);
+//Disk: blocks the ATA driver read and wrote
+  v=blkdev.read_cnt*BLK_SIZE;
+  if (d->samples) d->rd_rate=ToI64((v-d->rd)/secs);
+  d->rd=v;
+  v=blkdev.write_cnt*BLK_SIZE;
+  if (d->samples) d->wr_rate=ToI64((v-d->wr)/secs);
+  d->wr=v;
+  TmHistPush(d->h_rd,d->rd_rate);
+  TmHistPush(d->h_wr,d->wr_rate);
+//Network
+  d->nif=TmNifCnt(d);
+  for (i=0;i<d->nif;i++) {
+    nif=&d->ifs[i];
+    v=nif->rx_bytes;
+    if (d->samples) d->rx_rate[i]=MaxI64(0,ToI64((v-d->rx[i])/secs));
+    d->rx[i]=v;
+    v=nif->tx_bytes;
+    if (d->samples) d->tx_rate[i]=MaxI64(0,ToI64((v-d->tx[i])/secs));
+    d->tx[i]=v;
+    TmHistPush(d->h_rx[i],d->rx_rate[i]);
+    TmHistPush(d->h_tx[i],d->tx_rate[i]);
+  }
+  d->samples++;
+}
+
+CTmData *TmDataNew()
+{
+  CTmData *d=CAlloc(sizeof(CTmData));
+  TmNetFind(d);
+  TmSample(d);
+  return d;
+}
+
+CTmProc *TmFind(CTmData *d,I64 num)
+{//The process with task number num, or NULL.
+  I64 i;
+  for (i=0;i<d->n;i++)
+    if (d->p[i].num==num)
+      return &d->p[i];
+  return NULL;
+}
+
+I64 TmTotal(CTmData *d,I64 kind,I64 *_mem)
+{//CPU (tenths of a percent) and memory of the processes of a kind, or of
+//the user's (apps and background processes) if kind<0.
+  I64 i,cpu=0,mem=0;
+  CTmProc *p;
+  for (i=0;i<d->n;i++) {
+    p=&d->p[i];
+    if (p->kind==TMK_IDLE) goto tt_next;
+    if (kind>=0 && p->kind!=kind) goto tt_next;
+    if (kind<0 && p->kind==TMK_SYS) goto tt_next;
+    cpu+=p->cpu10;
+    mem+=p->mem;
+tt_next:
+    i=i;
+  }
+  if (_mem) *_mem=mem;
+  return cpu;
+}

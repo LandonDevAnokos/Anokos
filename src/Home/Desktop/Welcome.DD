@@ -1,19 +1,21 @@
-Welcome to the Anokos desktop.
+Welcome to Anokos Starved Rock.
 
-Double-click an icon to open it. Drag on the wallpaper to select
-several icons. Right-click the wallpaper for the desktop menu, and
-middle-click it for the list of open windows.
+You are on FdeFa, the Fancy Desktop Environment For Anokos. Double-click
+an icon to open it. The start button in the bottom right corner (or the
+Windows key) opens the start menu; the taskbar has File Explorer,
+Terminal and Notepad, and a button for each open window.
 
 Keys:
   Ctrl+Alt+T        new terminal window
-  Windows key       desktop menu (also Ctrl+Esc)
-  Menu key          menu for the selected icon (also Shift+F10)
+  Windows key       start menu (also Ctrl+Esc)
   Alt+Tab           next window
   Alt+F4            close the window
-  Arrows, Enter     move between icons and open one
 
-Files in ~/Desktop (T:/Home/Desktop) show up as icons. Use
-"Reload Desktop Folder" in the menu after adding some.
+Files in ~/Desktop (/Home/Desktop on the boot drive) show up as icons.
 
-Type Desktop; in the full-screen terminal to start the desktop, and
-choose Leave Desktop in the menu to get back.
+Anokos can have more than one desktop environment. In a terminal:
+  DeskEnvList;            lists them
+  Desktop("AnoDesk");     starts the Xfce-like desktop from 1.0.0
+  DeskAutoStart(OFF);     boots to the terminal instead
+Leave Desktop (right-click the desktop, or the arrow next to Shut down)
+goes back to the full-screen terminal; Desktop; starts it again.

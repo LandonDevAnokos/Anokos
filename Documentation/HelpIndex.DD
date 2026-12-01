@@ -1,0 +1,114 @@
+$WW,1$$FG,5$$TX+CX,"Help"$$FG$
+
+Anokos boots to a full-screen text terminal.  Every line you type is $LK,"TerryC",A="FI:::/Doc/TerryC.DD"$, compiled and run, so $FG,2$Dir;$FG$ lists a directory and $FG,2$Man("Print");$FG$ shows the source of $FG,2$Print$FG$.  The terminal has no mouse pointer, there is no text editor yet and there is no sound.  Type $FG,2$Desktop;$FG$ to start the desktop, with windows, icons and a mouse pointer.
+
+$FG,2$Terminal keys$FG$
+$ID,2$$FG,2$<LEFT>$FG$ $FG,2$<RIGHT>$FG$ $FG,2$<HOME>$FG$ $FG,2$<END>$FG$	Move in the line
+$FG,2$<UP>$FG$ $FG,2$<DOWN>$FG$	Command history
+$FG,2$<ESC>$FG$ $FG,2$<CTRL-u>$FG$	Clear the line
+$FG,2$<CTRL-l>$FG$	Clear the screen
+$FG,2$<CTRL-ALT-c>$FG$	Stop a running command
+$FG,2$<CTRL-ALT-d>$FG$	Enter the debugger
+$FG,2$<CTRL-ALT-x>$FG$	Kill the focus task
+$FG,2$<CTRL-ALT-DEL>$FG$	Reboot
+$ID,-2$
+$LK,"Welcome",A="FI:::/Doc/Welcome.DD"$
+$LK,"Command Line",A="FI:::/Doc/CmdLineOverview.DD"$
+$LK,"Features",A="FI:::/Doc/Features.DD"$	$LK,"Requirements",A="FI:::/Doc/Requirements.DD"$
+$LK,"Strategic Decisions",A="FI:::/Doc/Strategy.DD"$
+$LK,"F.A.Q.",A="FI:::/Doc/FAQ.DD"$		$LK,"Glossary",A="FI:::/Doc/Glossary.DD"$
+$LK,"TerryC",A="FI:::/Doc/TerryC.DD"$  		$LK,"Compiler Index",A="FI:::/Doc/CompilerOverview.DD"$
+$LK,"Hardware Support",A="FI:::/Doc/WhyNotMore.DD"$
+
+$FG,2$User Help$FG$
+$ID,2$$LK,"/Home Files",A="FF:::/Doc/GuideLines.DD,/Home Files"$
+$LK,"TOSZ Linux Utility",A="FI:::/Doc/TOSZ.DD"$
+$LK,"Tips",A="FI:::/Doc/Tips.DD"$
+$LK,"Quirks",A="FI:::/Doc/Quirks.DD"$
+$LK,"Directory Structure",A="FF:::/Doc/GuideLines.DD,Directory Structure"$
+$ID,-2$
+$FG,2$DolDoc$FG$
+$ID,2$$LK,"DolDoc",A="FI:::/Doc/DolDocOverview.DD"$ is the Anokos document format.  The compiler reads source files as $FG,2$DolDoc$FG$s, help files are $FG,2$DolDoc$FG$s, and cmds like $LK,"Dir",A="MN:Dir"$() and $LK,"Find",A="MN:Find"$() print links.  The terminal shows the text of links and other cmds.
+$ID,-2$
+$FG,2$Admin Help$FG$
+$ID,2$Use $LK,"Mount",A="MN:Mount"$() to mount disk drives, perhaps, if you are booted to a LiveCD.
+
+You recompile the kernel with $LK,"BootHDIns",A="MN:BootHDIns"$(), and specify which drives should be mounted at boot.  See $LK,"::/Home/Misc/DoDistro.TC"$.
+
+$LK,"Installing",A="FI:::/Doc/Install.DD"$
+
+$LK,"::/System/StartOS.TC"$ the Anokos equivalent of the $FG,2$AUTOEXEC.BAT$FG$.  It is run at start-up by the $LK,"Anokos Task",A="FF:::/System/Kernel/KMain.TC,\"StartOS"$.
+$ID,-2$
+$FG,2$Programmer Help$FG$
+$ID,2$$LK,"Guidelines",A="FI:::/Doc/GuideLines.DD"$
+$LK,"TerryC",A="FI:::/Doc/TerryC.DD"$
+$LK,"Hash Tables",A="HI:Hash"$
+$LK,"Dsk Stk",A="FI:::/Doc/FileLowLevel.DD"$
+$LK,"Keyboard Devices",A="HI:Keyboard Devices/System"$
+$LK,"MemRep",A="MN:MemRep"$
+$LK,"Scheduler",A="FL:::/System/Kernel/Sched.TC,1"$
+$LK,"Terminal",A="FL:::/System/Anokos/Term.TC,1"$
+$LK,"Doc",A="FL:::/System/Anokos/DolDoc/MakeDoc.TC,1"$
+$LK,"Backend",A="FL:::/System/Compiler/BackLib.TC,1"$
+$ID,-2$
+$WW,0$$FG,5$$TX+CX,"Index"$$FG$
+$LK,"AutoComplete",A="HI:AutoComplete"$
+$LK,"Bit",A="HI:Bit"$
+$LK,"Boot",A="HI:Boot"$
+$LK,"Call",A="HI:Call"$
+$LK,"Char Overview",A="FI:::/Doc/CharOverview.DD"$
+$LK,"Char Routines",A="HI:Char"$
+$LK,"Circular Queue",A="HI:Data Types/Circular Queue"$
+$LK,"Cmd Line Overview",A="FI:::/Doc/CmdLineOverview.DD"$
+$LK,"Cmd Line Routines",A="HI:Cmd Line (Typically)"$
+$LK,"Compiler Overview",A="FI:::/Doc/CompilerOverview.DD"$
+$LK,"Compiler Routines",A="HI:Compiler"$
+$LK,"Compression",A="HI:Compression"$
+$LK,"Data Types",A="HI:Data Types"$
+$LK,"Date",A="HI:Date"$
+$LK,"Debugging Overview",A="FI:::/Doc/DbgOverview.DD"$
+$LK,"Debugging Routines",A="HI:Debugging"$
+$LK,"Define",A="HI:Define"$
+$LK,"Devices",A="HI:Devices"$
+$LK,"Disk",A="HI:File"$
+$LK,"Doc Overview",A="FI:::/Doc/DolDocOverview.DD"$
+$LK,"Doc Routines",A="HI:DolDoc"$
+$LK,"Exceptions",A="HI:Exceptions"$
+$LK,"File",A="HI:File"$
+$LK,"File Utils",A="FI:::/Doc/FileUtils.DD"$
+$LK,"Frames",A="HI:Hash/Frame"$
+$LK,"Hash",A="HI:Hash"$
+$LK,"Help System",A="HI:Help System"$
+$LK,"TerryC",A="FI:::/Doc/TerryC.DD"$
+$LK,"InFile",A="HI:InFile"$
+$LK,"Info",A="HI:Info"$
+$LK,"Install",A="HI:Install"$
+$LK,"I/O",A="HI:I/O"$
+$LK,"Job",A="HI:Job"$
+$LK,"Keyboard Devices",A="HI:Keyboard Devices"$
+$LK,"Link Types",A="MN:LK_FILE"$
+$LK,"Math",A="HI:Math"$
+$LK,"Memory Overview",A="FI:::/Doc/MemOverview.DD"$
+$LK,"Memory Routines",A="HI:Memory"$
+$LK,"Messages",A="HI:Messages"$
+$LK,"Misc",A="HI:Misc"$
+$LK,"Mouse",A="HI:Mouse"$
+$LK,"MultiCore",A="HI:MultiCore"$
+$LK,"OpCodes",A="FF:::/System/Compiler/OpCodes.DD,MOV"$
+$LK,"Operator Precedences",A="FF:::/Doc/TerryC.DD,operator precedence"$
+$LK,"PCI",A="HI:PCI"$
+$LK,"Print(\"\") Fmt Strings",A="FI:::/Doc/Print.DD"$
+$LK,"Processor",A="HI:Processor"$
+$LK,"Profiler",A="HI:Profiler"$
+$LK,"RedSea",A="FI:::/Doc/RedSea.DD"$
+$LK,"Registry",A="HI:Registry"$
+$LK,"Scan Codes",A="FI:::/Doc/CharOverview.DD"$
+$LK,"StdIn",A="HI:StdIn"$
+$LK,"StdOut",A="HI:StdOut"$
+$LK,"String",A="HI:Char"$
+$LK,"Task",A="HI:Task"$
+$LK,"Terminal",A="HI:Anokos/Terminal"$
+$LK,"Time",A="HI:Time"$
+$LK,"Training",A="HI:Help System/Training"$
+$LK,"TOSZ",A="FI:::/Doc/TOSZ.DD"$
+$LK,"Utils",A="HI:Cmd Line (Typically)"$

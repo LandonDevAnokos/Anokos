@@ -1,0 +1,147 @@
+//USB Ethernet adapters: the CDC-ECM class (Ethernet Control Model).
+//
+//Many adapters have it, some in a second configuration: Realtek's RTL8153
+//(most USB 3 gigabit adapters) and QEMU's usb-net do.  $LK,"UsbEnum",A="MN:UsbEnum"$ picks
+//the configuration with a CDC-ECM interface.  The data interface's
+//alternate setting 1 has a bulk IN and a bulk OUT endpoint that carry
+//whole Ethernet frames; the MAC address is a string descriptor.  The USB
+//task polls for received frames and gives them to $LK,"NetRx",A="MN:NetRx"$.
+
+#help_index "Drivers/USB;Networking"
+
+#define UNET_BUF	2048
+
+class CUsbNet
+{
+  CUsbDev *ud;
+  CUsbIf *ctl,*dat;
+  CUsbEp *ep_in,*ep_out;
+  U8	*tx;		//DMA buffer for sending
+  CNetIf *nif;
+  I64	lock,errs;
+};
+
+CUsbEp *UsbIfEpOut(CUsbDev *ud,CUsbIf *ifc,I64 attr)
+{//The interface's first OUT endpoint of this type.
+  I64 i;
+  CUsbEp *ep;
+  for (i=2;i<32;i++)
+    if ((ep=ud->dci_ep[i]) && !(ep->addr&0x80) && ep->attr==attr &&
+	  ep->if_num==ifc->num)
+      return ep;
+  return NULL;
+}
+
+I64 UsbHexDigit(U8 ch)
+{
+  if ('0'<=ch<='9') return ch-'0';
+  ch=ToUpper(ch);
+  if ('A'<=ch<='F') return ch-'A'+10;
+  return -1;
+}
+
+I64 UsbNetSend(CNetIf *nif,U8 *frame,I64 len)
+{//Send one Ethernet frame (from any task).
+  CUsbNet *un=nif->drv;
+  I64 r;
+  if (un->ud->gone)
+    return -1;
+  while (LBts(&un->lock,0))
+    Yield;
+  MemCpy(un->tx,frame,len);
+  if (!(len%un->ep_out->mps)) {
+//A frame that fills its last packet would need a zero-length packet
+    //to end it. One byte of padding does the same; IP ignores it.
+    un->tx[len++]=0;
+  }
+  r=XhciXfer(un->ud,un->ep_out,un->tx,len,1.0);
+  LBtr(&un->lock,0);
+  return r;
+}
+
+Bool UsbNetAttach(CUsbDev *ud,CUsbIf *ifc)
+{//ifc: the CDC-ECM control interface. Finds its data interface.
+  CUsbNet *un;
+  CUsbIf *dat=NULL;
+  U8 mac[6],*st;
+  I64 i,v;
+  for (i=0;i<ud->if_cnt;i++)
+    if (ud->ifs[i].cls==0x0A && ud->ifs[i].num>ifc->num && ud->ifs[i].alt) {
+      dat=&ud->ifs[i];
+      break;
+    }
+  if (!dat) {
+    ud->err="CDC-ECM without a data interface";
+    return FALSE;
+  }
+  un=ACAlloc(sizeof(CUsbNet));
+  un->ud=ud;
+  un->ctl=ifc;
+  un->dat=dat;
+  un->ep_in=UsbIfEpIn(ud,dat,2);
+  un->ep_out=UsbIfEpOut(ud,dat,2);
+  if (!un->ep_in || !un->ep_out) {
+    ud->err="CDC-ECM data interface without bulk endpoints";
+    Free(un);
+    return FALSE;
+  }
+//The MAC address: 12 hex digits in a string descriptor.
+  MemSet(mac,0,6);
+  mac[0]=0x02; //Locally administered, if the device has none
+  mac[5]=ud->num;
+  if (st=UsbStrGet(ud,ifc->aux)) {
+    if (StrLen(st)>=12)
+      for (i=0;i<6;i++) {
+	v=UsbHexDigit(st[2*i])<<4|UsbHexDigit(st[2*i+1]);
+	if (v>=0)
+	  mac[i]=v;
+      }
+    Free(st);
+  }
+  if (XhciCtrl(ud,0x01,11,dat->alt,dat->num,0)<0) //SET_INTERFACE
+    DrvrLog("USB %d: SET_INTERFACE failed\n",ud->num);
+  XhciCtrl(ud,0x21,0x43,0x0E,ifc->num,0); //Packet filter: directed,
+					   //broadcast, multicast
+  un->ep_in->buf=UsbDmaAlloc(UNET_BUF,64);
+  un->tx=UsbDmaAlloc(UNET_BUF,64);
+  un->nif=NetIfAdd("eth",mac,un,&UsbNetSend);
+  if (!un->nif) {
+    ud->err="Too many network interfaces";
+    return FALSE;
+  }
+  ifc->drvr="usb-net";
+  dat->drvr="usb-net data";
+  ifc->data=un;
+  XhciXferStart(ud,un->ep_in,UNET_BUF);
+  return TRUE;
+}
+
+U0 UsbNetPoll(CUsbNet *un)
+{//From the USB task: hand over a received frame and wait for the next.
+  CUsbDev *ud=un->ud;
+  CUsbEp *ep=un->ep_in;
+  I64 len;
+  if (ud->gone || ep->busy || !ep->done)
+    return;
+  if (ep->cc==XCC_SUCCESS || ep->cc==XCC_SHORT) {
+    len=ep->len-ep->residual;
+    if (len>=14)
+      NetRx(un->nif,ep->buf,len);
+  } else {
+    if (++un->errs>1000) {
+      ud->err="Too many network transfer errors";
+      ep->done=FALSE;
+      return;
+    }
+    XhciEpRepair(ud,ep,FALSE);
+    if (ep->cc==XCC_STALL)
+      UsbClearHalt(ud,ep);
+  }
+  XhciXferStart(ud,ep,UNET_BUF);
+}
+
+U0 UsbNetRep(CUsbNet *un)
+{
+  U8 buf[18];
+  "    %s, MAC %s\n",un->nif->name,NetMacStr(un->nif->mac,buf);
+}

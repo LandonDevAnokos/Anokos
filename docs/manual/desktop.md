@@ -1,17 +1,19 @@
-# The desktop: Gfx, windows and xfdesktop
+# Desktops: Gfx, windows, FdeFa and AnoDesk
 
-Anokos's first desktop environment is three layers, each in its own folder of the system layer
-and compiled at boot after the terminal (see `src/Anokos/MakeAnokos.TC`):
+Anokos's graphical desktops are built in layers. Gfx and Wnd are part of the system layer
+(compiled at boot by `src/Anokos/MakeAnokos.TC`); the desktop environments on top of them are
+separate folders, and the build chooses which ones go in the image.
 
 | Layer | Folder | What |
 | --- | --- | --- |
-| Gfx | [src/Anokos/Gfx](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/Gfx) | 2D drawing on 32-bit surfaces, images, a compositor and the display backend |
-| Wnd | [src/Anokos/Wnd](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/Wnd) | overlapping windows, the mouse cursor, focus and input routing |
-| Desktop | [src/Anokos/Desktop](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/Desktop) | wallpaper, desktop icons, menus, panel, and the Terminal and Files apps |
+| Gfx | [src/Anokos/Gfx](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/Gfx) | 2D drawing on 32-bit surfaces, alpha and blur, fonts, images (GFX, JPEG), a compositor and the display backend |
+| Wnd | [src/Anokos/Wnd](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/Wnd) | overlapping windows, glass, resizing, the mouse cursor, focus and input routing |
+| Desktop environments | [src/DesktopEnvironments](https://github.com/LandonDevAnokos/Anokos/blob/main/src/DesktopEnvironments) | FdeFa and AnoDesk, registered with [DeskEnv.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/DeskEnv.TC) |
 
-The system still boots to [the full-screen terminal](terminal.md). Type `Desktop;` to start the
-desktop; choose **Leave Desktop** in its menu to get the terminal back. None of this uses
-TempleOS's graphics (`CDC`, `Gr*`, sprites) or window manager (`WinMgr`, `Win`, `Menu`, `Ctrls`).
+Anokos boots into the default desktop environment (FdeFa) when there is a 32-bit framebuffer,
+and into [the full-screen terminal](terminal.md) otherwise. Leaving a desktop returns to the
+terminal, where `Desktop;` starts it again. None of this uses TempleOS's graphics (`CDC`, `Gr*`,
+sprites) or window manager (`WinMgr`, `Win`, `Menu`, `Ctrls`).
 
 ## Gfx: the 2D library
 
@@ -31,7 +33,7 @@ public class CGfxSurf
 };
 ```
 
-`GfxSurfNew(w,h)` makes one (pixels zeroed, from Adam's heap by default so other tasks can read it);
+`GfxSurfNew(w,h)` makes one (pixels zeroed, from the Anokos task's heap by default so other tasks can read it);
 `GfxSurfDel` frees it. `GfxSurfView(&v,parent,x,y,w,h)` makes `v` a window onto part of another
 surface, sharing its pixels: a window's client area is a view of the window's surface.
 
@@ -59,11 +61,43 @@ at least 1) for small text such as icon labels and terminal windows.
 
 - **Text images**, for icons kept in source code. A palette string has one 9-char entry per color,
   a key character and 8 hex digits `AARRGGBB`; the pixel string has `w*h` key characters.
-  `GfxImgTxt(16,16,pal,pix)` builds the surface. The desktop's icons are 16x16 text images in
-  `Desktop/DeskArt.TC`, scaled up with `GfxScale`.
+  `GfxImgTxt(16,16,pal,pix)` builds the surface. AnoDesk's icons are 16x16 text images in
+  `DeskArt.TC`, scaled up with `GfxScale`. FdeFa's icons are GFX files.
 - **GFX files**: `"GFX1"`, `I32` width and height, then the pixels. `GfxImgLoad` and
   `GfxImgSave` read and write them; `GfxScrnShot("~/Shot.GFX.Z")` saves the screen. A `.Z` name
   makes RedSea compress the file.
+
+### Alpha, glass and scaling
+
+The primitives in `GfxPrim.TC` write `0x00RRGGBB`. Surfaces that are composed with their alpha
+channel (glass windows, panels with round corners) use the `A` versions in `GfxFx.TC`, which take
+`0xAARRGGBB` colors and keep the alpha channel: `GfxFillA`, `GfxGradVA`, `GfxPutA`, `GfxBlitOver`
+and `GfxOver` (straight, not premultiplied, alpha). `GfxRRect` fills a rounded rectangle with a
+vertical gradient and smooth corners (each corner pixel is sampled 4x4), `GfxRRectLine` draws its
+outline. `GFXM_SET` replaces pixels, `GFXM_OVER` composites over them.
+
+`GfxBlur(s,x,y,w,h,r,passes)` is a box blur done in place with running sums, rows then columns;
+two passes look close to a Gaussian. Pixels outside the rectangle aren't read, so its edges are
+extended. `GfxBlurRGB` is the same for callers that use only red, green and blue (the glass): when
+a GPU driver sets `fp_gfx_blur_rgb`, it blurs on the GPU, which may blur alpha too and declines
+small rectangles (see [GPU](drivers.md#gpu)). `GfxScaleSmooth` resizes with bilinear filtering and `GfxScaleCover` fills a size the
+way a wallpaper does (keeps the aspect ratio and cuts the sides that stick out).
+
+### Fonts
+
+`GfxFont.TC` draws anti-aliased proportional text. The fonts are DejaVu Sans, regular and bold,
+in `src/Anokos/Fonts` (`Sans.FNT`, `SansBold.FNT`, license in `DejaVu-License.TXT`).
+[tools/mkfont.py](https://github.com/LandonDevAnokos/Anokos/blob/main/tools/mkfont.py) renders them with Pillow into AFN1 files: for each pixel
+size from 10 to 36, the metrics and an 8-bit coverage bitmap per character (32 to 126).
+`GfxFontGet(px,bold)` returns the nearest size, loaded once. `GfxFontText` draws one line (cut with
+"..." past `max_w`), `GfxFontW` measures, and `GfxFontGlow` draws text with a soft halo, the
+Windows 7 title bar look. Pass `keep_a=TRUE` when drawing on a surface with alpha.
+
+### JPEG
+
+`GfxJpeg.TC` decodes baseline JPEG files: Huffman coding, any sampling factors (4:2:0, 4:4:4,
+...), restart markers, gray or YCbCr, with an integer IDCT. Progressive JPEGs return `NULL`.
+`GfxImgRead(filename)` opens a JPEG or a GFX file, told apart by the first bytes.
 
 ### The compositor
 
@@ -147,7 +181,7 @@ WndDel(w);
 Because each window keeps its own pixels, moving, raising or uncovering a window never asks the
 app to redraw. The window list `wnd.z` is ordered bottom to top, in four ranks (bottom, normal,
 top, popup); `WndCompose` finds the top window that covers the whole region, blits from there up,
-and draws shadows under the windows that have them. The surfaces live in Adam's heap; a window
+and draws shadows under the windows that have them. The surfaces live in the Anokos task's heap; a window
 whose owner task dies is closed by the server (`WndReap`), which compares the task number so a
 reused `CTask` doesn't fool it.
 
@@ -170,6 +204,28 @@ the server is the input pump. Every `WND_FRAME_MS` (10 ms) it:
 
 `WndMsInput` is public, so a test can drive the pointer without a mouse.
 
+### Glass, themes and resizing
+
+These are what FdeFa uses; AnoDesk works as before without them.
+
+- **Glass.** A window with `WNDF_GLASS` is composed with its alpha channel: alpha 255 is opaque,
+  0 is see-through (round corners), and anything between mixes the pixel over a blurred copy of
+  what is below it. With `WNDF_DECOR` only the decorations are glass and the client area is
+  opaque. The blur radius is `wnd.blur` (0 turns glass off). Because a blur near the edge of a
+  dirty region needs pixels outside it, `WndCompose` composes a region grown by
+  `wnd.glass_pad` into a scratch frame and copies the dirty region back.
+- **Themes.** A desktop environment can set `wnd.decor` (draws a window's decorations) and
+  `wnd.part` (says which part of a window a point is on: client, title, close, minimize,
+  maximize, border), plus the metrics `wnd.border`, `wnd.title_h`, `wnd.shadow` and
+  `wnd.shadow_a`. `WndNew(...,ext_top)` adds glass below the title bar that the owner draws in
+  (File Explorer's address bar); the decorations call the window's `ext_draw` after drawing the
+  glass.
+- **Resizing.** A window with `WNDF_RESIZE` can be resized from its edges and maximized (button or
+  double click on the title bar) into the work area `wnd.work_x0..work_y1`. The server doesn't
+  resize the surface itself, because the owner task draws into it: it sends `WND_MSG_SIZE` with the
+  new client size in `e.x`, `e.y`, and the owner calls `WndResize(w,e.x,e.y)` and redraws. The
+  server asks again only after the owner answered, so a slow app doesn't fall behind.
+
 Clicking a window raises it and gives it the keyboard (`WndFocus` also sets `sys_focus_task`, so
 Ctrl+Alt+C breaks the program in the focused window). The title bar drags the window; its buttons
 minimize and close it. Messages to the owner carry the client coordinates packed in `arg1` and the
@@ -183,21 +239,130 @@ minimize and close it. Messages to the owner carry the client coordinates packed
 | `MSG_MS_R_DOWN`, `MSG_MS_R_UP`, `WND_MSG_M_DOWN`, `WND_MSG_M_UP` | right and middle buttons |
 | `WND_MSG_WHEEL` | wheel steps in `x` |
 | `WND_MSG_CLOSE` | close button, Alt+F4, or a click outside a popup |
-| `WND_MSG_CMD` | `WND_CMD_MENU`, `WND_CMD_CONTEXT`, `WND_CMD_TERM` from shortcuts |
+| `WND_MSG_CMD` | `WND_CMD_MENU`, `WND_CMD_CONTEXT`, `WND_CMD_TERM`, `WND_CMD_TASKS` from shortcuts |
 
 Shortcuts the server keeps: **Alt+Tab** (next window), **Alt+F4** (close), the **Windows key** or
-**Ctrl+Esc** (`WND_CMD_MENU` to the desktop), the **Menu key** or **Shift+F10**
-(`WND_CMD_CONTEXT` to the focus window).
+**Ctrl+Esc** (`WND_CMD_MENU` to the desktop), **Ctrl+Shift+Esc** (`WND_CMD_TASKS` to the desktop:
+the task manager), the **Menu key** or **Shift+F10** (`WND_CMD_CONTEXT` to the focus window).
 
-## The desktop
+## Desktop environments
 
-`Desktop` (in `Desktop/Desktop.TC`) checks for a 32-bit framebuffer, reads the settings, starts the
+Like Linux, Anokos can have more than one desktop environment. Each is a folder in
+`src/DesktopEnvironments` (`/System/DesktopEnvironments` in the image) with a `Load.TC` that
+compiles it and registers it:
+
+```c
+DeskEnvAdd("FdeFa","Fancy Desktop Environment For Anokos (Aero glass)",&FdeFaStart);
+```
+
+[DeskEnv.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/DeskEnv.TC) keeps the list. `Desktop;` starts the default one,
+`Desktop("AnoDesk");` another, `DeskEnvList;` lists them, `DeskEnvDefault("AnoDesk");` changes the
+default and `DeskAutoStart(OFF);` makes Anokos boot to the terminal. Those two are saved in the
+registry under `Anokos/Desktop`; the full-screen terminal calls `fp_term_autorun` before its first
+prompt, and `DeskEnvAutoRun` starts the default desktop there.
+
+`tools/anokos_build.py` chooses what goes in the image and writes
+`/System/DesktopEnvironments/Load.TC`, which `StartOS.TC` includes:
+
+```sh
+python tools/anokos_build.py all                          # all of them, FdeFa the default
+python tools/anokos_build.py all --de FdeFa               # only FdeFa
+python tools/anokos_build.py all --de AnoDesk --no-de-autostart
+python tools/anokos_build.py all --de none                # no desktop: the terminal only
+```
+
+To add one, make a folder with a `Load.TC` that calls `DeskEnvAdd`, and draw with Gfx and Wnd.
+
+## FdeFa
+
+FdeFa, the Fancy Desktop Environment For Anokos, is the default. It looks like Windows 7 with Aero
+glass, with two differences: the taskbar floats above the bottom of the screen and stops short of
+the right side, and the start button sits in the bottom right corner. The code is in
+[src/DesktopEnvironments/FdeFa](https://github.com/LandonDevAnokos/Anokos/blob/main/src/DesktopEnvironments/FdeFa):
+
+| File | What |
+| --- | --- |
+| `FdeDefs.TC` | globals, the UI scale, fonts, the icon cache, file types, settings |
+| `FdeFrame.TC` | the Aero window frame (`wnd.decor`, `wnd.part`) and the theme |
+| `FdeMenu.TC` | popup menus |
+| `FdeApps.TC` | message boxes, buttons, Terminal, Photo Viewer, opening files |
+| `FdeNote.TC` | Notepad |
+| `FdeExpl.TC` | File Explorer |
+| `FdeWifi.TC` | the Wi-Fi window and the tray's signal bars |
+| `TaskMonitor/` | Task Monitor, the task manager ([its own repository](https://github.com/LandonDevAnokos/AnokosTaskMonitor)) |
+| `FdeDesk.TC` | wallpaper and desktop icons |
+| `FdeBar.TC` | taskbar, tray, clock, start button and start menu |
+| `FdeMain.TC` | the FdeFa task and `FdeFaStart` |
+| `Icons/` | icons, caption and navigation buttons, made by [tools/fdefa_art.py](https://github.com/LandonDevAnokos/Anokos/blob/main/tools/fdefa_art.py) |
+| `Wallpapers/StarvedRock.jpg` | the default wallpaper |
+
+- **Scale.** On screens 1400 pixels tall or more (a MacBook Pro's 2880x1800, for example)
+  everything is drawn at twice the size: `fde.s` is 2, fonts and icons come in matching sizes.
+- **Wallpaper.** The Starved Rock photo, decoded with `GfxJpeg` and scaled to cover the screen.
+  `FdeWallpaper("~/Pictures/Me.jpg");` uses another JPEG or GFX file (saved in the registry under
+  `Anokos/FdeFa`). On a writable boot drive FdeFa also puts a copy in `~/Pictures`.
+- **Windows.** Glass frames: the wallpaper (or whatever is below) shows through blurred, with a
+  gloss on the title bar, the window icon, the title with a white glow, and minimize, maximize and
+  close buttons that light up under the pointer. Drag the title bar to move, the edges to resize,
+  double click the title bar or press maximize to fill the space above the taskbar.
+- **Desktop icons.** Computer, Anokos User (the home folder) and Recycle Bin, then what is in
+  `~/Desktop`. Click selects, double click opens, right click for Open, Run in Terminal (TerryC
+  files) or the desktop menu (Refresh, Open Terminal, File Explorer, About Anokos, Leave Desktop).
+- **Taskbar.** File Explorer, Terminal and Notepad are pinned; other windows get buttons grouped
+  by app. A click starts the app, brings its window up, minimizes it if it is in front, or goes
+  round its windows; right click to start another or close them. On the right: volume, network
+  and power icons and the clock. On a computer with a Wi-Fi chip Anokos drives, the network icon
+  is four signal bars, lit by the signal of the network you're on.
+- **Wi-Fi.** Click the network icon. The window starts the chip and lists the networks in range,
+  strongest first, with signal bars, security and channel. Click one, type its password and press
+  Connect or Enter; it joins and gets an address. The header says what you're connected to and
+  what Wi-Fi is doing. A worker task does the slow parts, so the window keeps responding. See
+  [Networking](networking.md#wi-fi).
+- **Start menu.** The start button or the Windows key. Programs on the left (File Explorer,
+  Terminal, Notepad, Photo Viewer, About Anokos), places on the right (Anokos User, Documents,
+  Pictures, Music, Downloads, Computer, Recycle Bin), a box that runs a TerryC command in a new
+  Terminal window, and Shut down, with Restart and Leave Desktop behind the arrow.
+- **File Explorer.** Back and forward, an address bar whose folders you can click, and a search
+  box that filters the folder, all on the glass; a command bar (Organize, New folder, Open in
+  Terminal); the navigation pane (Favorites, Libraries, the home folder, Computer); the details
+  list (name, date, type, size); and the details pane. Double click or Enter opens, Backspace goes
+  up, Alt+Left and Alt+Right go back and forward, F5 refreshes. Delete moves to the Recycle Bin
+  (`~/.RecycleBin`); in the Recycle Bin it deletes for good after asking.
+- **Notepad.** Edits text and TerryC files: typing, arrows, Home and End, Page Up and Down, the
+  mouse, the wheel. Ctrl+S or File, Save writes the file; a new file goes in `~/Documents`.
+  DolDoc files can carry binary sprite data after a 0 byte: Notepad keeps it and writes it back.
+- **Terminal.** The TerryC command line in a window, like AnoDesk's (Ctrl+Alt+T).
+- **Photo Viewer.** Shows a JPEG or GFX picture fitted to the window; resize the window to zoom.
+- **Task Monitor.** The task manager: Ctrl+Shift+Esc, the start menu, or right click on the
+  taskbar. It looks like the Windows 7 Task Manager and works like the Windows 10 one. Processes
+  lists apps (tasks with windows), background processes and Anokos processes with their CPU and
+  memory, shaded like a heat map; an app expands to its windows. Performance shows a minute of
+  CPU (overall or one graph per core), memory, disk and network on green-on-black graphs.
+  Startup enables or disables the desktop environment Anokos starts at boot; Users totals the
+  user's processes; Details lists every task with its PID, core, CPU, CPU time and memory, sorted
+  by any column. Right click a process for End task, End process tree, Suspend or Resume, Switch
+  to, Go to details and Properties. File, Run new task opens a folder or file or runs TerryC in a
+  Terminal window; Fewer details shows only the apps. CPU per task comes from a hook on the
+  kernel's 1000 Hz timer (`profiler_timer_irq`) that counts ticks per task on every core; ticks
+  of a waiting task count as idle, as the kernel's `idle_pt_hits` does. `Prof` takes the hook
+  over while it runs. The source is kept in
+  [AnokosTaskMonitor](https://github.com/LandonDevAnokos/AnokosTaskMonitor).
+
+`FdeFaStart` checks for a 32-bit framebuffer, starts the window system, sets the theme hooks,
+pauses the full-screen terminal and spawns the **FdeFa** task, which owns the desktop, taskbar and
+start button windows. Each app runs in its own task with its own window.
+
+## AnoDesk
+
+AnoDesk is the desktop environment from Starved Rock 1.0.0, now in
+[src/DesktopEnvironments/AnoDesk](https://github.com/LandonDevAnokos/Anokos/blob/main/src/DesktopEnvironments/AnoDesk). `Desktop("AnoDesk");` starts
+it; `AnoDeskStart` (in `Desktop.TC`) checks for a 32-bit framebuffer, reads the settings, starts the
 window system, pauses the full-screen terminal and spawns the **Desktop** task, then waits. When
 the desktop asks to quit it kills the tasks that own windows, stops the server and gives the screen
 back to the terminal (or reboots or powers off).
 
-The design follows [xfdesktop](https://gitlab.xfce.org/xfce/xfdesktop), Xfce's desktop manager.
-The Desktop task owns two windows: the desktop itself (bottom layer, full screen) and the panel
+AnoDesk follows [xfdesktop](https://gitlab.xfce.org/xfce/xfdesktop), Xfce's desktop manager.
+The AnoDesk task owns two windows: the desktop itself (bottom layer, full screen) and the panel
 (top layer).
 
 - **Wallpaper.** Generated in `DeskWallMake`: a vertical gradient with a soft glow, plain
@@ -227,7 +392,7 @@ TerryC file with `#include`, and `.GFX` images open in an image viewer.
 
 ### Apps
 
-Each app is a task with one window, in `Desktop/DeskApps.TC`:
+Each app is a task with one window, in `DeskApps.TC`:
 
 - **Terminal** (`DeskTermNew`, Ctrl+Alt+T): a `CAnoTerm` from `TermNew` that draws into the window's
   client surface, attached to the shell task with `TermAttach`. The shell runs `UserTaskCont`
@@ -240,11 +405,9 @@ Each app is a task with one window, in `Desktop/DeskApps.TC`:
 
 ### Settings
 
-The settings are in the registry under `Anokos/Desktop` (`desk_cfg.wall` and
-`desk_cfg.autostart`). `DeskWallpaper(i)` changes the wallpaper and `DeskAutoStart(ON)` (or **Start
-at Boot** in the menu) makes Anokos start the desktop at boot: the full-screen terminal calls
-`fp_term_autorun` before its first prompt, and the desktop sets it to `DeskAutoRun`. Leaving the
-desktop still returns to the terminal. On a read-only boot disc the registry can't be saved.
+AnoDesk's wallpaper is in the registry under `Anokos/AnoDesk` (`desk_cfg.wall`);
+`DeskWallpaper(i)` changes it. **Start at Boot** in its menu calls `DeskAutoStart`, which starts
+the default desktop environment at boot. On a read-only boot disc the registry can't be saved.
 
 ### Power off
 
@@ -254,8 +417,13 @@ ACPI S5 from the DSDT's sleep type, then the power-off ports of QEMU, Bochs and 
 
 ## Known limits and bugs
 
-- Windows can't be resized or maximized yet, and there are no workspaces.
-- Compared with xfdesktop: no trash, removable-drive or launcher (`.desktop`) icons, no file
+- Everything is drawn by the CPU, except the glass blur on the MacBook Pro 11,4, which uses its
+  GPU. A window move recomposes and blurs the glass it touches, which is fine on real hardware
+  but slow in a VM without acceleration (QEMU on Windows, for example).
+- FdeFa: the volume and power icons are only pictures (there is no sound or battery driver), File Explorer
+  has no rename, copy or drag and drop, and Notepad has no selection or clipboard.
+- AnoDesk windows can't be resized, and there are no workspaces.
+- Compared with xfdesktop, AnoDesk has no trash, removable-drive or launcher (`.desktop`) icons, no file
   operations (create, rename, copy, delete, drag and drop), no icon size or font settings, no
   per-monitor layouts, icon positions aren't saved, and wallpapers can't be cycled.
 - Output from tasks that aren't started from a terminal window goes to the full-screen terminal,

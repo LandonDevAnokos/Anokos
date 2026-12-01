@@ -75,28 +75,29 @@ SerInit;
 KeyDevAdd(&SerMirrorPutKey,&SerMirrorPutS,0x10000000,FALSE);
 SerPrint("\n@@STAGE1 START\n");
 try {
-  DelTree("B:/Kernel");
-  DelTree("B:/Compiler");
-  DelTree("B:/Drivers");
-  CopyTree("::/AnokosSrc/Kernel","B:/Kernel");
-  CopyTree("::/AnokosSrc/Compiler","B:/Compiler");
-  CopyTree("::/AnokosSrc/Drivers","B:/Drivers");
+  DirMk("B:/System"); //The image keeps the sources under /System
+  DelTree("B:/System/Kernel");
+  DelTree("B:/System/Compiler");
+  DelTree("B:/System/Drivers");
+  CopyTree("::/AnokosSrc/Kernel","B:/System/Kernel");
+  CopyTree("::/AnokosSrc/Compiler","B:/System/Compiler");
+  CopyTree("::/AnokosSrc/Drivers","B:/System/Drivers");
   Cd("B:/");
-  anokos_errs=Cmp("/Compiler/Compiler","Compiler",,':');
+  anokos_errs=Cmp("/System/Compiler/Compiler","Compiler",,':');
   if (!anokos_errs) {
     Cd("B:/");
     //DoDistro's config answers, plus one Enter for the hardware probe prompt.
     In("TB\nScale2Mem(2048,0x40000)\nT\n\n\n\n\n");
-    anokos_errs=Cmp("/Kernel/Kernel","Kernel",,':');
+    anokos_errs=Cmp("/System/Kernel/Kernel","Kernel",,':');
   }
 } catch
   PutExcept;
 SerPrint("\n@@ERRORS %d\n",anokos_errs);
 if (!anokos_errs) {
-  SerSendFile("B:/Compiler/Compiler.BIN.Z","COMPILER");
-  SerSendFile("B:/Compiler/Compiler.MAP.Z","CMAP");
-  SerSendFile("B:/Kernel/Kernel.BIN.Z","KERNEL");
-  if (!SerSendFile("B:/Kernel/Kernel.MAP.Z","MAP"))
+  SerSendFile("B:/System/Compiler/Compiler.BIN.Z","COMPILER");
+  SerSendFile("B:/System/Compiler/Compiler.MAP.Z","CMAP");
+  SerSendFile("B:/System/Kernel/Kernel.BIN.Z","KERNEL");
+  if (!SerSendFile("B:/System/Kernel/Kernel.MAP.Z","MAP"))
     SerSendFile("B:/Kernel.MAP.Z","MAP");
 }
 SerPrint("\n@@STAGE1 DONE\n");

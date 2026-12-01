@@ -27,7 +27,7 @@ U0 BlkPoolInit(CBlkPool *bp,I64 pags)
 }
 
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/BlkPool"
+#include "/System/Kernel/Arm64/BlkPool"
 #else
 U0 BlkPoolsInit()
 {//Give the usable RAM above 16 Meg to the code and data block pools.
@@ -51,7 +51,7 @@ U0 BlkPoolsInit()
 //RAM. Adding only usable ranges, below, covers that, the holes in UEFI
 //memory maps and the boot RAM disk (which sits at 16 MiB).
 
-  //See $LK,"RLf_16MEG_SYS_CODE_BP",A="FF:::/Kernel/Mem/PageTables.TC,RLf_16MEG_SYS_CODE_BP"$
+  //See $LK,"RLf_16MEG_SYS_CODE_BP",A="FF:::/System/Kernel/Mem/PageTables.TC,RLf_16MEG_SYS_CODE_BP"$
   mem_heap_limit=SYS_16MEG_AREA_LIMIT-1;
   for (m20=MEM_E820;m20->type;m20++)
     if (m20->type==1) {

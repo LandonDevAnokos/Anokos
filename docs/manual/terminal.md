@@ -1,10 +1,13 @@
 # The Anokos terminal
 
-Anokos boots into a full-screen, black-and-white text terminal drawn straight onto the
-framebuffer at the display's native resolution, or into 80x25 VGA text mode when there is no
-framebuffer. The TempleOS desktop (window manager, wallpaper, DolDoc terminal windows and editor) and its
-graphics library were removed in Starved Rock 1.0.0; `Desktop;` starts the new
-[Anokos desktop](desktop.md) on the framebuffer. The
+Anokos has a full-screen, black-and-white text terminal drawn straight onto the framebuffer at
+the display's native resolution, or in 80x25 VGA text mode when there is no framebuffer. With a
+32-bit framebuffer Anokos starts the default desktop environment (FdeFa) from this terminal at
+boot, and you come back to the terminal when you leave it. Without one, or with the desktop's
+autostart off (`DeskAutoStart(OFF);` or a build with `--no-de-autostart`), Anokos boots to the
+terminal. `Desktop;` starts the default desktop environment, and `Desktop("AnoDesk");` a named
+one; see [the desktop](desktop.md). The TempleOS desktop (window manager, wallpaper, DolDoc
+terminal windows and editor) and its graphics library were removed in Starved Rock 1.0.0. The
 command line is still the TerryC compiler; only the screen and the line editor are new. The code is
 [src/Anokos/Term.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/Term.TC).
 
@@ -119,7 +122,7 @@ while (TRUE)
 (`CCF_CMD_LINE|CCF_PMT`). Whenever the lexer needs more input, `CmdLinePmt` (in
 `src/Compiler/CMisc.TC`) prints the current directory and `>` and reads a line with `GetStr`,
 which is the terminal's editor. `ExeCmdLine` compiles and runs each statement as TerryC, the same
-as the TempleOS command line. So `Dir;`, `Cd("/Kernel");` and `"%d\n",1+2;` all
+as the TempleOS command line. So `Dir;`, `Cd("/System/Kernel");` and `"%d\n",1+2;` all
 work, and any function in the system can be called by name. Ctrl+Alt+C stops a running command.
 `Ver;` (in `Term.TC`) prints the release, the kernel's compile time, how it booted, the display
 mode and the number of CPU cores.
@@ -127,8 +130,8 @@ mode and the number of CPU cores.
 There is no text editor or sound, and the terminal has no graphics. `Ed`, `Man`, `E` and `Fix` print the source lines at
 their target instead of opening an editor (`Ed` in `src/Anokos/DolDoc/DocLink.TC`), `Type` prints
 a file, and `DocForm` asks for each field on its own line. TempleOS programs that draw (the
-`Examples/Graphics` folder in the repository) don't run on Anokos. `Desktop;` starts
-[the Anokos desktop](desktop.md), which has its own windows and 2D library.
+`Examples/Graphics` folder in the repository) don't run on Anokos. `Desktop;` starts the
+default [desktop environment](desktop.md), which has its own windows and 2D library.
 
 ## On ARM64
 
@@ -159,8 +162,11 @@ else changes. Whoever owns such a terminal calls `TermTick(t)` regularly (it bli
 when `focused` is set and draws what changed), and `TermDel(t)` when it is done. The desktop's
 Terminal app is built this way; see [the desktop](desktop.md#apps).
 
-Before its first prompt, the Terminal task calls `fp_term_autorun` if it is set. The desktop uses
-it to start itself at boot when that setting is on.
+Before its first prompt, the Terminal task calls `fp_term_autorun` if it is set.
+`DeskEnvAutoRun` in
+[src/Anokos/DeskEnv.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/DeskEnv.TC)
+uses it: it reads the `Anokos/Desktop` registry entry and starts the default desktop
+environment when autostart is on and there is a 32-bit framebuffer.
 
 ## Changing it
 

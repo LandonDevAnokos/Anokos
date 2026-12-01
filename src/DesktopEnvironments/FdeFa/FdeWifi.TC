@@ -1,0 +1,463 @@
+//FdeFa's Wi-Fi window: the networks in range with their signal and
+//security, a password box and Connect.  The network icon in the taskbar
+//tray opens it.  Scanning and joining take seconds, so a worker task does
+//them while the window keeps drawing.
+
+#help_index "Desktop/FdeFa"
+
+#define FWW_SCAN	1
+#define FWW_CONNECT	2
+#define FWW_DISCONNECT	3
+
+#define FWB_NONE	0	//Buttons
+#define FWB_REFRESH	1
+#define FWB_CONNECT	2
+#define FWB_CANCEL	3
+
+class CFdeWifi
+{
+  CWnd	*w;
+  CWifiNet nets[WIFI_NETS_MAX];
+  I64	cnt,
+	sel,		//Open row, or -1
+	hot,		//Row under the mouse, or -1
+	hot_bttn,top,work,pass_n,
+	state;		//WifiState when last drawn
+  U8	pass[64],ssid[WIFI_SSID_LEN+1],status[128];
+  Bool	busy,		//The worker is running
+	orphan,		//The window closed while the worker ran
+	scanned,	//A scan finished
+	drawn_busy,pad[4];
+};
+
+CFdeWifi *fde_wifi=NULL;
+
+//***** Worker *****
+
+U0 FwiWorker(CFdeWifi *fw)
+{//Scan, connect or disconnect, then tell the window.
+  U8 ssid[WIFI_SSID_LEN+1],pass[64];
+  switch (fw->work) {
+    case FWW_SCAN:
+      WifiScan(8.0,FALSE);
+      fw->cnt=WifiNets(fw->nets,WIFI_NETS_MAX);
+      fw->scanned=TRUE;
+      break;
+    case FWW_CONNECT:
+      StrCpy(ssid,fw->nets[fw->sel].ssid);
+      StrCpy(pass,fw->pass);
+      MemSet(fw->pass,0,64);
+      fw->pass_n=0;
+      if (*pass)
+	WifiConnect(ssid,pass,FALSE);
+      else
+	WifiConnect(ssid,NULL,FALSE);
+      MemSet(pass,0,64);
+      fw->sel=-1;
+      break;
+    case FWW_DISCONNECT:
+      WifiDisconnect;
+      break;
+  }
+  fw->work=0;
+  fw->busy=FALSE;
+  if (fw->orphan)
+    Free(fw);
+}
+
+Bool FwiStart(CFdeWifi *fw,I64 work)
+{
+  if (fw->busy)
+    return FALSE;
+  fw->busy=TRUE;
+  fw->work=work;
+  Spawn(&FwiWorker,fw,"Wi-Fi Worker",,anokos_task);
+  return TRUE;
+}
+
+//***** Drawing *****
+
+I64 FwiLevel(I64 rssi)
+{//Signal bars, 0 to 4.
+  if (rssi>=-55) return 4;
+  if (rssi>=-67) return 3;
+  if (rssi>=-75) return 2;
+  if (rssi>=-85) return 1;
+  return 0;
+}
+
+public U0 FdeSignalDraw(CGfxSurf *s,I64 x,I64 y,I64 level,U32 on=0xFF2B78C8,
+	U32 off=0xFFC4CCD6)
+{//Four signal bars, level of them lit, in a 16x16 (times the UI scale) box.
+  I64 S=fde.s,i,h;
+  for (i=0;i<4;i++) {
+    h=(4+i*4)*S;
+    if (i<level)
+      GfxFillA(s,x+i*4*S,y+16*S-h,3*S,h,on,GFXM_SET);
+    else
+      GfxFillA(s,x+i*4*S,y+16*S-h,3*S,h,off,GFXM_SET);
+  }
+}
+
+I64 FwiHeadH()
+{
+  return 54*fde.s;
+}
+
+I64 FwiFootH()
+{
+  return 40*fde.s;
+}
+
+I64 FwiRowH(CFdeWifi *fw,I64 i)
+{//An open row has a password box (secured networks) and buttons.
+  I64 S=fde.s;
+  if (i!=fw->sel)
+    return 40*S;
+  if (fw->nets[i].sec!=WIFI_SEC_OPEN && StrCmp(fw->nets[i].ssid,fw->ssid))
+    return 40*S+66*S;
+  return 40*S+36*S;
+}
+
+I64 FwiRowY(CFdeWifi *fw,I64 i)
+{
+  I64 j,y=FwiHeadH;
+  for (j=fw->top;j<i;j++)
+    y+=FwiRowH(fw,j);
+  return y;
+}
+
+Bool FwiConnected(CFdeWifi *fw,I64 i)
+{
+  return fw->state==WIFI_CONNECTED && !StrCmp(fw->nets[i].ssid,fw->ssid);
+}
+
+U0 FwiBttnRect(CFdeWifi *fw,I64 b,I64 *_x,I64 *_y,I64 *_w,I64 *_h)
+{
+  CGfxSurf *s=&fw->w->client;
+  I64 S=fde.s,y;
+  *_w=86*S;
+  *_h=24*S;
+  if (b==FWB_REFRESH) {
+    *_x=10*S;
+    *_y=s->h-FwiFootH+8*S;
+    return;
+  }
+  y=FwiRowY(fw,fw->sel)+FwiRowH(fw,fw->sel)-32*S;
+  *_y=y;
+  if (b==FWB_CONNECT)
+    *_x=s->w-2*86*S-20*S;
+  else
+    *_x=s->w-86*S-12*S;
+}
+
+U0 FwiDraw(CFdeWifi *fw)
+{
+  CGfxSurf *s=&fw->w->client;
+  I64 S=fde.s,i,y,h,x,bx,by,bw,bh,ly=FwiHeadH,fy=s->h-FwiFootH;
+  U8 line[160],ip[128],*l;
+  CWifiNet *n;
+  CGfxFont *f=fde.f_ui,*fb=fde.f_bold;
+  Bool on;
+  fw->state=WifiState(fw->ssid);
+  StrCpy(fw->status,WifiStatus());
+  fw->drawn_busy=fw->busy;
+  GfxFill(s,0,0,s->w,s->h,0xFFFFFFFF);
+//Header: what we're connected to
+  GfxGradVA(s,0,0,s->w,ly,0xFFF4F8FC,0xFFDDE8F4);
+  GfxFill(s,0,ly-1,s->w,1,0xFFB9C9DA);
+  switch (fw->state) {
+    case WIFI_NONE:	l="No Wi-Fi";			break;
+    case WIFI_OFF:	l="Wi-Fi is off";		break;
+    case WIFI_STARTING:	l="Starting Wi-Fi...";		break;
+    case WIFI_JOINING:	l="Connecting...";		break;
+    case WIFI_CONNECTED:
+      StrPrint(line,"Connected to %s",fw->ssid);
+      l=line;
+      break;
+    default:		l="Not connected";
+  }
+  FdeText(s,12*S,8*S,l,0x1E395B,fb,s->w-24*S);
+  if (fw->state==WIFI_NONE)
+    l="This computer has no Wi-Fi chip Anokos can use.";
+  else if (fw->busy && fw->work==FWW_SCAN && fw->state!=WIFI_STARTING)
+    l="Looking for networks...";
+  else if (fw->state==WIFI_CONNECTED) {//The address, from "Connected to X, address A."
+    StrPrint(line,"Connected to %s, address ",fw->ssid);
+    i=StrLen(line);
+    if (!StrNCmp(fw->status,line,i)) {
+      StrCpy(ip,fw->status+i);
+      i=StrLen(ip);
+      if (i && ip[i-1]=='.') //Drop the sentence's full stop
+	ip[i-1]=0;
+      StrPrint(line,"Address %s, signal %d dBm",ip,WifiRssi);
+    } else
+      StrPrint(line,"Signal %d dBm",WifiRssi);
+    l=line;
+  } else
+    l=fw->status;
+  FdeText(s,12*S,10*S+fb->line_h,l,0x4A5A6E,f,s->w-24*S);
+//Networks
+  GfxClipSet(s,0,ly,s->w,fy-ly);
+  if (!fw->cnt && fw->state!=WIFI_NONE) {
+    if (fw->scanned)
+      l="No networks found.";
+    else
+      l="";
+    FdeText(s,16*S,ly+14*S,l,0x7A7A7A);
+  }
+  for (i=fw->top;i<fw->cnt;i++) {
+    y=FwiRowY(fw,i);
+    if (y>=fy)
+      break;
+    n=&fw->nets[i];
+    h=FwiRowH(fw,i);
+    if (i==fw->sel) {
+      GfxRRect(s,4*S,y+2*S,s->w-8*S,h-4*S,3*S,0xFFE5F1FC,0xFFD5E7F9);
+      GfxRRectLine(s,4*S,y+2*S,s->w-8*S,h-4*S,3*S,0xFF7DA2CE);
+    } else if (i==fw->hot) {
+      GfxRRect(s,4*S,y+2*S,s->w-8*S,h-4*S,3*S,0xFFF2F8FE,0xFFE5F1FC);
+      GfxRRectLine(s,4*S,y+2*S,s->w-8*S,h-4*S,3*S,0xFFB8D6F6);
+    }
+    FdeSignalDraw(s,14*S,y+12*S,FwiLevel(n->rssi));
+    on=FwiConnected(fw,i);
+    if (on)
+      FdeText(s,40*S,y+5*S,n->ssid,0x000000,fb,s->w-120*S);
+    else
+      FdeText(s,40*S,y+5*S,n->ssid,0x000000,f,s->w-120*S);
+    if (on)
+      StrPrint(line,"Connected, %s",WifiSecName(n->sec));
+    else if (n->sec==WIFI_SEC_OPEN)
+      StrPrint(line,"Open, channel %d",n->ch);
+    else
+      StrPrint(line,"Secured (%s), channel %d",WifiSecName(n->sec),n->ch);
+    FdeText(s,40*S,y+5*S+f->line_h,line,0x6D7B8C,f,s->w-60*S);
+    StrPrint(line,"%d dBm",n->rssi);
+    FdeText(s,s->w-12*S-GfxFontW(f,line),y+5*S,line,0x8A97A8);
+    if (i==fw->sel) {
+      if (n->sec!=WIFI_SEC_OPEN && !on) {//Password box
+	x=40*S;
+	GfxFill(s,x,y+40*S,s->w-x-12*S,24*S,0xFFFFFFFF);
+	GfxRRectLine(s,x,y+40*S,s->w-x-12*S,24*S,2*S,0xFF3D7BAD);
+	if (fw->pass_n) {
+	  MemSet(line,'*',fw->pass_n);
+	  line[fw->pass_n]=0;
+	  bw=FdeText(s,x+6*S,y+40*S+(24*S-f->line_h)/2,line,0x000000);
+	} else {
+	  FdeText(s,x+6*S,y+40*S+(24*S-f->line_h)/2,"Password",0x9A9A9A);
+	  bw=0;
+	}
+	GfxFill(s,x+7*S+bw,y+44*S,MaxI64(1,S),16*S,0xFF000000);
+      }
+      FwiBttnRect(fw,FWB_CONNECT,&bx,&by,&bw,&bh);
+      if (on)
+	FdeBttnDraw(s,bx,by,bw,bh,"Disconnect",fw->hot_bttn==FWB_CONNECT,TRUE);
+      else
+	FdeBttnDraw(s,bx,by,bw,bh,"Connect",fw->hot_bttn==FWB_CONNECT,TRUE);
+      FwiBttnRect(fw,FWB_CANCEL,&bx,&by,&bw,&bh);
+      FdeBttnDraw(s,bx,by,bw,bh,"Cancel",fw->hot_bttn==FWB_CANCEL);
+    }
+  }
+  GfxClipAll(s);
+//Footer
+  GfxGradVA(s,0,fy,s->w,FwiFootH,0xFFF0F4F9,0xFFDCE6F1);
+  GfxFill(s,0,fy,s->w,1,0xFFB9C9DA);
+  if (fw->state!=WIFI_NONE) {
+    FwiBttnRect(fw,FWB_REFRESH,&bx,&by,&bw,&bh);
+    FdeBttnDraw(s,bx,by,bw,bh,"Refresh",fw->hot_bttn==FWB_REFRESH);
+    if (fw->busy)
+      FdeText(s,bx+bw+12*S,by+(bh-f->line_h)/2,"Working...",0x4A5A6E);
+  }
+  WndUpdate(fw->w);
+}
+
+//***** Input *****
+
+I64 FwiRowAt(CFdeWifi *fw,I64 x,I64 y)
+{
+  I64 i,y0;
+  no_warn x;
+  if (y<FwiHeadH || y>=fw->w->client.h-FwiFootH)
+    return -1;
+  for (i=fw->top;i<fw->cnt;i++) {
+    y0=FwiRowY(fw,i);
+    if (y0<=y<y0+FwiRowH(fw,i))
+      return i;
+  }
+  return -1;
+}
+
+I64 FwiBttnAt(CFdeWifi *fw,I64 x,I64 y)
+{
+  I64 b,bx,by,bw,bh;
+  for (b=FWB_REFRESH;b<=FWB_CANCEL;b++) {
+    if (b!=FWB_REFRESH && fw->sel<0)
+      break;
+    if (b==FWB_REFRESH && fw->state==WIFI_NONE)
+      goto ba_next;
+    FwiBttnRect(fw,b,&bx,&by,&bw,&bh);
+    if (bx<=x<bx+bw && by<=y<by+bh)
+      return b;
+ba_next:
+    bw=0;
+  }
+  return FWB_NONE;
+}
+
+U0 FwiConnectSel(CFdeWifi *fw)
+{//Connect (or disconnect) the open row.
+  CWifiNet *n;
+  if (fw->sel<0 || fw->busy)
+    return;
+  n=&fw->nets[fw->sel];
+  if (FwiConnected(fw,fw->sel)) {
+    FwiStart(fw,FWW_DISCONNECT);
+    return;
+  }
+  if (n->sec==WIFI_SEC_WEP) {
+    FdeMsgBox("Wi-Fi","Anokos can't join WEP networks.","Network");
+    return;
+  }
+  if (n->sec!=WIFI_SEC_OPEN && fw->pass_n<8) {
+    FdeMsgBox("Wi-Fi","A WPA2 password has at least 8 characters.",
+	  "Network");
+    return;
+  }
+  FwiStart(fw,FWW_CONNECT);
+}
+
+U0 FwiClick(CFdeWifi *fw,I64 x,I64 y)
+{
+  I64 b=FwiBttnAt(fw,x,y),i;
+  switch (b) {
+    case FWB_REFRESH:
+      FwiStart(fw,FWW_SCAN);
+      return;
+    case FWB_CONNECT:
+      FwiConnectSel(fw);
+      return;
+    case FWB_CANCEL:
+      fw->sel=-1;
+      MemSet(fw->pass,0,64);
+      fw->pass_n=0;
+      return;
+  }
+  i=FwiRowAt(fw,x,y);
+  if (i>=0 && i!=fw->sel && !fw->busy) {
+    fw->sel=i;
+    MemSet(fw->pass,0,64);
+    fw->pass_n=0;
+  }
+}
+
+Bool FwiKey(CFdeWifi *fw,I64 ch)
+{//FALSE: close the window.
+  if (ch==CH_ESC) {
+    if (fw->sel<0)
+      return FALSE;
+    fw->sel=-1;
+    MemSet(fw->pass,0,64);
+    fw->pass_n=0;
+  } else if (ch=='\n')
+    FwiConnectSel(fw);
+  else if (fw->sel>=0 && !fw->busy) {
+    if (ch==CH_BACKSPACE) {
+      if (fw->pass_n)
+	fw->pass[--fw->pass_n]=0;
+    } else if (0x20<=ch<0x7F && fw->pass_n<63)
+      fw->pass[fw->pass_n++]=ch;
+  }
+  return TRUE;
+}
+
+public I64 FdeWifiSig()
+{//Wi-Fi state and signal bars as one number: the taskbar redraws when it
+//changes.
+  I64 st=WifiState();
+  if (st==WIFI_CONNECTED)
+    return st*8+FwiLevel(WifiRssi());
+  return st*8;
+}
+
+//***** The window *****
+
+U0 FdeWifiTask(CFdeWifi *fw)
+{
+  CWndEvt e;
+  I64 S=fde.s,cw=340*S,ch=420*S,x,y,i,state;
+  U8 status[128];
+  Bool busy;
+  x=wnd.work_x1-cw-2*wnd.border-10*S;
+  y=wnd.work_y1-ch-wnd.title_h-wnd.border-10*S;
+  fw->w=WndNew("Wi-Fi",x,y,cw,ch,
+	WND_DFT_FLAGS|WNDF_GLASS|WNDF_CLOSE_MSG,0xFFFFFF,0,
+	FdeIcon("Network",16));
+  if (!fw->w) {
+    fde_wifi=NULL;
+    Free(fw);
+    return;
+  }
+  fw->cnt=WifiNets(fw->nets,WIFI_NETS_MAX);
+  if (WifiState()!=WIFI_NONE)
+    FwiStart(fw,FWW_SCAN); //Starts the chip too
+  FwiDraw(fw);
+  while (TRUE) {
+    if (WndEvtGet(&e,0.25)) {
+      switch (e.code) {
+	case WND_MSG_CLOSE:
+	  goto fw_close;
+	case MSG_KEY_DOWN:
+	  if (!FwiKey(fw,e.ch))
+	    goto fw_close;
+	  FwiDraw(fw);
+	  break;
+	case MSG_MS_MOVE:
+	  i=FwiRowAt(fw,e.x,e.y);
+	  x=FwiBttnAt(fw,e.x,e.y);
+	  if (i!=fw->hot || x!=fw->hot_bttn) {
+	    fw->hot=i;
+	    fw->hot_bttn=x;
+	    FwiDraw(fw);
+	  }
+	  break;
+	case MSG_MS_L_UP:
+	  FwiClick(fw,e.x,e.y);
+	  FwiDraw(fw);
+	  break;
+	case WND_MSG_WHEEL:
+	  fw->top=ClampI64(fw->top+e.x,0,MaxI64(0,fw->cnt-1));
+	  FwiDraw(fw);
+	  break;
+      }
+    } else {//Nothing happened: redraw if Wi-Fi changed
+      state=WifiState();
+      StrCpy(status,WifiStatus());
+      busy=fw->busy;
+      if (state!=fw->state || StrCmp(status,fw->status) ||
+	    busy!=fw->drawn_busy)
+	FwiDraw(fw);
+    }
+  }
+fw_close:
+  MemSet(fw->pass,0,64);
+  WndDel(fw->w);
+  fde_wifi=NULL;
+  if (fw->busy)
+    fw->orphan=TRUE; //The worker frees it
+  else
+    Free(fw);
+}
+
+public U0 FdeWifiNew()
+{//Open the Wi-Fi window, or bring it to the front.
+  CFdeWifi *fw;
+  if (fde_wifi && fde_wifi->w) {
+    WndActivate(fde_wifi->w);
+    return;
+  }
+  fw=CAlloc(sizeof(CFdeWifi),anokos_task);
+  fw->sel=-1;
+  fw->hot=-1;
+  fde_wifi=fw;
+  Spawn(&FdeWifiTask,fw,"Wi-Fi Window");
+}

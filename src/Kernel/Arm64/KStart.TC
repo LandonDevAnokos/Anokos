@@ -485,7 +485,7 @@ ARM64_IRQ_RESUME::	//SP=the frame ARM64_IRQ saved
 	ERET
 
 //************************************
-//Small helpers TerryC calls ($LK,"KernelA64.TH",A="FI:::/Kernel/Arm64/KernelA64.TH"$).
+//Small helpers TerryC calls ($LK,"KernelA64.TH",A="FI:::/System/Kernel/Arm64/KernelA64.TH"$).
 //Args are on the stack, the first at [SP] on entry, and like every
 //TerryC function with a fixed arg count the callee pops them.
 _ARM_ESR::	MRS	X0,ESR_EL1
@@ -568,7 +568,7 @@ _ARM_SMC::	LDP	X0,X1,[SP]
 
 //************************************
 //Kernel globals that x86 keeps in the KStart16/KStart32 asm data area.
-//Same labels and sizes, so $LK,"KernelB.TH",A="FI:::/Kernel/KernelB.TH"$ binds to them unchanged.
+//Same labels and sizes, so $LK,"KernelB.TH",A="FI:::/System/Kernel/KernelB.TH"$ binds to them unchanged.
 //The x86-only ones (GDT, E820 map, PCI BIOS) are kept, zeroed, so shared
 //code still compiles; the ARM64 code fills in what applies.
 asm {
@@ -653,7 +653,7 @@ SYS_CACHE_LINE_WIDTH::	DU64	DFT_CACHE_LINE_WIDTH;
 	DU8	DFT_CACHE_LINE_WIDTH-8 DUP(0);
 SYS_SEMAS::		DU8	SEMA_SEMAS_NUM*DFT_CACHE_LINE_WIDTH DUP(0);
 
-//x86 keeps CSysFixedArea (Adam's task and heap, the boot CPU, the code
+//x86 keeps CSysFixedArea (the Anokos task and heap, the boot CPU, the code
 //BlkPool) at the fixed address SYS_FIXED_AREA. ARM64 images can load
 //anywhere, so it lives here and SYS_FIXED_AREA points to it.
 	ALIGN	4096,0

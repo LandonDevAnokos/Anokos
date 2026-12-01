@@ -1,0 +1,347 @@
+//FdeFa, the Fancy Desktop Environment For Anokos: definitions, scaling,
+//fonts, icons and settings.
+//
+//FdeFa looks like Windows 7 with Aero glass: a photo wallpaper, desktop
+//icons, a floating glass taskbar with the start button at its right, a
+//start menu, and glass window frames.  Its apps are File Explorer,
+//Terminal, Notepad, Photo Viewer and Task Monitor.  It draws with Gfx and runs on the
+//window system (Wnd), whose glass, decoration and resize hooks it uses.
+
+#help_index "Desktop/FdeFa"
+
+#define FDE_DIR		"::/System/DesktopEnvironments/FdeFa"
+#define FDE_WALL_DFT	"::/System/DesktopEnvironments/FdeFa/Wallpapers/StarvedRock.jpg"
+#define FDE_BIN_DIR	"~/.RecycleBin"
+#define FDE_ICONS_MAX	192
+#define FDE_DESK_MAX	64
+
+#define FDE_QUIT_TERM	1	//Back to the full-screen terminal
+#define FDE_QUIT_REBOOT	2
+#define FDE_QUIT_OFF	3
+#define FDE_QUIT_STUCK	4	//The watchdog gave up
+
+//Apps, for the taskbar and the start menu
+#define FDA_EXPLORER	0
+#define FDA_TERM	1
+#define FDA_NOTEPAD	2
+#define FDA_VIEWER	3
+#define FDA_TASKMON	4
+#define FDA_CNT		5
+
+//Desktop icon kinds
+#define FDK_COMPUTER	0
+#define FDK_HOME	1
+#define FDK_BIN		2
+#define FDK_DIR		3
+#define FDK_FILE	4
+
+//Colors
+#define FDE_GLASS_A	0x7C6E9CC8	//Active window glass, ARGB
+#define FDE_GLASS_A2	0x8A5F8AB8
+#define FDE_GLASS_I	0x5EB8C6D6	//Inactive window glass
+#define FDE_GLASS_I2	0x6AA9B8CA
+#define FDE_BAR0	0xA0283C58	//Taskbar glass, top and bottom
+#define FDE_BAR1	0xC0101A2A
+#define FDE_TEXT	0x1E1E1E
+#define FDE_TEXT_DIM	0x6D6D6D
+#define FDE_SEL_FILL	0xCCE8FF
+#define FDE_SEL_LINE	0x99D1FF
+#define FDE_HOT_FILL	0xE5F3FB
+#define FDE_HOT_LINE	0xB8D6FB
+
+class CFdeIcon
+{
+  U8	name[32];
+  I64	size;
+  CGfxSurf *s;
+};
+
+class CFdeDeskIcon
+{
+  U8	label[48];
+  U8	*path;		//What it opens, NULL for Computer, Home, Recycle Bin
+  U8	*icon;		//Icon name
+  I64	kind,x,y;
+  Bool	sel;
+};
+
+class CFdeTaskBttn
+{//A button on the taskbar: an app (pinned or not) and its windows.
+  CGfxSurf *icon,	//The 32 px icon on the button
+	*sm;		//The 16 px icon its windows have (CWnd.icon)
+  I64	app,		//FDA_*, or -1
+	n,x;
+  CWnd	*wnds[8];
+};
+
+public class CFdeCfg
+{//Saved in the registry under "Anokos/FdeFa".
+  U8	wall[256];	//Wallpaper image (JPEG or GFX)
+};
+
+public class CFdeGlbls
+{
+  CTask	*task;			//The FdeFa task: desktop, taskbar, start menu
+  CWnd	*wd,*bar,*orb;		//Desktop (bottom), taskbar and start button (top)
+  CGfxSurf *wall;		//Wallpaper scaled to the screen
+  CGfxFont *f_ui,*f_bold,*f_title,*f_small,*f_big;
+  I64	s,			//UI scale: 1, or 2 on big screens
+	bar_x,bar_y,bar_w,bar_h,orb_x,orb_y,orb_sz,margin,
+	quit,bar_change,clock_min,
+	step,			//How far start-up got (FdeStepName)
+	desk_cnt,desk_hot,desk_cell_w,desk_cell_h,
+	task_cnt,task_bw,task_hot,tray_x,
+	tray_net_x,tray_net_w,wifi_sig,	//The network icon; FdeWifiSig
+	icon_cnt;
+  CFdeDeskIcon desk[FDE_DESK_MAX];
+  CFdeTaskBttn task_b[WND_MAX];
+  CFdeIcon icons[FDE_ICONS_MAX];
+  Bool	running,orb_hot,start_open;
+};
+
+public CFdeCfg fde_cfg;
+public CFdeGlbls fde;
+MemSet(&fde,0,sizeof(CFdeGlbls)); //JIT globals are not zeroed
+MemSet(&fde_cfg,0,sizeof(CFdeCfg));
+
+U8 *FdeAppIcon(I64 app)
+{
+  switch (app) {
+    case FDA_EXPLORER:	return "Explorer";
+    case FDA_TERM:	return "Terminal";
+    case FDA_NOTEPAD:	return "Notepad";
+    case FDA_VIEWER:	return "ImageViewer";
+    case FDA_TASKMON:	return "TaskMonitor";
+  }
+  return "FileGeneric";
+}
+
+U8 *FdeAppName(I64 app)
+{
+  switch (app) {
+    case FDA_EXPLORER:	return "File Explorer";
+    case FDA_TERM:	return "Terminal";
+    case FDA_NOTEPAD:	return "Notepad";
+    case FDA_VIEWER:	return "Photo Viewer";
+    case FDA_TASKMON:	return "Task Monitor";
+  }
+  return "";
+}
+
+//***** Icons and artwork *****
+
+CGfxSurf *FdeArtLoad(U8 *name)
+{//An image from FdeFa's Icons folder, by file name without .GFX.
+  U8 *path=MStrPrint(FDE_DIR "/Icons/%s.GFX",name);
+  CGfxSurf *s=GfxImgLoad(path,anokos_task);
+  Free(path);
+  return s;
+}
+
+CGfxSurf *FdeCached(U8 *name,I64 size)
+{
+  I64 i;
+  for (i=0;i<fde.icon_cnt;i++)
+    if (fde.icons[i].size==size && !StrCmp(fde.icons[i].name,name))
+      return fde.icons[i].s;
+  return NULL;
+}
+
+CGfxSurf *FdeCache(U8 *name,I64 size,CGfxSurf *s)
+{
+  CFdeIcon *ic;
+  if (!s || fde.icon_cnt>=FDE_ICONS_MAX)
+    return s;
+  ic=&fde.icons[fde.icon_cnt++];
+  StrCpy(ic->name,name);
+  ic->size=size;
+  ic->s=s;
+  return s;
+}
+
+public CGfxSurf *FdeArt(U8 *name)
+{//A button or other image from the Icons folder (kept loaded).
+  CGfxSurf *s=FdeCached(name,0);
+  if (s) return s;
+  if (StrLen(name)>=32) return NULL;
+  return FdeCache(name,0,FdeArtLoad(name));
+}
+
+public CGfxSurf *FdeIcon(U8 *name,I64 size)
+{//Icon name (Folder, Computer, ...) size pixels across, already scaled
+//for the screen: pass sizes for scale 1 (16, 32, 48), get 2x on big
+//screens.  The files come in 16, 24, 32, 48, 64 and 96.
+  I64 px=size*fde.s,i,have[6],best=-1;
+  CGfxSurf *s=FdeCached(name,px),*src;
+  U8 buf[48];
+  if (s) return s;
+  if (StrLen(name)>=24) return NULL;
+  have[0]=16; have[1]=24; have[2]=32; have[3]=48; have[4]=64; have[5]=96;
+  for (i=0;i<6;i++)
+    if (have[i]>=px) {
+      best=have[i];
+      break;
+    }
+  if (best<0) best=96;
+  StrPrint(buf,"%s%d",name,best);
+  src=FdeArtLoad(buf);
+  if (!src && StrCmp(name,"FileGeneric"))
+    return FdeIcon("FileGeneric",size);
+  if (!src)
+    return FdeCache(name,px,GfxSurfNew(px,px,anokos_task));
+  if (src->w!=px) {
+    s=GfxScaleSmooth(src,0,0,src->w,src->h,px,px,anokos_task);
+    GfxSurfDel(src);
+    src=s;
+  }
+  return FdeCache(name,px,src);
+}
+
+//***** Text *****
+
+public I64 FdeText(CGfxSurf *s,I64 x,I64 y,U8 *st,U32 c,
+	CGfxFont *f=NULL,I64 max_w=I64_MAX,Bool glass=FALSE)
+{//Text with FdeFa's UI font. glass: s has an alpha channel to keep.
+  if (!f) f=fde.f_ui;
+  return GfxFontText(s,x,y,st,c,f,max_w,glass);
+}
+
+public U0 FdeTextShadow(CGfxSurf *s,I64 x,I64 y,U8 *st,U32 c,
+	CGfxFont *f=NULL,I64 max_w=I64_MAX)
+{//Light text with a soft dark shadow, for the wallpaper.
+  if (!f) f=fde.f_ui;
+  GfxFontText(s,x+1,y+1,st,0,f,max_w,FALSE,200);
+  GfxFontText(s,x+1,y+2,st,0,f,max_w,FALSE,90);
+  GfxFontText(s,x,y,st,c,f,max_w);
+}
+
+//***** Settings *****
+
+public U0 FdeCfgSave()
+{//Write FdeFa's settings to the registry.
+  try
+    RegWrite("Anokos/FdeFa","StrCpy(fde_cfg.wall,\"%Q\");\n",fde_cfg.wall);
+  catch
+    Fs->catch_except=TRUE;
+}
+
+public U0 FdeCfgLoad()
+{//Read FdeFa's settings from the registry.
+  Bool old_silent=Silent; //RegExe() would print the result
+  U8 *dft=MStrPrint("StrCpy(fde_cfg.wall,\"%Q\");\n",FDE_WALL_DFT);
+  try {
+    RegDft("Anokos/FdeFa",dft);
+    RegExe("Anokos/FdeFa");
+  } catch
+    Fs->catch_except=TRUE;
+  Free(dft);
+  Silent(old_silent);
+  Fs->new_answer=FALSE;
+  if (!fde_cfg.wall[0])
+    StrCpy(fde_cfg.wall,FDE_WALL_DFT);
+}
+
+//***** Files *****
+
+U8 *FdeBaseName(U8 *path)
+{//The part after the last '/'.
+  U8 *res=StrLastOcc(path,"/");
+  if (res)
+    return res+1;
+  return path;
+}
+
+U0 FdeShowName(U8 *dst,U8 *name)
+{//A file name as shown: without the .Z that RedSea adds to compressed files.
+  I64 n=StrLen(name);
+  StrCpy(dst,name);
+  if (n>2 && dst[n-2]=='.' && ToUpper(dst[n-1])=='Z')
+    dst[n-2]=0;
+}
+
+U8 *FdeExt(U8 *name,U8 *buf)
+{//The extension in upper case, without a .Z ("TC" for "Hello.TC.Z").
+  U8 tmp[64],*dot;
+  FdeShowName(tmp,name);
+  dot=StrLastOcc(tmp,".");
+  if (!dot || StrLen(dot+1)>15)
+    *buf=0;
+  else {
+    StrCpy(buf,dot+1);
+    StrUtil(buf,SUF_TO_UPPER);
+  }
+  return buf;
+}
+
+U8 *FdeFileIcon(U8 *name,Bool is_dir)
+{//Icon name for a file or folder.
+  U8 ext[16];
+  if (is_dir) {
+    if (!StrICmp(name,"Documents")) return "Documents";
+    if (!StrICmp(name,"Pictures")) return "Pictures";
+    if (!StrICmp(name,"Music")) return "Music";
+    if (!StrICmp(name,"Videos")) return "Videos";
+    if (!StrICmp(name,"Downloads")) return "Downloads";
+    return "Folder";
+  }
+  FdeExt(name,ext);
+  if (!StrCmp(ext,"TC") || !StrCmp(ext,"TH") || !StrCmp(ext,"HC") ||
+	!StrCmp(ext,"HH") || !StrCmp(ext,"PRJ"))
+    return "FileCode";
+  if (!StrCmp(ext,"DD") || !StrCmp(ext,"TXT") || !StrCmp(ext,"IN") ||
+	!StrCmp(ext,"MD"))
+    return "FileText";
+  if (!StrCmp(ext,"JPG") || !StrCmp(ext,"JPEG") || !StrCmp(ext,"GFX"))
+    return "FileImage";
+  if (!StrCmp(ext,"BIN") || !StrCmp(ext,"C") || !StrCmp(ext,"MAP") ||
+	!StrCmp(ext,"DATA") || !StrCmp(ext,"FNT") || !StrCmp(ext,"ISO"))
+    return "FileBin";
+  return "FileGeneric";
+}
+
+U8 *FdeFileType(U8 *name,Bool is_dir,U8 *buf)
+{//The Type column of File Explorer.
+  U8 ext[16];
+  if (is_dir)
+    {StrCpy(buf,"File folder"); return buf;}
+  FdeExt(name,ext);
+  if (!StrCmp(ext,"TC") || !StrCmp(ext,"HC")) StrCpy(buf,"TerryC Source");
+  else if (!StrCmp(ext,"TH") || !StrCmp(ext,"HH")) StrCpy(buf,"TerryC Header");
+  else if (!StrCmp(ext,"PRJ")) StrCpy(buf,"TerryC Project");
+  else if (!StrCmp(ext,"DD")) StrCpy(buf,"DolDoc Document");
+  else if (!StrCmp(ext,"TXT")) StrCpy(buf,"Text Document");
+  else if (!StrCmp(ext,"JPG") || !StrCmp(ext,"JPEG")) StrCpy(buf,"JPEG Image");
+  else if (!StrCmp(ext,"GFX")) StrCpy(buf,"GFX Image");
+  else if (!StrCmp(ext,"BIN") || !StrCmp(ext,"C")) StrCpy(buf,"Binary File");
+  else if (!StrCmp(ext,"MAP")) StrCpy(buf,"Symbol Map");
+  else if (!StrCmp(ext,"FNT")) StrCpy(buf,"Font");
+  else if (*ext) StrPrint(buf,"%s File",ext);
+  else StrCpy(buf,"File");
+  return buf;
+}
+
+I64 FdeFileApp(U8 *name)
+{//Which app opens a file, or -1.
+  U8 *ic=FdeFileIcon(name,FALSE);
+  if (!StrCmp(ic,"FileImage")) return FDA_VIEWER;
+  if (!StrCmp(ic,"FileText") || !StrCmp(ic,"FileCode")) return FDA_NOTEPAD;
+  return -1;
+}
+
+U8 *FdeDateStr(CDate cdt,U8 *buf)
+{//"Nov 30, 2026 9:15 AM"
+  CDateStruct ds;
+  I64 h;
+  U8 *ampm="AM";
+  Date2Struct(&ds,cdt);
+  h=ds.hour;
+  if (h>=12) {
+    ampm="PM";
+    h-=12;
+  }
+  if (!h) h=12;
+  StrPrint(buf,"%z %d, %d %d:%02d %s",ds.mon-1,
+	"Jan\0Feb\0Mar\0Apr\0May\0Jun\0Jul\0Aug\0Sep\0Oct\0Nov\0Dec",
+	ds.day_of_mon,ds.year,h,ds.min,ampm);
+  return buf;
+}

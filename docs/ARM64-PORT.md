@@ -15,7 +15,7 @@ and only the x86-specific parts get ARM64 versions.
 | terryc (the Python port of the compiler) for ARM64 (`--arch arm64`) | Working: `selfcheck` reports `kernel8.img` identical to the in-OS compiler's |
 | Boot: Image header, EL3/EL2 to EL1, relocation, MMU, vectors (`Arm64/KStart.TC`) | Working on QEMU virt, raspi3b, raspi4b |
 | Memory: block pools, heaps, MAlloc/Free, RAM from the device tree or Pi mailbox | Working |
-| Tasks: Adam task, Spawn, Yield/Sleep, task exit, try/catch/throw | Working (one core) |
+| Tasks: Anokos task, Spawn, Yield/Sleep, task exit, try/catch/throw | Working (one core) |
 | Interrupts: IRQ entry, GICv2 (virt, Pi 4/5), BCM2836 local intc (Pi 3), timer IRQ at 1000 Hz, idle WFI | Working |
 | Driver model: the board's devices and drivers (`src/Drivers/Arm64/Platform.TC`), shell command `DrvrRep` | Working (new in Starved Rock 1.0.0; boot-tested on virt, rpi3, rpi4) |
 | Framebuffer: ramfb (virt), VideoCore mailbox (Pi), kernel `vbe` console | Working |
@@ -27,7 +27,7 @@ and only the x86-specific parts get ARM64 versions.
 
 The ARM64 kernel boots on QEMU's `virt` machine and on the emulated Raspberry Pi 3 and 4
 (`@@ARM64 BOOT OK` on all three in Starved Rock 1.0.0; not yet tried on a real Pi). It prints
-`Anokos ARM64 kernel Starved Rock 1.0.0` on the serial port, finds RAM, sets up the heaps and the Adam task, and runs its tests:
+`Anokos ARM64 kernel Starved Rock 1.0.0` on the serial port, finds RAM, sets up the heaps and the Anokos task, and runs its tests:
 - a code generator self test;
 - MAlloc/Free;
 - try/catch;
@@ -66,7 +66,7 @@ python tools/anokos_build.py run-arm64         # boot it on QEMU virt (add --boa
 start-up instead. That runs
 
 ```
-Cmp("::/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8");
+Cmp("::/System/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8");
 ```
 
 and sends `Kernel8.IMG` back over the serial port as `build/arm64/kernel8.img` (about 20 seconds). `run-arm64` uses `qemu-system-aarch64 -kernel build/arm64/kernel8.img`. It
@@ -82,7 +82,7 @@ nc -U build/arm64-virt-serial.sock
 ```
 
 You can also run the compile yourself in the Anokos terminal:
-`Cmp("/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8");`.
+`Cmp("/System/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8");`.
 
 ## How it works
 
@@ -176,7 +176,7 @@ them unchanged.
   `ArmFbUncache` maps its 2 MiB blocks Normal non-cacheable (MAIR index 2), so the display sees
   every write on real hardware. QEMU doesn't model caches, so it can't test that part.
 
-`KernelArm64.PRJ` includes `/Anokos/Term`. On x86 `StartOS` loads it with the compiler. The ARM64
+`KernelArm64.PRJ` includes `/System/Anokos/Term`. On x86 `StartOS` loads it with the compiler. The ARM64
 part of `AnoTermTask` runs `ArmShell` (in `Arm64/KMain`) instead of `UserTaskCont`. The terminal
 also writes its output and its line editor to the serial console (VT100 save/restore cursor).
 
@@ -234,7 +234,7 @@ wrapped like this:
 
 ```
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/<file>"   //or /Drivers/Arm64/<file> for a driver, or a few lines inline
+#include "/System/Kernel/Arm64/<file>"   //or /System/Drivers/Arm64/<file> for a driver, or a few lines inline
 #else
 ...x86 asm or port I/O...
 #endif

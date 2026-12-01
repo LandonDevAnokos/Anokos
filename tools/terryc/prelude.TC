@@ -1,10 +1,10 @@
-//terryc prelude: what the Adam task's hash table has when the in-OS build
+//terryc prelude: what the Anokos task's hash table has when the in-OS build
 //compiles Kernel.PRJ and Compiler.PRJ, as far as their #exe {} blocks use
 //it.  JIT-compiled after src/Kernel/KernelA.TH.  The functions are
 //implemented in Python (kernel.py); the declarations are copied from
 //KernelB.TH, KernelC.TH, CompilerB.TH and Anokos/AExts.TC, but bound with
 //_extern to export symbols _TC_<name> (made by kernel.init) so calls are
-//direct, as calls to the loaded kernel's functions are in Adam.
+//direct, as calls to the loaded kernel's functions are in the Anokos task.
 
 public _intern IC_STRLEN I64 StrLen(U8 *st);
 public _intern IC_FS CTask *Fs();

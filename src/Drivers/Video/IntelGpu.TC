@@ -1,0 +1,1369 @@
+//Intel integrated graphics (Gen7.5, Haswell: the Iris Pro 5200 in the
+//2015 MacBook Pro): the command streamers and a GPU box blur for the
+//compositor's glass.  A JIT file, not in the kernel: StartOS loads it on
+//this GPU only (8086:0D26) and calls IgGlassOn.  Status and lessons: see
+//the notes at the end of this file.  The display is the firmware's
+//framebuffer; this driver gives the GPU work through a ring buffer.
+//
+//BAR0 holds the registers (first 2 MiB) and the global graphics translation
+//table, GGTT (second 2 MiB): one 32-bit entry per 4 KiB page of the GPU's
+//address space, which maps it to physical memory.  BAR2, the aperture, is
+//the CPU's view of the first 256 MiB of that space; the firmware put its
+//framebuffer at GPU address 0.
+//
+//A ring is memory in the GGTT that the CPU writes commands into; writing
+//the ring's TAIL register tells the engine how far to run.
+
+#help_index "Video/Intel GPU"
+
+#define IG_VENDOR	0x8086
+#define IG_GTT_OFF	0x200000	//GGTT entries in BAR0
+#define IG_PAGE		0x1000
+
+//Registers
+#define IG_FORCEWAKE_MT	0xA188		//Haswell: keep the GT awake (masked)
+#define IG_FORCEWAKE_ACK 0x130044
+#define IG_GT_THREAD_ST	0x13805C
+#define IG_GFX_FLSH_CNTL 0x101008	//Write 1: flush the GGTT's TLBs
+
+//Ring registers, from an engine's base
+#define IGR_TAIL	0x30
+#define IGR_HEAD	0x34
+#define IGR_START	0x38
+#define IGR_CTL		0x3C
+#define IGR_ACTHD	0x74
+#define IGR_MI_MODE	0x9C
+#define IGR_HWS_PGA	0x80
+
+//Engines
+#define IG_RCS_BASE	0x02000		//Render
+#define IG_BCS_BASE	0x22000		//Blitter
+
+//GGTT entry on Haswell: address bits 39:32 go in bits 11:4; bits 11 and
+//3:1 the cache type (0x800: write-back in the eLLC and LLC, shared with
+//the CPU; the Iris Pro has 128 MiB of eLLC); bit 0 valid.
+#define IG_PTE_WB_ELLC	0x800
+#define IG_PTE_VALID	1
+
+//Commands
+#define MI_NOOP			0
+#define MI_BATCH_BUFFER_END	(0x0A<<23)
+#define MI_STORE_DATA_IMM	(0x20<<23|1<<22|2)	//GGTT address, one dword
+#define MI_FLUSH_DW		(0x26<<23|1)
+//Blitter commands: 32-bit pixels (bits 21:20 = 3: write alpha and RGB)
+#define XY_COLOR_BLT		(2<<29|0x50<<22|3<<20|4)	//6 dwords
+#define XY_SRC_COPY_BLT		(2<<29|0x53<<22|3<<20|6)	//8 dwords
+#define BLT_32BPP		(3<<24)
+#define BLT_DST_TILED		(1<<11)	//In the header; the pitch is then in dwords
+#define BLT_ROP_FILL		(0xF0<<16)
+#define BLT_ROP_COPY		(0xCC<<16)
+
+#define IG_RING_SIZE	0x8000
+
+class CIgRing
+{
+  I64	base;		//Engine's register base
+  U32	*buf;		//Ring memory (CPU address)
+  I64	gpu,		//Its GGTT address
+	size,tail;
+};
+
+class CIgGlbls
+{
+  CPCIDev *pd;
+  U8	*regs,*aper;
+  U32	*gtt;
+  I64	gtt_n,		//GGTT entries
+	gtt_free,	//First free GGTT page we hand out
+	dev_id;
+  CIgRing bcs;
+  U32	*hws;		//A page for status writes
+  I64	hws_gpu,seq;
+  Bool	awake,up;
+};
+
+CIgGlbls ig;
+MemSet(&ig,0,sizeof(CIgGlbls));
+
+U32 IgRd(I64 r)
+{
+  return *(ig.regs+r)(U32 *);
+}
+
+U0 IgWr(I64 r,I64 v)
+{
+  *(ig.regs+r)(U32 *)=v;
+}
+
+Bool IgMap()
+{//Find the GPU (the display controller on bus 0, device 2) and map BAR0.
+  CPCIDev *p=dev.pci_head.next;
+  I64 cmd;
+  while (p!=&dev.pci_head) {
+    if (p->vendor==IG_VENDOR && p->base_code==3 && !p->bus && p->dev==2)
+      goto im_found;
+    p=p->next;
+  }
+  "No Intel GPU.\n";
+  return FALSE;
+im_found:
+  ig.pd=p;
+  ig.dev_id=p->dev_id;
+  cmd=PCIReadU16(p->bus,p->dev,p->fun,4);
+  PCIWriteU16(p->bus,p->dev,p->fun,4,cmd|6); //Memory and bus master
+  ig.regs=HwMmioPtr(p->bar[0],p->bar_size[0]);
+  ig.gtt=ig.regs+IG_GTT_OFF;
+  ig.gtt_n=(p->bar_size[0]-IG_GTT_OFF)/4;
+  ig.aper=p->bar[2];
+  if (!ig.gtt_free)
+    ig.gtt_free=0x06000000/IG_PAGE; //Above what the firmware mapped
+  return ig.regs!=NULL;
+}
+
+Bool IgWake()
+{//Forcewake: keep the GT out of its power-saving state while we use it.
+  F64 t0=tS;
+  IgWr(IG_FORCEWAKE_MT,0x10001);
+  while (!(IgRd(IG_FORCEWAKE_ACK)&1))
+    if (tS-t0>0.5) {
+      "The GT didn't wake up (ack 0x%X).\n",IgRd(IG_FORCEWAKE_ACK);
+      return FALSE;
+    }
+  ig.awake=TRUE;
+  return TRUE;
+}
+
+I64 IgPte(I64 phys)
+{
+  return phys&0xFFFFF000|phys>>28&0xFF0|IG_PTE_WB_ELLC|IG_PTE_VALID;
+}
+
+I64 IgMapPages(U8 *mem,I64 size)
+{//Put memory in the GGTT; returns its GPU address. mem is identity mapped,
+//4 KiB aligned.
+  I64 i,n=(size+IG_PAGE-1)/IG_PAGE,first=ig.gtt_free;
+  if (mem(I64)<0x100000 || first+n>ig.gtt_n) //Never give it low memory
+    return -1;
+  for (i=0;i<n;i++)
+    ig.gtt[first+i]=IgPte(mem(I64)+i*IG_PAGE);
+  i=ig.gtt[first+n-1]; //Posting read
+  IgWr(IG_GFX_FLSH_CNTL,1);
+  ig.gtt_free+=n;
+  return first*IG_PAGE;
+}
+
+U0 IgGttRep()
+{//The GGTT as runs: contiguous physical pages, or one page repeated.
+  I64 i=0,j,ph0,n=ig.gtt_n,same;
+  "GGTT: %d entries (%d MiB of GPU addresses)
+",n,n*4/1024;
+  while (i<n) {
+    ph0=ig.gtt[i]&0xFFFFF000;
+    j=i+1;
+    same=j<n && ig.gtt[j]&0xFFFFF000==ph0;
+    if (same)
+      while (j<n && ig.gtt[j]&0xFFFFF000==ph0)
+	j++;
+    else
+      while (j<n && ig.gtt[j]&0xFFFFF000==ph0+(j-i)*IG_PAGE)
+	j++;
+    if (same)
+      "  0x%08X-0x%08X all -> phys 0x%X (pte 0x%X)
+",i*IG_PAGE,j*IG_PAGE,
+	    ph0,ig.gtt[i];
+    else
+      "  0x%08X-0x%08X -> phys 0x%X.. (pte 0x%X)
+",i*IG_PAGE,j*IG_PAGE,
+	    ph0,ig.gtt[i];
+    i=j;
+  }
+}
+
+public Bool IgInfo()
+{
+  if (!IgMap)
+    return FALSE;
+  "Intel GPU %04X, regs 0x%X, aperture 0x%X\n",ig.dev_id,ig.pd->bar[0],
+	ig.aper;
+  IgWake;
+  "GT thread status 0x%X, forcewake ack 0x%X\n",IgRd(IG_GT_THREAD_ST),
+	IgRd(IG_FORCEWAKE_ACK);
+  "BCS: head 0x%X tail 0x%X start 0x%X ctl 0x%X mi_mode 0x%X\n",
+	IgRd(IG_BCS_BASE+IGR_HEAD),IgRd(IG_BCS_BASE+IGR_TAIL),
+	IgRd(IG_BCS_BASE+IGR_START),IgRd(IG_BCS_BASE+IGR_CTL),
+	IgRd(IG_BCS_BASE+IGR_MI_MODE);
+  "RCS: head 0x%X tail 0x%X start 0x%X ctl 0x%X\n",
+	IgRd(IG_RCS_BASE+IGR_HEAD),IgRd(IG_RCS_BASE+IGR_TAIL),
+	IgRd(IG_RCS_BASE+IGR_START),IgRd(IG_RCS_BASE+IGR_CTL);
+  IgGttRep;
+  return TRUE;
+}
+
+//***** Rings *****
+
+U8 *IgDma(I64 size)
+{//Zeroed, page-aligned memory for the GPU (identity mapped, so its address is
+//its physical address), or NULL. From the Anokos task's data heap.
+  U8 *res=MAllocAligned(size,IG_PAGE,anokos_task);
+  if (res)
+    MemSet(res,0,size);
+  return res;
+}
+
+Bool IgRingInit(CIgRing *r,I64 base)
+{//Stop the engine's ring (the firmware's), give it ours and start it.
+  F64 t0;
+  r->base=base;
+  r->size=IG_RING_SIZE;
+  if (!r->buf) {
+    r->buf=IgDma(r->size);
+    r->gpu=IgMapPages(r->buf,r->size);
+  }
+  MemSet(r->buf,0,r->size);
+  IgWr(base+IGR_MI_MODE,1<<24|1<<8);	//STOP_RING (masked write)
+  t0=tS;
+  while (!(IgRd(base+IGR_MI_MODE)&1<<9) && tS-t0<0.5) //MODE_IDLE
+    Yield;
+  IgWr(base+IGR_CTL,0);
+  IgWr(base+IGR_HEAD,0);
+  IgWr(base+IGR_TAIL,0);
+  IgWr(base+IGR_START,r->gpu);
+  IgWr(base+IGR_CTL,(r->size-IG_PAGE)&0x1FF000|1);
+  IgWr(base+IGR_MI_MODE,1<<24);		//Clear STOP_RING
+  r->tail=0;
+  if (IgRd(base+IGR_START)!=r->gpu || !(IgRd(base+IGR_CTL)&1) ||
+	IgRd(base+IGR_HEAD)&0x1FFFFC) {
+    "Ring at 0x%X didn't start: head 0x%X start 0x%X ctl 0x%X
+",base,
+	  IgRd(base+IGR_HEAD),IgRd(base+IGR_START),IgRd(base+IGR_CTL);
+    return FALSE;
+  }
+  return TRUE;
+}
+
+I64 IgRingSpace(CIgRing *r)
+{
+  I64 head=IgRd(r->base+IGR_HEAD)&0x1FFFFC;
+  return (head-r->tail-8)&(r->size-1);
+}
+
+Bool IgRingBegin(CIgRing *r,I64 dwords)
+{//Wait for room for dwords commands.
+  F64 t0=tS;
+  while (IgRingSpace(r)<dwords*4+8)
+    if (tS-t0>1.0) {
+      "GPU ring stuck: head 0x%X tail 0x%X
+",IgRd(r->base+IGR_HEAD),r->tail;
+      return FALSE;
+    } else
+      Yield;
+  return TRUE;
+}
+
+U0 IgEmit(CIgRing *r,I64 v)
+{
+  r->buf[r->tail>>2]=v;
+  r->tail=(r->tail+4)&(r->size-1);
+}
+
+U0 IgRingAdvance(CIgRing *r)
+{//Pad to 8 bytes and let the engine run to the tail.
+  if (r->tail&4)
+    IgEmit(r,MI_NOOP);
+  IgWr(r->base+IGR_TAIL,r->tail);
+}
+
+I64 IgSeqEmit(CIgRing *r)
+{//Commands that write the next sequence number to the status page.
+  ig.seq++;
+  IgEmit(r,MI_FLUSH_DW);	//Header, address, data: 3 dwords
+  IgEmit(r,0);
+  IgEmit(r,0);
+  IgEmit(r,MI_NOOP);
+  IgEmit(r,MI_STORE_DATA_IMM);
+  IgEmit(r,0);
+  IgEmit(r,ig.hws_gpu);
+  IgEmit(r,ig.seq);
+  return ig.seq;
+}
+
+Bool IgSeqWait(I64 seq,F64 timeout=1.0)
+{
+  F64 t0=tS;
+  while (ig.hws[0]<seq)
+    if (tS-t0>timeout)
+      return FALSE;
+    else
+      Yield;
+  return TRUE;
+}
+
+public Bool IgUp()
+{//Wake the GPU and start the blitter ring.
+  I64 seq;
+  F64 t0;
+  if (!IgMap || !IgWake)
+    return FALSE;
+  if (!ig.hws) {
+    ig.hws=IgDma(IG_PAGE);
+    ig.hws_gpu=IgMapPages(ig.hws,IG_PAGE);
+  }
+  ig.hws[0]=0;
+  ig.seq=0;
+  if (!IgRingInit(&ig.bcs,IG_BCS_BASE))
+    return FALSE;
+  IgRingBegin(&ig.bcs,8);
+  seq=IgSeqEmit(&ig.bcs);
+  t0=tS;
+  IgRingAdvance(&ig.bcs);
+  if (!IgSeqWait(seq)) {
+    "The blitter didn't run: head 0x%X tail 0x%X acthd 0x%X status %d
+",
+	  IgRd(IG_BCS_BASE+IGR_HEAD),ig.bcs.tail,IgRd(IG_BCS_BASE+IGR_ACTHD),
+	  ig.hws[0];
+    return FALSE;
+  }
+  "Blitter ring at GPU 0x%X runs: sequence %d in %d us
+",ig.bcs.gpu,
+	ig.hws[0],ToI64((tS-t0)*1000000);
+  ig.up=TRUE;
+  return TRUE;
+}
+
+//***** Blits *****
+
+#define IG_MAPS_MAX	256
+
+class CIgMap
+{
+  U8	*mem;
+  I64	size,gpu;
+};
+
+CIgMap ig_maps[IG_MAPS_MAX];
+I64 ig_maps_cnt=0;
+
+I64 IgGpuAddr(U8 *mem,I64 size)
+{//GPU address of system memory, mapping it into the GGTT the first time.
+  I64 i,lo=mem(I64)&~(IG_PAGE-1),hi=mem(I64)+size;
+  for (i=0;i<ig_maps_cnt;i++)
+    if (ig_maps[i].mem<=mem && mem+size<=ig_maps[i].mem+ig_maps[i].size)
+      return ig_maps[i].gpu+mem-ig_maps[i].mem;
+  if (ig_maps_cnt>=IG_MAPS_MAX)
+    return -1;
+  i=IgMapPages(lo,hi-lo);
+  if (i<0)
+    return -1;
+  ig_maps[ig_maps_cnt].mem=lo;
+  ig_maps[ig_maps_cnt].size=hi-lo;
+  ig_maps[ig_maps_cnt].gpu=i;
+  return ig_maps[ig_maps_cnt++].gpu+mem-lo;
+}
+
+I64 IgFbGpu()
+{//The framebuffer's GPU address: it's in the aperture.
+  return vbe.fb(I64)-ig.aper(I64);
+}
+
+Bool IgFbTiled()
+{//The firmware's framebuffer is X-tiled on the MacBook; a fence register
+//untiles the CPU's view of it through the aperture.
+  return ToBool(IgRd(0x70180)&0x400); //DSPACNTR: tiled
+}
+
+U0 IgEmitFbDst(CIgRing *r,I64 cmd,I64 rop)
+{//A blit's header and pitch dword for the framebuffer as destination.
+  if (IgFbTiled) {
+    IgEmit(r,cmd|BLT_DST_TILED);
+    IgEmit(r,BLT_32BPP|rop|vbe.pitch>>2);
+  } else {
+    IgEmit(r,cmd);
+    IgEmit(r,BLT_32BPP|rop|vbe.pitch);
+  }
+}
+
+public Bool IgFill(I64 x,I64 y,I64 w,I64 h,U32 c)
+{//Fill a screen rectangle with the blitter, and wait.
+  CIgRing *r=&ig.bcs;
+  I64 seq;
+  if (!ig.up || w<=0 || h<=0 || !IgRingBegin(r,16))
+    return FALSE;
+  IgEmitFbDst(r,XY_COLOR_BLT,BLT_ROP_FILL);
+  IgEmit(r,y<<16|x);
+  IgEmit(r,(y+h)<<16|(x+w));
+  IgEmit(r,IgFbGpu);
+  IgEmit(r,c);
+  seq=IgSeqEmit(r);
+  IgRingAdvance(r);
+  return IgSeqWait(seq);
+}
+
+public Bool IgPresent(CGfxSurf *f,I64 x,I64 y,I64 w,I64 h)
+{//Copy a region of the frame to the framebuffer with the blitter.
+  CIgRing *r=&ig.bcs;
+  I64 seq,src=IgGpuAddr(f->px,f->stride*f->h*sizeof(U32));
+  if (!ig.up || src<0 || w<=0 || h<=0 || !IgRingBegin(r,16))
+    return FALSE;
+  IgEmitFbDst(r,XY_SRC_COPY_BLT,BLT_ROP_COPY);
+  IgEmit(r,y<<16|x);
+  IgEmit(r,(y+h)<<16|(x+w));
+  IgEmit(r,IgFbGpu);
+  IgEmit(r,y<<16|x);
+  IgEmit(r,f->stride*sizeof(U32));
+  IgEmit(r,src);
+  seq=IgSeqEmit(r);
+  IgRingAdvance(r);
+  return IgSeqWait(seq);
+}
+
+//***** The render engine: GPGPU kernels on the execution units (EUs) *****
+
+#define MI_LOAD_REG_IMM		(0x22<<23|1)
+#define PIPE_CONTROL		(0x7A000003)	//5 dwords
+#define PC_CS_STALL		(1<<20)
+#define PC_TLB_INVAL		(1<<18)
+#define IG_GFX_MODE		0x229C
+#define PC_RT_FLUSH		(1<<12)
+#define PC_TEX_INVAL		(1<<10)
+#define PC_DC_FLUSH		(1<<5)
+#define PIPELINE_SELECT_GPGPU	0x69040002
+#define STATE_BASE_ADDRESS	0x61010008	//10 dwords
+#define MEDIA_VFE_STATE		0x70000006	//8 dwords
+#define MEDIA_IDD_LOAD		0x70020002	//4 dwords
+#define MEDIA_STATE_FLUSH	0x70040000	//2 dwords
+#define GPGPU_WALKER		0x71050009	//11 dwords
+#define IG_GDRST		0x941C		//Write 2: reset the render engine
+
+//EU instruction fields (Gen7, 128-bit native format; from Mesa's brw_inst.h)
+#define EU_MOV	1
+#define EU_AND	5
+#define EU_OR	6
+#define EU_SHR	8
+#define EU_SHL	9
+#define EU_SEND	49
+#define EU_ADD	64
+#define EU_MUL	65
+#define EU_NOP	126
+
+#define EUF_ARF	0
+#define EUF_GRF	1
+#define EUF_IMM	3
+#define EUT_UD	0
+#define EUT_D	1
+#define EUT_UW	2
+#define EUT_W	3
+#define EUT_UB	4
+#define EUT_F	7
+
+#define SFID_TS		7	//Thread spawner
+#define SFID_DC		10	//Data cache (data port)
+
+class CIgCs
+{
+  CIgRing rcs;
+  U8	*state;		//Binding table, surface states, interface descriptor
+  I64	state_gpu;
+  U32	*kern;		//Kernel code
+  I64	kern_gpu,kern_n;
+};
+
+CIgCs igc;
+MemSet(&igc,0,sizeof(CIgCs));
+
+Bool IgSeqWaitAt(I64 i,I64 seq,F64 timeout=1.0)
+{//Wait for status slot i to reach seq: spin for 2 ms (GPU jobs are
+//short and Yield can sleep much longer), then yield.
+  F64 t0=tS;
+  while (ig.hws[i]<seq) {
+    if (tS-t0>timeout)
+      return FALSE;
+    if (tS-t0>0.002)
+      Yield;
+  }
+  return TRUE;
+}
+
+U0 EuBits(U32 *q,I64 hi,I64 lo,I64 v)
+{//Set bits hi..lo of a 128-bit instruction.
+  I64 i;
+  for (i=lo;i<=hi;i++) {
+    if (v>>(i-lo)&1)
+      Bts(q,i);
+    else
+      Btr(q,i);
+  }
+}
+
+I64 EuVs(I64 n)
+{//Vertical stride code
+  switch (n) {
+    case 0: return 0;
+    case 1: return 1;
+    case 2: return 2;
+    case 4: return 3;
+    case 8: return 4;
+    case 16: return 5;
+  }
+  return 0;
+}
+
+I64 EuW(I64 n)
+{//Width code
+  switch (n) {
+    case 1: return 0;
+    case 2: return 1;
+    case 4: return 2;
+    case 8: return 3;
+    case 16: return 4;
+  }
+  return 0;
+}
+
+I64 EuHs(I64 n)
+{//Horizontal stride code
+  switch (n) {
+    case 0: return 0;
+    case 1: return 1;
+    case 2: return 2;
+    case 4: return 3;
+  }
+  return 0;
+}
+
+I64 EuExec(I64 n)
+{
+  switch (n) {
+    case 1: return 0;
+    case 2: return 1;
+    case 4: return 2;
+    case 8: return 3;
+    case 16: return 4;
+  }
+  return 3;
+}
+
+U32 *EuNew(I64 op,I64 esize)
+{//Start the next instruction: align1, no mask (all channels).
+  U32 *q=igc.kern+igc.kern_n*4;
+  q[0]=0;
+  q[1]=0;
+  q[2]=0;
+  q[3]=0;
+  EuBits(q,6,0,op);
+  EuBits(q,9,9,1);		//NoMask
+  EuBits(q,23,21,EuExec(esize));
+  igc.kern_n++;
+  return q;
+}
+
+U0 EuDst(U32 *q,I64 file,I64 type,I64 rn,I64 sub_bytes,I64 hs=1)
+{
+  EuBits(q,33,32,file);
+  EuBits(q,36,34,type);
+  EuBits(q,52,48,sub_bytes);
+  EuBits(q,60,53,rn);
+  EuBits(q,62,61,EuHs(hs));
+}
+
+U0 EuSrc0(U32 *q,I64 file,I64 type,I64 rn,I64 sub_bytes,I64 vs,I64 w,
+	I64 hs)
+{
+  EuBits(q,38,37,file);
+  EuBits(q,41,39,type);
+  EuBits(q,68,64,sub_bytes);
+  EuBits(q,76,69,rn);
+  EuBits(q,81,80,EuHs(hs));
+  EuBits(q,84,82,EuW(w));
+  EuBits(q,88,85,EuVs(vs));
+}
+
+U0 EuSrc1Imm(U32 *q,I64 type,I64 imm)
+{
+  EuBits(q,43,42,EUF_IMM);
+  EuBits(q,46,44,type);
+  q[3]=imm;
+}
+
+U0 EuSrc1(U32 *q,I64 file,I64 type,I64 rn,I64 sub_bytes,I64 vs,I64 w,
+	I64 hs)
+{
+  EuBits(q,43,42,file);
+  EuBits(q,46,44,type);
+  EuBits(q,100,96,sub_bytes);
+  EuBits(q,108,101,rn);
+  EuBits(q,113,112,EuHs(hs));
+  EuBits(q,116,114,EuW(w));
+  EuBits(q,120,117,EuVs(vs));
+}
+
+U0 EuSend(I64 sfid,I64 payload_reg,I64 desc,Bool eot=FALSE)
+{//send(8) null, payload_reg, desc
+  U32 *q=EuNew(EU_SEND,8);
+  EuBits(q,27,24,sfid);
+  EuDst(q,EUF_ARF,EUT_UW,0,0);
+  EuSrc0(q,EUF_GRF,EUT_UW,payload_reg,0,8,8,1);
+  EuSrc1Imm(q,EUT_UD,desc);
+  if (eot)
+    EuBits(q,127,127,1);
+}
+
+I64 DpDesc(I64 mlen,I64 rlen,Bool header,I64 msg_type,I64 msg_ctl,I64 bti)
+{//A data port message descriptor (Gen7).
+  return mlen<<25|rlen<<20|header<<19|msg_type<<14|msg_ctl<<8|bti;
+}
+
+#define IGS_BT		0x0000	//Binding table
+#define IGS_SURF	0x0100	//Surface states, 32 bytes each
+#define IGS_IDD		0x0400	//Interface descriptor
+#define IGS_SIZE	0x10000
+
+U0 IgLri(CIgRing *r,I64 rg,I64 v)
+{
+  IgEmit(r,MI_LOAD_REG_IMM);
+  IgEmit(r,rg);
+  IgEmit(r,v);
+}
+
+U0 IgPc(CIgRing *r,I64 flags)
+{
+  IgEmit(r,PIPE_CONTROL);
+  IgEmit(r,flags);
+  IgEmit(r,0);
+  IgEmit(r,0);
+  IgEmit(r,0);
+}
+
+Bool IgCsUp()
+{//Start the render ring.
+  if (!ig.up && !IgUp)
+    return FALSE;
+  if (!igc.state) {
+    igc.state=IgDma(IGS_SIZE);
+    igc.state_gpu=IgMapPages(igc.state,IGS_SIZE);
+    igc.kern=IgDma(0x4000);
+    igc.kern_gpu=IgMapPages(igc.kern,0x4000);
+  }
+//As i915: GGTT changes reach the render engine's TLB without an explicit
+  //invalidation (bit 13), and the engine may replay (bit 11).
+  IgWr(IG_GFX_MODE,1<<29|1<<27|1<<11);
+  return IgRingInit(&igc.rcs,IG_RCS_BASE);
+}
+
+U0 IgRcsReset()
+{//Reset the whole GT (a render-only reset left the render engine unable to
+//write memory) and start both rings again.
+  F64 t0=tS;
+  IgWr(IG_GDRST,1);
+  while (IgRd(IG_GDRST)&1 && tS-t0<1.0)
+    Yield;
+  IgWake;
+  IgWr(IG_GFX_MODE,1<<29|1<<27|1<<11);
+  IgRingInit(&ig.bcs,IG_BCS_BASE);
+  IgRingInit(&igc.rcs,IG_RCS_BASE);
+  "GPU reset.
+";
+}
+
+//***** GPGPU walks *****
+//A submission sets up the pipeline (IgCsBegin), runs one or more walks
+//(IgWalk: a kernel on a grid of thread groups of one SIMD8 thread, eight
+//parameter dwords in r1 from the CURBE) and waits for them (IgCsEnd).
+//Kernels use stateless messages (binding table index 255): absolute GPU
+//addresses, no surfaces.
+
+#define EU_SEL		2
+#define EUC_GE		4	//Conditional modifiers: sel.ge is max, sel.l min
+#define EUC_L		5
+
+#define DC_OW_READ	0	//Aligned OWord block read, offset in OWords
+#define DC_OW_WRITE	8
+
+#define MEDIA_CURBE_LOAD	0x70010002
+#define MI_STORE_REG_MEM	(0x24<<23|1<<22|1)
+#define PC_IC_INVAL		(1<<11)
+#define PC_STATE_INVAL		(1<<2)
+#define PC_CONST_INVAL		(1<<3)
+#define IG_RCS_TIMESTAMP	0x2358	//Counts at 12.5 MHz: 80 ns ticks
+
+#define IG_VFE_THREADS	128	//Threads in flight (112-160 were best)
+
+U32 *EuIns(I64 op,I64 esize,Bool nomask=TRUE)
+{
+  U32 *q=EuNew(op,esize);
+  if (!nomask)
+    EuBits(q,9,9,0);
+  return q;
+}
+
+U0 EuRRI(I64 op,I64 esize,I64 d,I64 dsub,I64 s,I64 ssub,Bool scalar_src,
+	I64 imm,I64 imm_type=EUT_UD,I64 type=EUT_UD,I64 cmod=0)
+{//op dst, src0, immediate.  Subregisters are element numbers (dwords).
+  U32 *q=EuIns(op,esize);
+  EuDst(q,EUF_GRF,type,d,dsub*4);
+  if (scalar_src)
+    EuSrc0(q,EUF_GRF,type,s,ssub*4,0,1,0);
+  else
+    EuSrc0(q,EUF_GRF,type,s,ssub*4,8,8,1);
+  if (imm_type==EUT_UW || imm_type==3)
+    imm=imm&0xFFFF|(imm&0xFFFF)<<16;
+  EuSrc1Imm(q,imm_type,imm);
+  EuBits(q,27,24,cmod);
+}
+
+U0 EuRRR(I64 op,I64 esize,I64 d,I64 dsub,I64 s0,I64 s0sub,Bool s0_scalar,
+	I64 s1,I64 s1sub,Bool s1_scalar,I64 type=EUT_UD,I64 s1_type=-1,
+	I64 cmod=0)
+{//op dst, src0, src1 (registers).
+  U32 *q=EuIns(op,esize);
+  if (s1_type<0) s1_type=type;
+  EuDst(q,EUF_GRF,type,d,dsub*4);
+  if (s0_scalar)
+    EuSrc0(q,EUF_GRF,type,s0,s0sub*4,0,1,0);
+  else
+    EuSrc0(q,EUF_GRF,type,s0,s0sub*4,8,8,1);
+  if (s1_type==EUT_UW || s1_type==EUT_W)
+    s1sub*=2;
+  else
+    s1sub*=4;
+  if (s1_scalar)
+    EuSrc1(q,EUF_GRF,s1_type,s1,s1sub,0,1,0);
+  else
+    EuSrc1(q,EUF_GRF,s1_type,s1,s1sub,8,8,1);
+  EuBits(q,27,24,cmod);
+}
+
+U0 EuMovImm(I64 esize,I64 d,I64 imm,I64 imm_type=EUT_UD)
+{//mov dst, immediate (the immediate is in src1's place, src0's file is IMM)
+  U32 *q=EuIns(EU_MOV,esize);
+  EuDst(q,EUF_GRF,EUT_UD,d,0);
+  EuBits(q,38,37,EUF_IMM);
+  EuBits(q,41,39,imm_type);
+  q[3]=imm;
+}
+
+U0 EuSendR(I64 sfid,I64 dst,I64 payload,I64 desc,I64 esize=8)
+{//send(esize) dst (or null when dst<0), payload, desc.  OWord block writes
+//of 4 or 8 OWords need esize 16: with 8 channels the data port writes
+//only every other register.
+  U32 *q=EuIns(EU_SEND,esize);
+  EuBits(q,27,24,sfid);
+  if (dst<0)
+    EuDst(q,EUF_ARF,EUT_UW,0,0);
+  else
+    EuDst(q,EUF_GRF,EUT_UD,dst,0);
+  EuSrc0(q,EUF_GRF,EUT_UD,payload,0,8,8,1);
+  EuSrc1Imm(q,EUT_UD,desc);
+}
+
+U0 EuEot()
+{//End the thread: send r0 to the thread spawner.
+  U32 *q=EuIns(EU_MOV,8);
+  EuDst(q,EUF_GRF,EUT_UD,127,0);
+  EuSrc0(q,EUF_GRF,EUT_UD,0,0,8,8,1);
+  EuSend(SFID_TS,127,1<<25|0x10,TRUE);
+  EuNew(EU_NOP,1);
+  EuNew(EU_NOP,1);
+}
+
+U0 EuHdrFrom0(I64 h)
+{//A stateless message header: zero, with element 5 holding r0.5's low bits
+//(the thread's ID; the high bits are its scratch pointer, which the data
+//port would add to the address).  A header copied whole from r0 carries
+//the group Y in element 6, and reads then hang the GPU when Y>0.
+  U32 *q;
+  EuMovImm(8,h,0);
+  q=EuNew(EU_AND,1);
+  EuDst(q,EUF_GRF,EUT_UD,h,20);
+  EuSrc0(q,EUF_GRF,EUT_UD,0,20,0,1,0);
+  EuSrc1Imm(q,EUT_UD,0x3FF);
+}
+
+class CIgKern
+{
+  U32	*code;
+  I64	gpu,n;
+};
+
+U0 IgKernSave(CIgKern *k)
+{//Copy the kernel just encoded (igc.kern) to k's own GPU memory.
+  if (!k->code) {
+    k->code=IgDma(0x8000);
+    k->gpu=IgMapPages(k->code,0x8000);
+  }
+  MemCpy(k->code,igc.kern,MinI64(igc.kern_n*16,0x8000));
+  k->n=igc.kern_n;
+}
+
+U0 IgCsBegin(CIgRing *r)
+{//Pipeline setup for GPGPU walks.
+  IgPc(r,PC_CS_STALL|PC_DC_FLUSH|PC_TLB_INVAL|PC_IC_INVAL);
+  IgPc(r,PC_CS_STALL|PC_RT_FLUSH|PC_TEX_INVAL);
+  IgEmit(r,PIPELINE_SELECT_GPGPU);
+  IgEmit(r,STATE_BASE_ADDRESS);		//All bases 0: GPU addresses are absolute
+  IgEmit(r,1);
+  IgEmit(r,1);
+  IgEmit(r,1);
+  IgEmit(r,1);
+  IgEmit(r,1);
+  IgEmit(r,1);
+  IgEmit(r,0xFFFFF001);
+  IgEmit(r,1);
+  IgEmit(r,1);
+//The GPU caches interface descriptors, binding tables and surface states
+  //(IgWalk still has to use new addresses for descriptors).
+  IgPc(r,PC_CS_STALL|PC_STATE_INVAL|PC_CONST_INVAL);
+  IgEmit(r,MEDIA_VFE_STATE);
+  IgEmit(r,0);				//No scratch
+  IgEmit(r,(IG_VFE_THREADS-1)<<16|0xC4);	//GPGPU mode, bypass gateway
+  IgEmit(r,0);
+  IgEmit(r,2);				//CURBE allocation
+  IgEmit(r,0);
+  IgEmit(r,0);
+  IgEmit(r,0);
+}
+
+Bool IgCsEnd(CIgRing *r)
+{//Write a sequence number after the walks and wait for it.
+  I64 seq=++ig.seq;
+//Flush and invalidate everything, or the next submission's kernels can
+  //hang reading what these wrote.
+  IgPc(r,PC_CS_STALL|PC_DC_FLUSH|PC_RT_FLUSH|PC_TEX_INVAL|PC_STATE_INVAL|
+	PC_CONST_INVAL|PC_IC_INVAL|PC_TLB_INVAL|1<<4);
+  IgEmit(r,MI_STORE_DATA_IMM);
+  IgEmit(r,0);
+  IgEmit(r,ig.hws_gpu+4);
+  IgEmit(r,seq);
+  IgRingAdvance(r);
+  return IgSeqWaitAt(1,seq);
+}
+
+U0 IgTs(CIgRing *r,I64 slot)
+{//Store the render engine's timestamp in status page slot.
+  IgEmit(r,MI_STORE_REG_MEM);
+  IgEmit(r,IG_RCS_TIMESTAMP);
+  IgEmit(r,ig.hws_gpu+slot*4);
+}
+
+#define IG_ARENA_SIZE	0x100000
+#define IG_TS_SLOT	0x40	//Status page slots for IgBlurProf's timestamps
+
+U8 *ig_arena=NULL;	//Interface descriptors and CURBE data, 128 bytes a walk
+I64 ig_arena_gpu=0,ig_arena_next=0,
+    ig_walks=0;		//Walks in the submission being built
+Bool ig_ts=FALSE;	//Timestamp every walk
+
+Bool IgWalk(CIgRing *r,CIgKern *k,U32 *par8,I64 gx,I64 gy)
+{//Emit a walk of k on gx*gy thread groups with par8 in r1, then a flush:
+//the next walk can read what this one wrote.
+  I64 n;
+  U32 *idd,*cb;
+  if (!ig_arena) {
+    ig_arena=IgDma(IG_ARENA_SIZE);
+    if (!ig_arena)
+      return FALSE;
+    ig_arena_gpu=IgMapPages(ig_arena,IG_ARENA_SIZE);
+    ig_arena_next=0;
+  }
+//The GPU caches descriptors by address, so every walk gets new ones.  The
+  //arena wraps after 8192 walks, long after they left the cache.
+  if (ig_arena_next>=IG_ARENA_SIZE)
+    ig_arena_next=0;
+  n=ig_arena_next;
+  ig_arena_next+=128;
+  idd=ig_arena+n;
+  cb=ig_arena+n+64;
+  MemSet(idd,0,32);
+  idd[0]=k->gpu;
+  idd[4]=1<<16;				//1 register of CURBE data
+  MemCpy(cb,par8,32);
+  if (ig_ts)
+    IgTs(r,IG_TS_SLOT+ig_walks);
+  ig_walks++;
+  IgEmit(r,MEDIA_CURBE_LOAD);
+  IgEmit(r,0);
+  IgEmit(r,32);
+  IgEmit(r,ig_arena_gpu+n+64);
+  IgEmit(r,MEDIA_IDD_LOAD);
+  IgEmit(r,0);
+  IgEmit(r,32);
+  IgEmit(r,ig_arena_gpu+n);
+  IgEmit(r,GPGPU_WALKER);
+  IgEmit(r,0);				//Interface descriptor 0
+  IgEmit(r,0);				//SIMD8, 1 thread per group
+  IgEmit(r,0);
+  IgEmit(r,gx);
+  IgEmit(r,0);
+  IgEmit(r,gy);
+  IgEmit(r,0);
+  IgEmit(r,1);
+  IgEmit(r,0xFF);			//Right execution mask
+  IgEmit(r,0xFFFFFFFF);			//Bottom execution mask
+  IgEmit(r,MEDIA_STATE_FLUSH);
+  IgEmit(r,0);
+  IgPc(r,PC_CS_STALL|PC_DC_FLUSH);
+  return TRUE;
+}
+
+//***** GPU clock *****
+//The firmware leaves turbo asking for 200 MHz, which makes kernels about 5x
+//slower than at the 1200 MHz maximum.  Ask for the maximum while working
+//and the minimum after: the request applies within ~50 us, and an idle GT
+//goes to RC6 anyway.  (RP_CONTROL in plain software mode, 0x80, ignores
+//the requests; i915's normal mode works.)
+
+#define IG_RP_CONTROL	0xA024
+#define IG_RPNSWREQ	0xA008
+#define IG_RPSTAT1	0xA01C
+#define IG_RP_STATE_CAP	0x145998	//RP0 (maximum) bits 7:0, RPn 23:16, 50 MHz
+
+U0 IgClk(Bool fast)
+{
+  I64 cap=IgRd(IG_RP_STATE_CAP);
+  IgWr(IG_RP_CONTROL,0xD92);	//Turbo, normal mode, graphics, enabled
+  if (fast)
+    IgWr(IG_RPNSWREQ,(cap&0xFF)<<24);
+  else
+    IgWr(IG_RPNSWREQ,(cap>>16&0xFF)<<24);
+}
+
+public I64 IgMHz()
+{//The GPU's current clock.
+  return (IgRd(IG_RPSTAT1)>>7&0x7F)*50;
+}
+
+//***** Box blur *****
+//GfxBlur on the GPU.  Every pass is vertical: a thread owns 8 columns and
+//32 rows (IG_VN) and keeps running sums of the 2r+1 rows of its window in a
+//ring of registers, reading IG_VD rows ahead.  One aligned 32-byte read
+//per row, whatever the radius; rows outside the rectangle are clamped (its
+//edges are extended, as GfxBlur does).  The horizontal blur is a vertical
+//blur of the transposed image, so the last vertical pass of each direction
+//writes its result transposed (the second transposes back).  Two buffers,
+//one submission: V, V+transpose, V, V+transpose.
+//Registers: r1 parameters, r2-r4 scalars, r6-r7 sums (R+B, G+A: 21*255
+//fits in 16 bits), r10-r13 read headers, r30-r31 temporaries, r40-r69 ring
+//of rows read, r70-r109 transposed output (8 rows: header and 4 registers
+//each), r100-r107 write payloads (not transposing), r110-r117 packed rows.
+//
+//803x601, radius 10, two passes: 2.1 ms, GfxBlur 17.3 ms; channels differ
+//by at most 1 (rounding: GfxBlur blurs rows first).  Alpha is blurred too.
+
+#define IG_VN		32	//Output rows per thread
+#define IG_VD		8	//Rows read ahead
+#define IG_BLUR_R_MAX	10	//2r+1+IG_VD ring registers must fit in 30
+
+CIgKern ig_kv,ig_kvt;	//Vertical pass, and writing transposed
+MemSet(&ig_kv,0,sizeof(CIgKern)); //JIT globals are not zeroed
+MemSet(&ig_kvt,0,sizeof(CIgKern));
+I64 ig_kern_r=-1,eu_rd_n=0;
+
+U0 EuSplitAdd(I64 rn,Bool sub)
+{//r6 +/-= rn & 0xFF00FF; r7 +/-= rn>>8 & 0xFF00FF
+  U32 *q;
+  EuRRI(EU_AND,8,30,0,rn,0,FALSE,0x00FF00FF);
+  q=EuIns(EU_ADD,8);
+  EuDst(q,EUF_GRF,EUT_D,6,0);
+  EuSrc0(q,EUF_GRF,EUT_D,6,0,8,8,1);
+  EuSrc1(q,EUF_GRF,EUT_D,30,0,8,8,1);
+  if (sub) EuBits(q,110,110,1);		//Negate src1
+  EuRRI(EU_SHR,8,31,0,rn,0,FALSE,8);
+  EuRRI(EU_AND,8,31,0,31,0,FALSE,0x00FF00FF);
+  q=EuIns(EU_ADD,8);
+  EuDst(q,EUF_GRF,EUT_D,7,0);
+  EuSrc0(q,EUF_GRF,EUT_D,7,0,8,8,1);
+  EuSrc1(q,EUF_GRF,EUT_D,31,0,8,8,1);
+  if (sub) EuBits(q,110,110,1);
+}
+
+U0 EuPackTo(I64 dst)
+{//dst = r6/r7 sums scaled by r1.3 (16-bit) and packed into BGRA.
+  I64 i,sum,hi,sh;
+  EuMovImm(8,dst,0);
+  for (i=0;i<4;i++) {
+    switch (i) {
+      case 0: sum=6; hi=TRUE;  sh=16; break;	//R
+      case 1: sum=6; hi=FALSE; sh=0;  break;	//B
+      case 2: sum=7; hi=FALSE; sh=8;  break;	//G
+      case 3: sum=7; hi=TRUE;  sh=24; break;	//A
+    }
+    if (hi)
+      EuRRI(EU_SHR,8,30,0,sum,0,FALSE,16);
+    else
+      EuRRI(EU_AND,8,30,0,sum,0,FALSE,0xFFFF);
+    EuRRR(EU_MUL,8,30,0,30,0,FALSE,1,6,TRUE,EUT_UD,EUT_UW);
+    EuRRI(EU_SHR,8,30,0,30,0,FALSE,16);
+    if (sh)
+      EuRRI(EU_SHL,8,30,0,30,0,FALSE,sh);
+    EuRRR(EU_OR,8,dst,0,dst,0,FALSE,30,0,FALSE);
+  }
+}
+
+U0 EuReadRow(I64 slot)
+{//Read 8 pixels of row r3.0, clamped to 0..r1.4, into r40+slot; r3.0++.
+//Row address: r2.2 (source + this thread's columns) + row*r1.2.
+  I64 hd=10+eu_rd_n&3;
+  eu_rd_n++;
+  EuRRI(EU_SEL,1,3,4,3,0,TRUE,0,EUT_D,EUT_D,EUC_GE);
+  EuRRR(EU_SEL,1,3,4,3,4,TRUE,1,4,TRUE,EUT_D,EUT_D,EUC_L);
+  EuRRR(EU_MUL,1,3,5,3,4,TRUE,1,4,TRUE,EUT_UD,EUT_UW);
+  EuRRR(EU_ADD,1,3,5,3,5,TRUE,2,2,TRUE);
+  EuHdrFrom0(hd);
+  EuRRI(EU_SHR,1,hd,2,3,5,TRUE,4);
+  EuSendR(SFID_DC,40+slot,hd,DpDesc(1,1,TRUE,DC_OW_READ,2,255));
+  EuRRI(EU_ADD,1,3,0,3,0,TRUE,1,EUT_D,EUT_D);
+}
+
+U0 EuTBlock(I64 b)
+{//Rows 8b..8b+7 (packed in r110-r117) into segment b of the 8 transposed
+//rows: transposed row c, segment b is r71+5c+b.  Each mov takes one
+//column element from two rows.
+  I64 c,j;
+  U32 *q;
+  for (c=0;c<8;c++)
+    for (j=0;j<4;j++) {
+      q=EuIns(EU_MOV,2);
+      EuDst(q,EUF_GRF,EUT_UD,71+c*5+b,j*8);
+      EuSrc0(q,EUF_GRF,EUT_UD,110+2*j,c*4,8,1,0);
+    }
+}
+
+U0 EuBlurV(I64 r,Bool tout)
+{//The vertical pass.  r1.0 source, r1.1 destination, r1.2 stride in bytes
+//(<64K), r1.3 65536/(2r+1), r1.4 last row h-1.  tout: write transposed
+//instead, to r1.5 with stride r1.6 (<64K).
+  I64 ring=2*r+1+IG_VD,t,j,wp,c;
+  igc.kern_n=0;
+  eu_rd_n=0;
+  EuRRI(EU_SHL,1,2,0,0,1,TRUE,5);			//r2.0: x*32 bytes
+  EuRRR(EU_ADD,1,2,2,2,0,TRUE,1,0,TRUE);		//r2.2: source columns
+  EuRRI(EU_SHL,1,3,0,0,6,TRUE,5);			//r3.0: first row y*32
+  EuRRR(EU_MUL,1,3,1,3,0,TRUE,1,4,TRUE,EUT_UD,EUT_UW);
+  EuRRR(EU_ADD,1,3,1,3,1,TRUE,2,0,TRUE);
+  EuRRR(EU_ADD,1,3,1,3,1,TRUE,1,1,TRUE);		//r3.1: next row to write
+  if (tout) {//r3.2: transposed block, rows x*8.., columns y*32..
+    EuRRR(EU_MUL,1,4,0,0,1,TRUE,1,12,TRUE,EUT_UD,EUT_UW);
+    EuRRI(EU_SHL,1,4,0,4,0,TRUE,3);
+    EuRRI(EU_SHL,1,4,1,0,6,TRUE,7);
+    EuRRR(EU_ADD,1,4,0,4,0,TRUE,4,1,TRUE);
+    EuRRR(EU_ADD,1,3,2,4,0,TRUE,1,5,TRUE);
+  }
+  EuRRI(EU_ADD,1,3,0,3,0,TRUE,-r,EUT_D,EUT_D);	//r3.0: next row to read
+  for (j=0;j<ring;j++)
+    EuReadRow(j);
+  EuMovImm(8,6,0);
+  EuMovImm(8,7,0);
+  for (j=0;j<=2*r;j++)
+    EuSplitAdd(40+j,FALSE);
+  for (t=0;t<IG_VN;t++) {
+    if (tout) {
+      EuPackTo(110+(t&7));
+      if (t&7==7)
+	EuTBlock(t/8);
+    } else {
+      wp=100+(t&3)*2;		//Rotate the write payloads
+      EuPackTo(wp+1);
+      EuHdrFrom0(wp);
+      EuRRI(EU_SHR,1,wp,2,3,1,TRUE,4);
+      EuSendR(SFID_DC,-1,wp,DpDesc(2,0,TRUE,DC_OW_WRITE,2,255));
+      EuRRR(EU_ADD,1,3,1,3,1,TRUE,1,2,TRUE);
+    }
+    if (t<IG_VN-1) {
+      EuSplitAdd(40+t%ring,TRUE);		//Row t leaves the window
+      if (t+ring<IG_VN+2*r)
+	EuReadRow(t%ring);			//Row t+ring into its slot
+      EuSplitAdd(40+(t+2*r+1)%ring,FALSE);	//Row t+2r+1 enters
+    }
+  }
+  if (tout) {
+    for (c=0;c<8;c++) {
+      EuHdrFrom0(70+c*5);
+      EuRRI(EU_SHR,1,70+c*5,2,3,2,TRUE,4);
+      EuRRR(EU_ADD,1,3,2,3,2,TRUE,1,6,TRUE);	//+ transposed stride
+    }
+    for (c=0;c<8;c++)	//8 OWords: 32 pixels
+      EuSendR(SFID_DC,-1,70+c*5,DpDesc(5,0,TRUE,DC_OW_WRITE,4,255),16);
+  }
+  EuEot;
+}
+
+Bool IgBlurKerns(I64 r)
+{
+  if (ig_kern_r==r && ig_kv.code && ig_kvt.code)
+    return TRUE;
+  if (r>IG_BLUR_R_MAX)
+    return FALSE;
+  EuBlurV(r,FALSE);
+  if (igc.kern_n*16>0x8000)
+    return FALSE;
+  IgKernSave(&ig_kv);
+  EuBlurV(r,TRUE);
+  if (igc.kern_n*16>0x8000)
+    return FALSE;
+  IgKernSave(&ig_kvt);
+  ig_kern_r=r;
+  return TRUE;
+}
+
+U32 *ig_bb[2]={NULL,NULL};	//The two buffers
+I64 ig_bb_gpu[2],ig_bb_size=0;
+
+Bool IgBlurBufs(I64 size)
+{//Buffers of at least size bytes.
+  I64 i;
+  if (ig_bb_size>=size)
+    return TRUE;
+  size=(size+0xFFFFF)&~0xFFFFF;	//Grow by whole MiB: GGTT space isn't freed
+  for (i=0;i<2;i++) {
+    Free(ig_bb[i]);
+    ig_bb[i]=IgDma(size);
+    if (!ig_bb[i]) {
+      ig_bb_size=0;
+      return FALSE;
+    }
+    ig_bb_gpu[i]=IgGpuAddr(ig_bb[i],size);
+    if (ig_bb_gpu[i]<0) {
+      ig_bb_size=0;
+      return FALSE;
+    }
+  }
+  ig_bb_size=size;
+  return TRUE;
+}
+
+U0 IgV(CIgRing *rg,Bool tout,I64 from,I64 to,I64 cols,I64 h,I64 r,
+	I64 tcols=0)
+{//Emit a vertical pass on buffer from -> to: cols (multiple of 8) wide,
+//rows 0..h-1.  tout: to is the transpose, tcols wide.
+  U32 p8[8];
+  MemSet(p8,0,32);
+  p8[0]=ig_bb_gpu[from];
+  p8[1]=ig_bb_gpu[to];
+  p8[2]=cols*4;
+  p8[3]=65536/(2*r+1);
+  p8[4]=h-1;
+  p8[5]=ig_bb_gpu[to];
+  p8[6]=tcols*4;
+  if (tout)
+    IgWalk(rg,&ig_kvt,p8,cols/8,(h+IG_VN-1)/IG_VN);
+  else
+    IgWalk(rg,&ig_kv,p8,cols/8,(h+IG_VN-1)/IG_VN);
+}
+
+public Bool IgBlur(CGfxSurf *s,I64 x,I64 y,I64 w,I64 h,I64 r,I64 passes=2)
+{//Like $LK,"GfxBlur",A="MN:GfxBlur"$() (box blur, edges extended), on the GPU, alpha
+//blurred too. FALSE: it couldn't (r>10, too wide, or the GPU failed).
+  I64 w32,h32,i,j,cur=0;
+  U32 *p;
+  CIgRing *rg=&igc.rcs;
+  if (!GfxClipR(s,&x,&y,&w,&h) || r<=0 || passes<=0)
+    return TRUE;
+  if (passes>8 || !igc.state && !IgCsUp || !IgBlurKerns(r))
+    return FALSE;
+  w32=(w+31)&~31;	//A thread covers 32 rows, so a transposed buffer's
+  h32=(h+31)&~31;	//width is a multiple of 32
+  if (w32*4>0xFFFF || h32*4>0xFFFF || !IgBlurBufs(w32*h32*4))
+    return FALSE;
+  p=ig_bb[0];
+  for (j=0;j<h;j++)
+    MemCpy(p+j*w32,s->px+(y+j)*s->stride+x,w*4);
+  if (!IgRingBegin(rg,64+2*passes*32))
+    return FALSE;
+  ig_walks=0;
+  IgCsBegin(rg);
+  for (i=0;i<passes-1;i++) {//Vertical
+    IgV(rg,FALSE,cur,1-cur,w32,h,r);
+    cur=1-cur;
+  }
+  IgV(rg,TRUE,cur,1-cur,w32,h,r,h32);	//Columns become rows
+  cur=1-cur;
+  for (i=0;i<passes-1;i++) {//Horizontal, as vertical on the transpose
+    IgV(rg,FALSE,cur,1-cur,h32,w,r);
+    cur=1-cur;
+  }
+  IgV(rg,TRUE,cur,1-cur,h32,w,r,w32);	//And back
+  cur=1-cur;
+  if (ig_ts)
+    IgTs(rg,IG_TS_SLOT+ig_walks);
+  if (!IgCsEnd(rg))
+    return FALSE;
+  p=ig_bb[cur];
+  for (j=0;j<h;j++)
+    MemCpy(s->px+(y+j)*s->stride+x,p+j*w32,w*4);
+  return TRUE;
+}
+
+I64 IgBlurDiff(CGfxSurf *a,CGfxSurf *b,I64 x,I64 y,I64 w,I64 h,
+	I64 *_bad=NULL)
+{//The largest difference of an R, G or B channel in the rectangle.
+  I64 i,j,k,d,big=0,bad=0;
+  U32 ca,cb;
+  for (j=y;j<y+h;j++)
+    for (i=x;i<x+w;i++) {
+      ca=a->px[j*a->stride+i];
+      cb=b->px[j*b->stride+i];
+      if ((ca^cb)&0xFFFFFF) {
+	bad++;
+	for (k=0;k<24;k+=8) {
+	  d=AbsI64((ca>>k&0xFF)-(cb>>k&0xFF));
+	  if (d>big) big=d;
+	}
+      }
+    }
+  if (_bad) *_bad=bad;
+  return big;
+}
+
+public U0 IgBlurTest(I64 x=100,I64 y=100,I64 w=803,I64 h=601,I64 r=10)
+{//Blur part of the screen with GfxBlur and IgBlur; compare.
+  CGfxSurf *a=GfxSurfNew(gfx.w,gfx.h),*b=GfxSurfNew(gfx.w,gfx.h);
+  I64 bad,big;
+  F64 t0,tc,tg;
+  Bool ok;
+  GfxBlit(a,0,0,gfx.scrn);
+  GfxBlit(b,0,0,gfx.scrn);
+  t0=tS;
+  GfxBlur(a,x,y,w,h,r,2);
+  tc=tS-t0;
+  IgClk(TRUE);
+  t0=tS;
+  ok=IgBlur(b,x,y,w,h,r,2);
+  tg=tS-t0;
+  IgClk(FALSE);
+  big=IgBlurDiff(a,b,x,y,w,h,&bad);
+  "%dx%d r%d: GPU %d, CPU %d us, GPU %d us, %d pixels differ (max %d)\n",
+	w,h,r,ok,ToI64(tc*1e6),ToI64(tg*1e6),bad,big;
+  GfxSurfDel(a);
+  GfxSurfDel(b);
+}
+
+public U0 IgBlurProf(I64 w=803,I64 h=601,I64 r=10)
+{//GPU time of each walk of one blur, and the CPU's total.
+  CGfxSurf *a=GfxSurfNew(gfx.w,gfx.h);
+  I64 i;
+  F64 t0;
+  Bool ok;
+  GfxBlit(a,0,0,gfx.scrn);
+  IgClk(TRUE);
+  ig_ts=TRUE;
+  t0=tS;
+  ok=IgBlur(a,0,0,w,h,r,2);
+  t0=tS-t0;
+  ig_ts=FALSE;
+  IgClk(FALSE);
+  "%d: total %d us; walks:",ok,ToI64(t0*1e6);
+  for (i=0;i<ig_walks;i++)
+    " %d",(ig.hws[IG_TS_SLOT+1+i]-ig.hws[IG_TS_SLOT+i])*80/1000;
+  " us\n";
+  GfxSurfDel(a);
+}
+
+//***** Glass: the window compositor's blur *****
+//IgGlassOn points $LK,"fp_gfx_blur_rgb",A="MN:fp_gfx_blur_rgb"$ at IgGlassBlur, after checking IgBlur
+//against GfxBlur.  Small rectangles stay on the CPU, which is faster
+//below about 64x64 (a submission costs ~120 us).  If the GPU fails, the
+//hook turns itself off and the CPU blurs from then on.
+
+#define IG_GLASS_MIN	8192	//Pixels
+
+I64 ig_glass_n=0,ig_glass_fail=0;
+
+Bool IgGlassBlur(CGfxSurf *s,I64 x,I64 y,I64 w,I64 h,I64 r,I64 passes)
+{
+  Bool res;
+  if (w*h<IG_GLASS_MIN || r>IG_BLUR_R_MAX)
+    return FALSE;
+  IgClk(TRUE);
+  res=IgBlur(s,x,y,w,h,r,passes);
+  IgClk(FALSE);
+  if (res)
+    ig_glass_n++;
+  else if (++ig_glass_fail>=3) {
+    fp_gfx_blur_rgb=NULL;
+    IgRcsReset;
+  }
+  return res;
+}
+
+public Bool IgGlassOn(Bool show=TRUE)
+{//Start the GPU, check its blur, and let the compositor use it.
+  CGfxSurf *a,*b;
+  I64 i,j,big=-1,bad;
+  U32 c;
+  if (!IgCsUp) {
+    if (show) "GPU: the render engine didn't start.\n";
+    return FALSE;
+  }
+  a=GfxSurfNew(160,120);
+  b=GfxSurfNew(160,120);
+  for (j=0;j<120;j++)//Gradients and edges
+    for (i=0;i<160;i++) {
+      c=i*3&0xFF|(j*5&0xFF)<<8|((i^j)&0xF0)<<16;
+      a->px[j*a->stride+i]=c;
+      b->px[j*b->stride+i]=c;
+    }
+  GfxBlur(a,0,0,160,120,10,2);
+  IgClk(TRUE);
+  if (IgBlur(b,0,0,160,120,10,2))
+    big=IgBlurDiff(a,b,0,0,160,120,&bad);
+  IgClk(FALSE);
+  GfxSurfDel(a);
+  GfxSurfDel(b);
+  if (!(0<=big<=2)) {	//Rounding differs by 1 now and then; bugs don't
+    if (show) "GPU: the blur test failed (%d).\n",big;
+    IgRcsReset;
+    return FALSE;
+  }
+  ig_glass_fail=0;
+  fp_gfx_blur_rgb=&IgGlassBlur;
+  if (show) "GPU: glass blur on the GPU.\n";
+  return TRUE;
+}
+
+public U0 IgGlassOff()
+{//Blur glass on the CPU again.
+  fp_gfx_blur_rgb=NULL;
+}
+
+public U0 IgGlassRep()
+{
+  if (fp_gfx_blur_rgb)
+    "Glass blur on the GPU: ";
+  else
+    "Glass blur on the CPU: ";
+  "%d blurs on the GPU, %d failures; GPU clock %d MHz\n",ig_glass_n,
+	ig_glass_fail,IgMHz;
+}
+
+//***** Notes (2026-12-01) *****
+//Works on the MacBook: blitter ring (fills, copies to the X-tiled
+//framebuffer), render ring, GPGPU walker, hand-encoded EU kernels,
+//stateless OWord block reads and writes, CURBE constants, and IgBlur, which
+//the compositor uses for glass.
+//Traps found:
+//- The GPU caches interface descriptors by address; no PIPE_CONTROL bit
+//  refreshes them.  Use a new address for every walk (IgWalk's arena).
+//  Patching a kernel's immediates in place has the same problem: pass
+//  parameters in the CURBE instead.
+//- Stateless message headers must be zero except element 5 (r0.5's low 10
+//  bits) and the offset: a header copied from r0 carries the group Y and
+//  reads hang when it isn't 0.
+//- OWord block writes of 4 or 8 OWords need a SIMD16 send; SIMD8 writes
+//  only every other register.
+//- A SIMD8 dword source may cross a GRF boundary only exactly halfway.
+//- Flush and invalidate all caches at the end of each submission
+//  (IgCsEnd), or a kernel reading what the previous one wrote hangs.
+//- The firmware's turbo setting runs the GPU at 200 MHz, 5x slower: see
+//  IgClk.  Kernels looked instruction-bound (~100 ns an instruction) until
+//  the clock was fixed.
+//- After a hang, reset the whole GT (IgRcsReset): a render-only reset left
+//  the render engine unable to write memory.
+//- Cache bits: eLLC+LLC in the GGTT entries is ~10% faster than LLC only;
+//  L3-cacheable MOCS for stateless accesses was slower.
+//- A vertical pass costs about twice as much per pixel on an 808-wide
+//  buffer as on a 608-wide one of the same size.  Cause unknown.
+//- Binding-table surfaces (media block read/write, buffer surfaces) don't
+//  work yet; stateless DWORD scattered writes don't either.
+//- Never let the GPU see a NULL or low-memory mapping; the CPU must not
+//  read stolen memory directly.
+//- TerryC doesn't evaluate call arguments left to right: never read a GPU
+//  result in the same statement that runs the job.

@@ -131,9 +131,9 @@ I64 Bcd2Bin(U64 b)
 }
 
 #ifdef ARCH_ARM64
-#include "/Drivers/Arm64/RtcPL031"
+#include "/System/Drivers/Arm64/RtcPL031"
 #else
-#include "/Drivers/Timer/RtcCmos"
+#include "/System/Drivers/Timer/RtcCmos"
 #endif
 
 CDate Now()

@@ -8,7 +8,7 @@ U0 InstallDrv(U8 drv_let)
 
   st=MStrPrint("%C:/Home/DoDistro.TC.Z",drv_let);
   if (!FileFind(st))
-    Copy("::/Misc/DoDistro.TC.Z",st);
+    Copy("::/Home/Misc/DoDistro.TC.Z",st);
   Free(st);
 
   st=MStrPrint("%C:/Home/MakeHome.TC.Z",drv_let);

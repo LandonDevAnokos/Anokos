@@ -29,6 +29,11 @@
 #define WNDF_SHADOW	0x0080	//Draw a drop shadow
 #define WNDF_CLOSE_MSG	0x0100	//Close sends WND_MSG_CLOSE (else the task is killed)
 #define WNDF_NOLIST	0x0200	//Not in the window list or the panel
+#define WNDF_GLASS	0x0400	//Drawn with its alpha channel over a blur of what is
+				//below (the decorations, or all of it without DECOR)
+#define WNDF_RESIZE	0x0800	//Can be resized and maximized (the owner handles
+				//WND_MSG_SIZE with $LK,"WndResize",A="MN:WndResize"$())
+#define WNDF_MAXED	0x1000	//Maximized
 
 #define WND_DFT_FLAGS	(WNDF_DECOR|WNDF_SHADOW|WNDF_MOUSE)
 
@@ -38,12 +43,14 @@
 #define WND_MSG_WHEEL	15	//arg1: wheel steps
 #define WND_MSG_CLOSE	16	//Close button, Alt+F4, or a click outside a popup
 #define WND_MSG_CMD	17	//arg1: WND_CMD_*
+#define WND_MSG_SIZE	18	//Resize the client area to x,y: call WndResize()
 
 #define WND_CMD_MENU	1	//Windows key or Ctrl+Esc: open the main menu
 #define WND_CMD_CONTEXT	2	//Menu key or Shift+F10: context menu
 #define WND_CMD_TERM	3	//Ctrl+Alt+T: new terminal
+#define WND_CMD_TASKS	4	//Ctrl+Shift+Esc: the task manager
 
-#define WND_MSG_MASK	(1<<MSG_KEY_DOWN|1<<MSG_MS_MOVE|1<<MSG_MS_L_DOWN|1<<MSG_MS_L_UP|1<<MSG_MS_L_D_DOWN|1<<MSG_MS_R_DOWN|1<<MSG_MS_R_UP|1<<WND_MSG_M_DOWN|1<<WND_MSG_M_UP|1<<WND_MSG_WHEEL|1<<WND_MSG_CLOSE|1<<WND_MSG_CMD)
+#define WND_MSG_MASK	(1<<MSG_KEY_DOWN|1<<MSG_MS_MOVE|1<<MSG_MS_L_DOWN|1<<MSG_MS_L_UP|1<<MSG_MS_L_D_DOWN|1<<MSG_MS_R_DOWN|1<<MSG_MS_R_UP|1<<WND_MSG_M_DOWN|1<<WND_MSG_M_UP|1<<WND_MSG_WHEEL|1<<WND_MSG_CLOSE|1<<WND_MSG_CMD|1<<WND_MSG_SIZE)
 
 //Parts of a window, from $LK,"WndPart",A="MN:WndPart"$().
 #define WHP_NONE	0
@@ -52,6 +59,13 @@
 #define WHP_CLOSE	3
 #define WHP_MIN		4
 #define WHP_BORDER	5
+#define WHP_MAX		6	//Maximize or restore
+
+//Edges for resizing, from $LK,"WndEdges",A="MN:WndEdges"$().
+#define WNDE_LEFT	1
+#define WNDE_RIGHT	2
+#define WNDE_TOP	4
+#define WNDE_BOTTOM	8
 
 public class CWnd
 {
@@ -67,6 +81,16 @@ public class CWnd
   U8	*data;		//For the owner
   U0	(*on_destroy)(CWnd *w); //Runs when the window goes away
   U8	title[WND_TITLE_LEN];
+  CGfxSurf *icon;	//Small icon for title bars and task lists, or NULL
+  I64	ext_top,	//Extra glass below the title bar, drawn by the owner
+	rest_x,rest_y,rest_w,rest_h, //Size and place to restore from maximized
+	pend_x,pend_y,	//Where WndResize() puts it (with size_pend)
+	min_w,min_h;	//Smallest client area
+  U0	(*ext_draw)(CWnd *w); //Draws the controls in the ext_top glass; a
+				//theme's decorations call it after drawing the glass
+  CGfxSurf *old_surf;	//The surface before the last resize, freed later
+  U32	bg;		//Client background
+  Bool	size_pend;	//A WND_MSG_SIZE was sent and not handled yet
 };
 
 public class CWndEvt
@@ -93,6 +117,25 @@ public class CWndGlbls
 	*root;		//The desktop: gets WND_MSG_CMD
   CTask	*srv_task;
   U0	(*tick)();	//Called by the server every frame
+//Theme hooks: a desktop environment can draw its own decorations and say
+//where their parts are (screen coordinates in, WHP_* out).
+  U0	(*decor)(CWnd *w);
+  I64	(*part)(CWnd *w,I64 x,I64 y);
+  I64	blur,		//Glass blur radius; 0: no glass
+	glass_pad,	//How far around a region composing reads for glass
+	shadow_a,	//Darkest shadow ring, 0..255
+	grip,		//Border width that resizes
+	work_x0,work_y0,work_x1,work_y1, //Where maximized windows go
+	hot_part,	//Decoration part under the pointer, in hot
+	rs_edges,rs_mx,rs_my,rs_x,rs_y,rs_w,rs_h, //Resize in progress
+	rs_tx,rs_ty,rs_tw,rs_th, //Its target outer rectangle
+	tclick_x,tclick_y,
+	click_key;	//Scan code (sc&0xFF) that works as the left button, or 0
+  F64	tclick_t;
+  CWnd	*hot,		//Window with a decoration part under the pointer
+	*resize,*tclick_wnd;
+  CGfxSurf *scratch,*glass; //Composing buffers for glass
+  Bool	rs_active;
   U32	bg,client_bg,title_a0,title_a1,title_i0,title_i1,
 	border_a,border_i,text_a,text_i,bttn_a,bttn_i;
   Bool	running,was_dbg,ms_pending,
@@ -228,6 +271,10 @@ U0 WndDecor(CWnd *w)
   U32 c0,c1,bc,tc,bb;
   if (!(w->flags&WNDF_DECOR))
     return;
+  if (wnd.decor) {
+    (*wnd.decor)(w);
+    return;
+  }
   if (act) {
     c0=wnd.title_a0; c1=wnd.title_a1; bc=wnd.border_a;
     tc=wnd.text_a; bb=wnd.bttn_a;
@@ -344,16 +391,23 @@ public U0 WndMove(CWnd *w,I64 x,I64 y)
 //***** Create and destroy *****
 
 public CWnd *WndNew(U8 *title,I64 x,I64 y,I64 cw,I64 ch,
-	I64 flags=WND_DFT_FLAGS,U32 bg=0xFFFFFFFF)
+	I64 flags=WND_DFT_FLAGS,U32 bg=0xFFFFFFFF,I64 ext_top=0,
+	CGfxSurf *icon=NULL)
 {//New window with a cw x ch client area, owned by the current task.
 //x,y is the outer top left, or WND_AUTO.  bg 0xFFFFFFFF is the theme's.
+//ext_top: glass between the title bar and the client area that the owner
+//draws in (its mouse events come with negative client y).
   CWnd *w;
-  I64 b=wnd.border,th=wnd.title_h;
+  I64 b=wnd.border,th=wnd.title_h+ext_top;
   if (!wnd.running || wnd.cnt>=WND_MAX)
     return NULL;
-  w=CAlloc(sizeof(CWnd),adam_task);
+  w=CAlloc(sizeof(CWnd),anokos_task);
   w->flags=flags;
+  w->icon=icon;
+  w->min_w=MaxI64(1,wnd.bttn_sz*4);
+  w->min_h=1;
   if (flags&WNDF_DECOR) {
+    w->ext_top=ext_top;
     w->cl_x=b;
     w->cl_y=th;
     w->w=cw+2*b;
@@ -362,10 +416,12 @@ public CWnd *WndNew(U8 *title,I64 x,I64 y,I64 cw,I64 ch,
     w->w=cw;
     w->h=ch;
   }
-  if (x==WND_AUTO || y==WND_AUTO) {
-    x=gfx.w/6+wnd.cascade%8*(th+8);
-    y=gfx.h/10+wnd.cascade%8*(th+8);
+  if (x==WND_AUTO || y==WND_AUTO) {//Cascade, inside the work area
+    x=wnd.work_x0+(wnd.work_x1-wnd.work_x0)/6+wnd.cascade%8*(th+8);
+    y=wnd.work_y0+(wnd.work_y1-wnd.work_y0)/10+wnd.cascade%8*(th+8);
     wnd.cascade++;
+    x=ClampI64(x,wnd.work_x0,MaxI64(wnd.work_x0,wnd.work_x1-w->w));
+    y=ClampI64(y,wnd.work_y0,MaxI64(wnd.work_y0,wnd.work_y1-w->h));
   }
   w->x=ClampI64(x,0,MaxI64(0,gfx.w-w->w));
   w->y=ClampI64(y,0,MaxI64(0,gfx.h-w->h));
@@ -373,6 +429,7 @@ public CWnd *WndNew(U8 *title,I64 x,I64 y,I64 cw,I64 ch,
   GfxSurfView(&w->client,w->surf,w->cl_x,w->cl_y,cw,ch);
   if (bg==0xFFFFFFFF)
     bg=wnd.client_bg;
+  w->bg=bg;
   GfxClear(&w->client,bg);
   w->task=Fs;
   w->task_num=Fs->task_num;
@@ -422,7 +479,11 @@ public U0 WndDel(CWnd *w)
       w1=WndTopFocusable;
     WndFocus(w1);
   }
+  if (wnd.hot==w) wnd.hot=NULL;
+  if (wnd.resize==w) wnd.resize=NULL;
+  if (wnd.tclick_wnd==w) wnd.tclick_wnd=NULL;
   GfxSurfDel(w->surf);
+  GfxSurfDel(w->old_surf);
   Free(w);
   wnd.change_cnt++;
 }
@@ -467,6 +528,8 @@ public CWnd *WndAt(I64 x,I64 y)
 public I64 WndPart(CWnd *w,I64 x,I64 y)
 {//Which part of w screen point x,y is on: WHP_*.
   I64 bx,by,bs=wnd.bttn_sz;
+  if (wnd.part)
+    return (*wnd.part)(w,x,y);
   x-=w->x;
   y-=w->y;
   if (!(0<=x<w->w && 0<=y<w->h))
@@ -489,46 +552,232 @@ public I64 WndPart(CWnd *w,I64 x,I64 y)
 
 U0 WndShadow(CGfxSurf *f,CWnd *w)
 {//Soft shadow: rings fading out, a little lower than the window.
-  I64 i,s=wnd.shadow,d,x,y,ww,hh;
+  I64 i,s=wnd.shadow,d,x,y,ww,hh,a;
   for (i=0;i<s;i++) {
     d=s-i;
     x=w->x-d;
     y=w->y-d+s/2;
     ww=w->w+2*d;
     hh=w->h+2*d;
-    GfxBlend(f,x,y,ww,1,0,(i+1)*48/s);
-    GfxBlend(f,x,y+hh-1,ww,1,0,(i+1)*48/s);
-    GfxBlend(f,x,y+1,1,hh-2,0,(i+1)*48/s);
-    GfxBlend(f,x+ww-1,y+1,1,hh-2,0,(i+1)*48/s);
+    a=(i+1)*wnd.shadow_a/s;
+    GfxBlend(f,x,y,ww,1,0,a);
+    GfxBlend(f,x,y+hh-1,ww,1,0,a);
+    GfxBlend(f,x,y+1,1,hh-2,0,a);
+    GfxBlend(f,x+ww-1,y+1,1,hh-2,0,a);
   }
 }
 
-U0 WndCompose(CGfxSurf *f,CGfxRect *r)
-{//Draw the windows over region r of the frame (f is clipped to r).
+U0 WndGlassPart(CGfxSurf *f,CWnd *w,I64 x0,I64 y0,I64 x1,I64 y1)
+{//Draw part (x0,y0)-(x1,y1) (window coordinates) of a glass window: each
+//pixel's alpha mixes it with a blurred copy of what is below. Alpha 0 is
+//see-through (round corners), 255 opaque.
+  I64 sx0,sy0,sx1,sy1,bx0,by0,bx1,by1,x,y,n,a,pad=2*wnd.blur;
+  U32 *sp,*dp,*bp,c;
+  CGfxSurf *g=wnd.glass;
+  sx0=MaxI64(w->x+x0,f->cx0);
+  sy0=MaxI64(w->y+y0,f->cy0);
+  sx1=MinI64(w->x+x1,f->cx1);
+  sy1=MinI64(w->y+y1,f->cy1);
+  if (sx0>=sx1 || sy0>=sy1)
+    return;
+  n=sx1-sx0;
+  if (g && wnd.blur>0) {
+    bx0=MaxI64(sx0-pad,f->cx0);
+    by0=MaxI64(sy0-pad,f->cy0);
+    bx1=MinI64(sx1+pad,f->cx1);
+    by1=MinI64(sy1+pad,f->cy1);
+    GfxClipAll(g);
+    GfxBlit(g,bx0,by0,f,bx0,by0,bx1-bx0,by1-by0);
+    GfxBlurRGB(g,bx0,by0,bx1-bx0,by1-by0,wnd.blur,2);
+  }
+  for (y=sy0;y<sy1;y++) {
+    sp=w->surf->px+(y-w->y)*w->surf->stride+sx0-w->x;
+    dp=f->px+y*f->stride+sx0;
+    if (g && wnd.blur>0)
+      bp=g->px+y*g->stride+sx0;
+    else
+      bp=dp;
+    for (x=0;x<n;x++) {
+      c=sp[x];
+      a=c>>24;
+      if (a>=255)
+	dp[x]=c&0xFFFFFF;
+      else if (a>0)
+	dp[x]=GfxMix(bp[x],c&0xFFFFFF,a+a>>7);
+    }
+  }
+}
+
+U0 WndGlassBlit(CGfxSurf *f,CWnd *w)
+{
+  I64 cx=w->cl_x,cy=w->cl_y,cw=w->client.w,ch=w->client.h;
+  if (w->flags&WNDF_DECOR) {
+    GfxBlit(f,w->x+cx,w->y+cy,w->surf,cx,cy,cw,ch); //The client is opaque
+    WndGlassPart(f,w,0,0,w->w,cy);
+    WndGlassPart(f,w,0,cy,cx,cy+ch);
+    WndGlassPart(f,w,cx+cw,cy,w->w,cy+ch);
+    WndGlassPart(f,w,0,cy+ch,w->w,w->h);
+  } else
+    WndGlassPart(f,w,0,0,w->w,w->h);
+}
+
+Bool WndOpaqueOver(CWnd *w,CGfxRect *r)
+{//Does w hide all of r?
+  I64 x0=w->x,y0=w->y,x1=w->x+w->w,y1=w->y+w->h;
+  if (w->flags&WNDF_HIDDEN)
+    return FALSE;
+  if (w->flags&WNDF_GLASS) {
+    if (!(w->flags&WNDF_DECOR))
+      return FALSE;
+    x0+=w->cl_x;
+    y0+=w->cl_y;
+    x1=x0+w->client.w;
+    y1=y0+w->client.h;
+  }
+  return x0<=r->x0 && y0<=r->y0 && x1>=r->x1 && y1>=r->y1;
+}
+
+U0 WndComposeTo(CGfxSurf *f,CGfxRect *r)
+{//Draw the windows over region r of f (f is clipped to r).
   I64 i,start=-1;
   CWnd *w;
-  WndLock;
-  for (i=wnd.cnt-1;i>=0;i--) {//Start at the top window that covers r
-    w=wnd.z[i];
-    if (!(w->flags&WNDF_HIDDEN) && w->x<=r->x0 && w->y<=r->y0 &&
-	  w->x+w->w>=r->x1 && w->y+w->h>=r->y1) {
+  for (i=wnd.cnt-1;i>=0;i--) //Start at the top window that hides r
+    if (WndOpaqueOver(wnd.z[i],r)) {
       start=i;
       break;
     }
-  }
   if (start<0)
     GfxFill(f,r->x0,r->y0,r->x1-r->x0,r->y1-r->y0,wnd.bg);
-  else
-    GfxBlit(f,wnd.z[start]->x,wnd.z[start]->y,wnd.z[start]->surf);
+  else {
+    w=wnd.z[start];
+    if (w->flags&WNDF_GLASS)
+      GfxBlit(f,w->x+w->cl_x,w->y+w->cl_y,w->surf,w->cl_x,w->cl_y,
+	    w->client.w,w->client.h);
+    else
+      GfxBlit(f,w->x,w->y,w->surf);
+  }
   for (i=start+1;i<wnd.cnt;i++) {
     w=wnd.z[i];
     if (!(w->flags&WNDF_HIDDEN)) {
       if (w->flags&WNDF_SHADOW)
 	WndShadow(f,w);
-      GfxBlit(f,w->x,w->y,w->surf);
+      if (w->flags&WNDF_GLASS)
+	WndGlassBlit(f,w);
+      else
+	GfxBlit(f,w->x,w->y,w->surf);
     }
   }
+}
+
+U0 WndCompose(CGfxSurf *f,CGfxRect *r)
+{//Draw the windows over region r of the frame (f is clipped to r).
+//With glass, compose a larger region in a scratch frame, so blurs near
+//r's edges read what is really there, and copy r back.
+  CGfxRect e;
+  CGfxSurf *s;
+  WndLock;
+  if (wnd.blur>0) {
+    if (!wnd.scratch) {
+      wnd.scratch=GfxSurfNew(gfx.w,gfx.h);
+      wnd.glass=GfxSurfNew(gfx.w,gfx.h);
+    }
+    s=wnd.scratch;
+    e.x0=MaxI64(r->x0-wnd.glass_pad,0);
+    e.y0=MaxI64(r->y0-wnd.glass_pad,0);
+    e.x1=MinI64(r->x1+wnd.glass_pad,gfx.w);
+    e.y1=MinI64(r->y1+wnd.glass_pad,gfx.h);
+    GfxClipSet(s,e.x0,e.y0,e.x1-e.x0,e.y1-e.y0);
+    WndComposeTo(s,&e);
+    GfxClipAll(s);
+    GfxBlit(f,r->x0,r->y0,s,r->x0,r->y0,r->x1-r->x0,r->y1-r->y0);
+  } else
+    WndComposeTo(f,r);
   WndUnlock;
+}
+
+//***** Resize and maximize *****
+
+public I64 WndEdges(CWnd *w,I64 x,I64 y)
+{//Which edges of w screen point x,y is on, for resizing: WNDE_* bits.
+  I64 res=0,g=MaxI64(wnd.grip,wnd.border);
+  if (!(w->flags&WNDF_RESIZE) || w->flags&WNDF_MAXED)
+    return 0;
+  x-=w->x;
+  y-=w->y;
+  if (!(0<=x<w->w && 0<=y<w->h))
+    return 0;
+  if (x<g) res|=WNDE_LEFT;
+  if (x>=w->w-g) res|=WNDE_RIGHT;
+  if (y<g/2+1) res|=WNDE_TOP;
+  if (y>=w->h-g) res|=WNDE_BOTTOM;
+  return res;
+}
+
+public Bool WndResize(CWnd *w,I64 cw,I64 ch)
+{//Give w a cw x ch client area. Call it in the owner's task, which then
+//redraws the client area; the window server asks with WND_MSG_SIZE.
+  CGfxSurf *ns,*old,v;
+  I64 ow,oh;
+  if (!WndValid(w))
+    return FALSE;
+  cw=MaxI64(cw,w->min_w);
+  ch=MaxI64(ch,w->min_h);
+  ow=cw+w->w-w->client.w;
+  oh=ch+w->h-w->client.h;
+  ns=GfxSurfNew(ow,oh);
+  GfxSurfView(&v,ns,w->cl_x,w->cl_y,cw,ch);
+  GfxClear(&v,w->bg);
+  GfxBlit(&v,0,0,&w->client); //Keep what fits until the owner redraws
+  WndDirtyBounds(w);
+  WndLock;
+  old=w->surf;
+  w->surf=ns;
+  w->w=ow;
+  w->h=oh;
+  MemCpy(&w->client,&v,sizeof(CGfxSurf));
+  if (w->size_pend) {
+    w->x=w->pend_x;
+    w->y=w->pend_y;
+    w->size_pend=FALSE;
+  }
+  WndDecor(w);
+  WndUnlock;
+  GfxSurfDel(w->old_surf); //Not right away: the server may still draw on it
+  w->old_surf=old;
+  WndDirtyBounds(w);
+  wnd.change_cnt++;
+  return TRUE;
+}
+
+U0 WndSizeReq(CWnd *w,I64 x,I64 y,I64 ow,I64 oh)
+{//Ask w's owner to make w's outer rectangle (x,y,ow,oh).
+  I64 cw=ow-(w->w-w->client.w),ch=oh-(w->h-w->client.h);
+  if (w->size_pend)
+    return;
+  cw=MaxI64(cw,w->min_w);
+  ch=MaxI64(ch,w->min_h);
+  w->pend_x=x;
+  w->pend_y=y;
+  w->size_pend=TRUE;
+  TaskMsg(w->task,0,WND_MSG_SIZE,WndMsgXY(cw,ch),w,0);
+}
+
+public U0 WndMaxToggle(CWnd *w)
+{//Maximize w to the work area, or restore it.
+  if (!WndValid(w) || !(w->flags&WNDF_RESIZE) || w->size_pend)
+    return;
+  if (w->flags&WNDF_MAXED) {
+    w->flags&=~WNDF_MAXED;
+    WndSizeReq(w,w->rest_x,w->rest_y,w->rest_w,w->rest_h);
+  } else {
+    w->rest_x=w->x;
+    w->rest_y=w->y;
+    w->rest_w=w->w;
+    w->rest_h=w->h;
+    w->flags|=WNDF_MAXED;
+    WndSizeReq(w,wnd.work_x0,wnd.work_y0,
+	  wnd.work_x1-wnd.work_x0,wnd.work_y1-wnd.work_y0);
+  }
 }
 
 //***** Events for apps *****

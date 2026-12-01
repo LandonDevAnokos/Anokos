@@ -1,0 +1,20 @@
+//FdeFa, the Fancy Desktop Environment For Anokos: a Windows 7 style
+//desktop with Aero glass windows. Desktop("FdeFa"); starts it.
+//The icons are made by tools/fdefa_art.py, the fonts by tools/mkfont.py.
+Cd(__DIR__);;
+Option(OPTf_WARN_PAREN,OFF);
+#include "FdeDefs"
+#include "FdeFrame"
+#include "FdeMenu"
+#include "FdeApps"
+#include "FdeNote"
+#include "FdeExpl"
+#include "FdeWifi"
+#include "TaskMonitor/Load"
+#include "FdeDesk"
+#include "FdeBar"
+#include "FdeMain"
+Option(OPTf_WARN_PAREN,ON);
+DeskEnvAdd("FdeFa","Fancy Desktop Environment For Anokos (Aero glass)",
+	&FdeFaStart);
+Cd("..");;

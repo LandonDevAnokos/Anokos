@@ -1,5 +1,5 @@
 //Compile this by calling $LK,"BootHDIns",A="MN:BootHDIns"$().
-//Don't do it directly.See $LK,"Cmp(\"/Kernel/Kernel\")",A="FF:::/Anokos/Opt/Boot/BootHDIns.TC,Cmp(\"/Kernel/Kernel\""$.
+//Don't do it directly.See $LK,"Cmp(\"/System/Kernel/Kernel\")",A="FF:::/System/Anokos/Opt/Boot/BootHDIns.TC,Cmp(\"/System/Kernel/Kernel\""$.
 
 #exe {
   Cd(__DIR__);;
@@ -17,15 +17,15 @@
 #include "KMathA"
 #include "KUtils"
 #exe {Option(OPTf_KEEP_PRIVATE,ON);};
-#include "/Compiler/CompilerA.TH"
+#include "/System/Compiler/CompilerA.TH"
 #exe {Option(OPTf_EXTERNS_TO_IMPORTS,ON);};
-#include "/Compiler/CompilerB.TH"
+#include "/System/Compiler/CompilerB.TH"
 #exe {Option(OPTf_EXTERNS_TO_IMPORTS,OFF);};
 #exe {Option(OPTf_KEEP_PRIVATE,OFF);};
 #include "KernelB.TH"
-#include "/Drivers/DrvA.TH"
+#include "/System/Drivers/DrvA.TH"
 #include "KExts"
-#include "/Drivers/DrvExts"
+#include "/System/Drivers/DrvExts"
 #include "StrA"
 #include "KGlbls"
 #include "KMathB"
@@ -44,7 +44,7 @@
 #include "StrPrint"
 #include "StrScan"
 #include "KDefine"
-#include "/Drivers/Video/Display"
+#include "/System/Drivers/Video/Display"
 #include "KMisc"
 #include "KDbg"
 #include "KeyDev"
@@ -53,12 +53,12 @@
 #include "QSort"
 #include "KTask"
 #include "Job"
-#include "/Drivers/Bus/PCIBIOS"
-#include "/Drivers/Bus/PCI"
+#include "/System/Drivers/Bus/PCIBIOS"
+#include "/System/Drivers/Bus/PCI"
 #include "MultiProc"
 #include "EdLite"
 #include "BlkDev/MakeBlkDev"
-#include "/Drivers/MakeDrivers"
+#include "/System/Drivers/MakeDrivers"
 #include "FunSeg"
 #include "KMain"
 

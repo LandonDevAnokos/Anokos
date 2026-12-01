@@ -44,12 +44,85 @@ U0 WndPopupsClose()
   }
 }
 
+U0 WndHotSet(CWnd *w,I64 part)
+{//The decoration part under the pointer changed: redraw the buttons.
+  CWnd *old=wnd.hot;
+  if (!wnd.decor) //Only themes draw hover states
+    return;
+  if (part!=WHP_CLOSE && part!=WHP_MIN && part!=WHP_MAX) {
+    w=NULL;
+    part=WHP_NONE;
+  }
+  if (w==old && part==wnd.hot_part)
+    return;
+  wnd.hot=w;
+  wnd.hot_part=part;
+  if (WndValid(old) && old->flags&WNDF_DECOR) {
+    WndDecor(old);
+    WndDirtyOuter(old,0,0,old->w,wnd.title_h);
+  }
+  if (w && w!=old && w->flags&WNDF_DECOR) {
+    WndDecor(w);
+    WndDirtyOuter(w,0,0,w->w,wnd.title_h);
+  }
+}
+
+U0 WndResizeFlush()
+{//Ask for the size the resize drag wants, when the owner is ready.
+  CWnd *w=wnd.resize;
+  if (!w)
+    return;
+  if (!WndValid(w)) {
+    wnd.resize=NULL;
+    return;
+  }
+  if (w->size_pend)
+    return;
+  if (w->x==wnd.rs_tx && w->y==wnd.rs_ty && w->w==wnd.rs_tw && w->h==wnd.rs_th) {
+    if (!wnd.rs_active)
+      wnd.resize=NULL;
+    return;
+  }
+  WndSizeReq(w,wnd.rs_tx,wnd.rs_ty,wnd.rs_tw,wnd.rs_th);
+}
+
+U0 WndResizeTrack()
+{//Pointer moved while resizing: work out the target rectangle.
+  CWnd *w=wnd.resize;
+  I64 dx=wnd.ms_x-wnd.rs_mx,dy=wnd.ms_y-wnd.rs_my,e=wnd.rs_edges,
+	x=wnd.rs_x,y=wnd.rs_y,ww=wnd.rs_w,hh=wnd.rs_h,
+	mw=w->min_w+(w->w-w->client.w),mh=w->min_h+(w->h-w->client.h);
+  if (e&WNDE_LEFT) {
+    dx=MinI64(dx,ww-mw);
+    x+=dx;
+    ww-=dx;
+  }
+  if (e&WNDE_RIGHT)
+    ww=MaxI64(mw,ww+dx);
+  if (e&WNDE_TOP) {
+    dy=MinI64(dy,hh-mh);
+    y+=dy;
+    hh-=dy;
+  }
+  if (e&WNDE_BOTTOM)
+    hh=MaxI64(mh,hh+dy);
+  wnd.rs_tx=x;
+  wnd.rs_ty=MaxI64(y,0);
+  wnd.rs_tw=ww;
+  wnd.rs_th=hh;
+  WndResizeFlush;
+}
+
 U0 WndMsMoveFlush()
 {//Send the pending pointer motion: drag a window, or tell the owner.
   CWnd *w;
   if (!wnd.ms_pending)
     return;
   wnd.ms_pending=FALSE;
+  if (wnd.resize && wnd.rs_active) {
+    WndResizeTrack;
+    return;
+  }
   if (wnd.drag) {
     WndMove(wnd.drag,wnd.ms_x-wnd.drag_dx,
 	  ClampI64(wnd.ms_y-wnd.drag_dy,0,gfx.h-wnd.title_h));
@@ -58,6 +131,10 @@ U0 WndMsMoveFlush()
   w=wnd.grab;
   if (!w)
     w=WndAt(wnd.ms_x,wnd.ms_y);
+  if (w && !wnd.grab)
+    WndHotSet(w,WndPart(w,wnd.ms_x,wnd.ms_y));
+  else
+    WndHotSet(NULL,WHP_NONE);
   if (wnd.hover && wnd.hover!=w) //Lets it clear a highlight
     WndMsSend(wnd.hover,MSG_MS_MOVE,wnd.ms_x,wnd.ms_y);
   wnd.hover=w;
@@ -83,6 +160,21 @@ U0 WndMsBttn(I64 b,Bool down)
       WndFocus(w);
     }
     part=WndPart(w,wnd.ms_x,wnd.ms_y);
+    code=0;
+    if (b==0 && part!=WHP_CLIENT)
+      code=WndEdges(w,wnd.ms_x,wnd.ms_y);
+    if (code) {
+      wnd.resize=w; //Resize from an edge or corner
+      wnd.rs_active=TRUE;
+      wnd.rs_edges=code;
+      wnd.rs_mx=wnd.ms_x;
+      wnd.rs_my=wnd.ms_y;
+      wnd.rs_x=wnd.rs_tx=w->x;
+      wnd.rs_y=wnd.rs_ty=w->y;
+      wnd.rs_w=wnd.rs_tw=w->w;
+      wnd.rs_h=wnd.rs_th=w->h;
+      return;
+    }
     if (b==0)
       switch (part) {
 	case WHP_CLOSE:
@@ -91,7 +183,23 @@ U0 WndMsBttn(I64 b,Bool down)
 	case WHP_MIN:
 	  WndShow(w,FALSE);
 	  return;
+	case WHP_MAX:
+	  WndMaxToggle(w);
+	  return;
 	case WHP_TITLE:
+	  if (w==wnd.tclick_wnd && tS-wnd.tclick_t<ms.dbl_time &&
+		AbsI64(wnd.ms_x-wnd.tclick_x)<=4 &&
+		AbsI64(wnd.ms_y-wnd.tclick_y)<=4) {
+	    wnd.tclick_wnd=NULL; //Double click on the title bar
+	    WndMaxToggle(w);
+	    return;
+	  }
+	  wnd.tclick_wnd=w;
+	  wnd.tclick_t=tS;
+	  wnd.tclick_x=wnd.ms_x;
+	  wnd.tclick_y=wnd.ms_y;
+	  if (w->flags&WNDF_MAXED)
+	    return;
 	  wnd.drag=w;
 	  wnd.drag_dx=wnd.ms_x-w->x;
 	  wnd.drag_dy=wnd.ms_y-w->y;
@@ -123,6 +231,11 @@ U0 WndMsBttn(I64 b,Bool down)
   } else {
     if (b==0 && wnd.drag) {
       wnd.drag=NULL;
+      return;
+    }
+    if (b==0 && wnd.resize && wnd.rs_active) {
+      wnd.rs_active=FALSE;
+      WndResizeFlush;
       return;
     }
     w=wnd.grab;
@@ -233,6 +346,11 @@ Bool WndShortcut(I64 sc)
       return TRUE;
     }
   }
+  if (sc&SCF_CTRL && sc&SCF_SHIFT && k==SC_ESC) {//Task manager
+    if (wnd.root)
+      TaskMsg(wnd.root->task,0,WND_MSG_CMD,WND_CMD_TASKS,wnd.root,0);
+    return TRUE;
+  }
   if (k==SC_GUI || sc&SCF_CTRL && k==SC_ESC) {
     if (wnd.root)
       TaskMsg(wnd.root->task,0,WND_MSG_CMD,WND_CMD_MENU,wnd.root,0);
@@ -252,6 +370,11 @@ U0 WndKeys()
   CTask *task;
   while (FifoI64Rem(kbd.scan_code_fifo,&sc)) {
     ch=ScanCode2Char(sc);
+    if (wnd.click_key && (sc&0xFF)==wnd.click_key) {//A key as the left button
+      if (!(sc&SCF_KEY_UP)!=wnd.bttn[0])
+	WndMsBttn(0,!(sc&SCF_KEY_UP));
+      goto wk_next;
+    }
     if (sc&SCF_KEY_UP || !WndShortcut(sc)) {
       if (wnd.focus)
 	task=wnd.focus->task;
@@ -264,6 +387,8 @@ U0 WndKeys()
 	  TaskMsg(task,0,MSG_KEY_DOWN,ch,sc,0);
       }
     }
+wk_next:
+    ch=0;
   }
 }
 
@@ -274,6 +399,7 @@ U0 WndSrvTask(I64)
     WndMsMoveFlush;
     WndKeys;
     WndReap;
+    WndResizeFlush;
     if (wnd.focus && TaskValidate(wnd.focus->task))
       sys_focus_task=wnd.focus->task;
     if (wnd.tick)
@@ -302,6 +428,10 @@ public Bool WndStart()
     return FALSE;
   MemSet(&wnd,0,sizeof(CWndGlbls));
   s=gfx.ui_scale;
+  wnd.shadow_a=48;
+  wnd.work_x1=gfx.w;
+  wnd.work_y1=gfx.h;
+  wnd.grip=4*s;
   wnd.border=MaxI64(1,s);
   wnd.title_h=FONT_HEIGHT*s+6*s+wnd.border;
   wnd.bttn_sz=FONT_HEIGHT*s+2*s;
@@ -345,5 +475,8 @@ public U0 WndStop()
   while (wnd.cnt)
     WndDel(wnd.z[wnd.cnt-1]);
   GfxSurfDel(gfx.cursor);
+  GfxSurfDel(wnd.scratch);
+  GfxSurfDel(wnd.glass);
+  wnd.scratch=wnd.glass=NULL;
   GfxEnd;
 }

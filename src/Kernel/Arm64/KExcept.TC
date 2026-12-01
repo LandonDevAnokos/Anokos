@@ -1,4 +1,4 @@
-//ARM64 version of the asm in $LK,"KExcept",A="FI:::/Kernel/KExcept.TC"$: try/catch support.
+//ARM64 version of the asm in $LK,"KExcept",A="FI:::/System/Kernel/KExcept.TC"$: try/catch support.
 //The registers a try saves are the ones TerryC callees keep. On ARM64
 //they are X6, X7, X10-X15 (x86 RSI, RDI, R10-R15) and X29 (RBP).
 

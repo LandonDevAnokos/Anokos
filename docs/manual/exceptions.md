@@ -66,7 +66,7 @@ frames. A `return` from inside a `try` calls `SysUntry` once for each level it l
 `throw` then does this:
 
 1. Store `ch` in `Fs->except_ch`, the callers in `except_callers`, and its own `rbp` in
-   `except_rbp`. Clear `catch_except`. Log the exception with `AdamLog`, unless `no_log` was
+   `except_rbp`. Clear `catch_except`. Log the exception with `AnokosLog`, unless `no_log` was
    passed.
 2. While there are frames, take the innermost one:
    - `TestExcept` reloads the frame's registers, `rbp` and flags, and jumps to its catch label.

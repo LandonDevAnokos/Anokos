@@ -165,7 +165,7 @@ _extern SYS_PCI_SERVICES U32 sys_pci_services;
 _extern _FAR_CALL32 Bool FarCall32(U0 (*fp_addr)());//Not reentrant.For PCIBIOS.
 
 //The config space functions that used these BIOS32 services
-//(PCIReadU8() ... PCIClassFind()) are in $LK,"PCI.TC",A="FI:::/Drivers/Bus/PCI.TC"$ now and use the
+//(PCIReadU8() ... PCIClassFind()) are in $LK,"PCI.TC",A="FI:::/System/Drivers/Bus/PCI.TC"$ now and use the
 //hardware directly: ACPI's ECAM or ports 0xCF8/0xCFC. FarCall32() stays
 //for anything else that wants a 32-bit BIOS service.
 
