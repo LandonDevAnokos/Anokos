@@ -65,7 +65,7 @@ instead of reading garbage off the stack.
 
 ## Format strings
 
-The syntax is `%[-][0][width][.decimals][flags][h aux]code` (see `src/Doc/Print.DD`).
+The syntax is `%[-][0][width][.decimals][flags][h aux]code` (see [Documentation/Print.DD](https://github.com/LandonDevAnokos/Anokos/blob/main/Documentation/Print.DD)).
 `*` in place of a width, decimals or aux number takes it from the argument list.
 
 | Code | Prints |
@@ -116,7 +116,6 @@ The entries that exist in Anokos:
 
 | Priority | Hook | Added by | Claims output when |
 | --- | --- | --- | --- |
-| `0x20000000` | `MyPutKey` | `src/HomeKeyPlugIns.TC` | It handles the key (user key macros). |
 | `0x40000000` | `KDInputFilterPutKey` | `KeyDevInit` | The task is an input filter task. |
 | `0x50000000` | `AnoTermPutKey` | `AnoTermStart` | The terminal is up and the debugger isn't. |
 | `0x60000000` | `KDRawPutKey` | `KeyDevInit` | The task is in raw mode (`IsRaw`). |
@@ -124,8 +123,10 @@ The entries that exist in Anokos:
 The name "KeyDev" (keyboard device) comes from `PutKey(ch,sc)` carrying a scan code as well
 as a character. In TempleOS the DolDoc editor was the last hook (`KDDocPutKey` at `0x80000000`):
 it read keys with `GetKey(&sc,TRUE)`, and the echo went down this chain into the document. The
-editor was removed in Starved Rock 1.0.0, so that hook is gone, and a key macro hook like
-`MyPutKey` only sees keys sent with `PutKey`.
+editor was removed in Starved Rock 1.0.0, so that hook is gone. TempleOS also had a user key
+macro hook, `MyPutKey` at `0x20000000`, in a Home start-up file. Anokos doesn't load it; the
+file is kept as an example in
+[Examples/AcctExample/HomeKeyPlugIns.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/Examples/AcctExample/HomeKeyPlugIns.TC).
 
 The input filter entry is how `In` and `InStr` (in
 [src/Kernel/Job.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Job.TC))
@@ -323,9 +324,10 @@ is scaled to the screen, a touchpad's finger motion becomes relative motion.
 
 ## Serial ports
 
-The x86 kernel has no serial port driver. `src/Doc/Comm.TC` is an optional 16550 UART driver
-(`CommInit8n1`, `CommPutChar`, `CommPrint`, IRQ 3 and 4 handlers) that you include yourself
-from a start-up file; nothing in the kernel or the KeyDev chain uses it.
+The x86 kernel has no serial port driver.
+[Documentation/Comm.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/Documentation/Comm.TC) is an optional 16550 UART driver
+(`CommInit8n1`, `CommPutChar`, `CommPrint`, IRQ 3 and 4 handlers). It isn't in the image; to
+use it, copy it in and include it yourself. Nothing in the kernel or the KeyDev chain uses it.
 
 ## On ARM64
 

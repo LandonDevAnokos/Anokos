@@ -1,12 +1,12 @@
 //ARM64 boards.
 //
 //One kernel image runs on every board; the boot code picked a memory layout
-//from where it was loaded and the CPU type ($LK,"ARM64_MMU_INIT",A="FF:::/Kernel/Arm64/KStart.TC,ARM64_MMU_INIT"$), and that
+//from where it was loaded and the CPU type ($LK,"ARM64_MMU_INIT",A="FF:::/System/Kernel/Arm64/KStart.TC,ARM64_MMU_INIT"$), and that
 //picks the board here. Raspberry Pi support is laid out but untested on
 //hardware: the Pi 3 and 4 run under QEMU (raspi3b, raspi4b).
 //
 //To add a board: add a layout to KStart (memory map), a BOARD_ number in
-//$LK,"KernelA64.TH",A="FI:::/Kernel/Arm64/KernelA64.TH"$ and a case below.
+//$LK,"KernelA64.TH",A="FI:::/System/Kernel/Arm64/KernelA64.TH"$ and a case below.
 
 CArmBoard arm_board;
 

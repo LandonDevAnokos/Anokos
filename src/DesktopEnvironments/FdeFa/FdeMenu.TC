@@ -1,0 +1,164 @@
+//FdeFa popup menus, in the Windows 7 style: light gray, an icon column,
+//a soft blue highlight.
+
+#help_index "Desktop/FdeFa"
+
+#define FDE_MENU_MAX	24
+
+public class CFdeMenu
+{
+  I64	n,hot,item_h,w,h;
+  U8	*label[FDE_MENU_MAX];	//"-" is a separator
+  I64	id[FDE_MENU_MAX];
+  CGfxSurf *icon[FDE_MENU_MAX];
+  Bool	bold[FDE_MENU_MAX];
+};
+
+public U0 FdeMenuInit(CFdeMenu *m)
+{
+  MemSet(m,0,sizeof(CFdeMenu));
+  m->hot=-1;
+}
+
+public U0 FdeMenuAdd(CFdeMenu *m,U8 *label,I64 id,CGfxSurf *icon=NULL,
+	Bool bold=FALSE)
+{//Add an item; label "-" adds a separator.  id 0 can't be chosen.
+  if (m->n>=FDE_MENU_MAX) return;
+  m->label[m->n]=label;
+  m->id[m->n]=id;
+  m->icon[m->n]=icon;
+  m->bold[m->n]=bold;
+  m->n++;
+}
+
+I64 FdeMenuItemY(CFdeMenu *m,I64 i)
+{
+  I64 j,y=3*fde.s;
+  for (j=0;j<i;j++)
+    if (*m->label[j]=='-')
+      y+=7*fde.s;
+    else
+      y+=m->item_h;
+  return y;
+}
+
+I64 FdeMenuItemAt(CFdeMenu *m,I64 x,I64 y)
+{
+  I64 i,y0;
+  if (!(0<=x<m->w))
+    return -1;
+  for (i=0;i<m->n;i++) {
+    y0=FdeMenuItemY(m,i);
+    if (*m->label[i]!='-' && y0<=y<y0+m->item_h)
+      return i;
+  }
+  return -1;
+}
+
+U0 FdeMenuDraw(CWnd *w,CFdeMenu *m)
+{
+  CGfxSurf *s=&w->client;
+  I64 S=fde.s,i,y,gut=28*S;
+  CGfxFont *f;
+  GfxFill(s,0,0,m->w,m->h,0xF0F0F0);
+  GfxFill(s,0,0,gut,m->h,0xF1F1F1);
+  GfxFill(s,gut,2*S,1,m->h-4*S,0xE2E3E3);
+  GfxFill(s,gut+1,2*S,1,m->h-4*S,0xFFFFFF);
+  GfxFrame(s,0,0,m->w,m->h,0x979797);
+  for (i=0;i<m->n;i++) {
+    y=FdeMenuItemY(m,i);
+    if (*m->label[i]=='-') {
+      GfxFill(s,gut+4*S,y+3*S,m->w-gut-8*S,1,0xE0E0E0);
+      GfxFill(s,gut+4*S,y+4*S,m->w-gut-8*S,1,0xFFFFFF);
+    } else {
+      if (i==m->hot) {
+	GfxRRect(s,3*S,y,m->w-6*S,m->item_h,3*S,0xFFF1F6FC,0xFFDCE9F8);
+	GfxRRectLine(s,3*S,y,m->w-6*S,m->item_h,3*S,0xFFA8D2F2);
+      }
+      if (m->icon[i])
+	GfxBlitAlpha(s,(gut-m->icon[i]->w)/2,y+(m->item_h-m->icon[i]->h)/2,
+	      m->icon[i]);
+      if (m->bold[i]) f=fde.f_bold;
+      else f=fde.f_ui;
+      FdeText(s,gut+10*S,y+(m->item_h-f->line_h)/2,m->label[i],0x000000,f);
+    }
+  }
+  WndUpdate(w);
+}
+
+public I64 FdeMenuRun(CFdeMenu *m,I64 x,I64 y,Bool above=FALSE)
+{//Show the menu at screen point x,y (above it, if above) and wait for a
+//choice: returns its id, or 0 if the menu was closed.
+  CWnd *w;
+  CWndEvt e;
+  I64 S=fde.s,i,res=0,tw=0,dir;
+  CGfxFont *f;
+  m->item_h=24*S;
+  for (i=0;i<m->n;i++) {
+    if (m->bold[i]) f=fde.f_bold;
+    else f=fde.f_ui;
+    tw=MaxI64(tw,GfxFontW(f,m->label[i]));
+  }
+  m->w=MaxI64(160*S,tw+28*S+10*S+24*S);
+  m->h=FdeMenuItemY(m,m->n)+3*S;
+  if (above) y-=m->h;
+  x=ClampI64(x,0,gfx.w-m->w);
+  if (y+m->h>gfx.h) y=y-m->h;
+  y=ClampI64(y,0,gfx.h-m->h);
+  w=WndNew("Menu",x,y,m->w,m->h,
+	WNDF_POPUP|WNDF_MOUSE|WNDF_NOLIST|WNDF_SHADOW|WNDF_CLOSE_MSG,0xF0F0F0);
+  if (!w) return 0;
+  m->hot=-1;
+  FdeMenuDraw(w,m);
+  WndFocus(w);
+  while (TRUE) {
+    WndEvtGet(&e);
+    if (e.code==WND_MSG_CLOSE || e.code==WND_MSG_CMD)
+      break;
+    if (e.w!=w && e.code!=MSG_KEY_DOWN)
+      goto mr_next;
+    switch (e.code) {
+      case MSG_MS_MOVE:
+	i=FdeMenuItemAt(m,e.x,e.y);
+	if (i!=m->hot) {
+	  m->hot=i;
+	  FdeMenuDraw(w,m);
+	}
+	break;
+      case MSG_MS_L_UP:
+      case MSG_MS_R_UP:
+	i=FdeMenuItemAt(m,e.x,e.y);
+	if (i>=0 && m->id[i]) {
+	  res=m->id[i];
+	  goto mr_done;
+	}
+	break;
+      case MSG_KEY_DOWN:
+	if (e.ch==CH_ESC)
+	  goto mr_done;
+	if (e.ch=='\n' && m->hot>=0) {
+	  res=m->id[m->hot];
+	  goto mr_done;
+	}
+	dir=0;
+	if (e.sc.u8[0]==SC_CURSOR_DOWN) dir=1;
+	if (e.sc.u8[0]==SC_CURSOR_UP) dir=-1;
+	if (dir) {
+	  i=m->hot;
+	  do {
+	    i+=dir;
+	    if (i<0) i=m->n-1;
+	    if (i>=m->n) i=0;
+	  } while (*m->label[i]=='-' && i!=m->hot);
+	  m->hot=i;
+	  FdeMenuDraw(w,m);
+	}
+	break;
+    }
+mr_next:
+    res=0;
+  }
+mr_done:
+  WndDel(w);
+  return res;
+}

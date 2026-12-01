@@ -1,0 +1,50 @@
+$WW,1$$FG,5$$TX+CX,"Decisions Making Anokos Simple"$
+$FG$
+Anokos keeps TempleOS's choice to scale down instead of up.  A small system is easier to learn, to change and to keep working.  The model is a souped-up Commodore 64, not a 1970's mainframe; a kayak, not a Titanic.
+
+Keeping the line count low means Anokos needs no linker or make utility, and short labels are enough.  All code goes in the lowest 2Gig of memory, which is enough for code.
+
+Anokos is like a motorcycle -- if you lean over too far, it will crash.  There are no side air bags.  DOS and the Commodore 64 had no memory protection and ran in ring-0, with no security.  Leaving protection out saves an order of magnitude of complexity.
+
+Linux and Windows are general purpose operating systems.  They attempt to do any task you want.  Anokos picks fewer tasks.  For example, the $LK,"RedSea",A="FI:::/Doc/RedSea.DD"$ file system allocates just contiguous files -- you load and save whole files at once.  A benefit is this allows compression.  Anokos does not do networking or multimedia.  In theory, memory will fragment with lots of big files.
+
+
+
+* Everything runs in kernel, $FG,2$ring 0$FG$, mode.
+
+* $FG,2$One memory map$FG$ for all tasks on all cores with virtual addresses set equ to physical, just as though paging is not used.
+
+* 64-bit only: $FG,4$$TX,"x86_64",HTML="http://en.wikipedia.org/wiki/Amd64#AMD64"$$FG$ PC's, with an ARM64 port in progress.  No 32-bit support.
+
+* No security or cryptography.
+
+* No networking.
+
+* Few drivers, one for each kind of device where possible.  Drivers are added for hardware people use, starting with virtual machines and the Dell Chromebook 3180.  See $LK,"Hardware Support",A="FI:::/Doc/WhyNotMore.DD"$.  Disk code does not use interrupts, avoiding compatibility risks.
+
+* A text terminal on the native-resolution framebuffer, or VGA text mode.  A desktop with windows is started with $FG,2$Desktop;$FG$.
+
+* One font, 8x8, scaled up on large screens.
+
+* Compiler extends all values to 64-bit when fetched and does only 64-bit computations intermediately.  Assembler has minimal 16-bit support, good enough for compiling boot loaders.
+
+* No object files.  Use $FG,2$JIT$FG$.
+
+* Whole files are processed almost exclusively, allowing compression.
+
+* $LK,"One language",A="FI:::/Doc/TerryC.DD"$ and compiler for command-line, scripts, automations and code.
+
+
+
+* No distinction between $FG,2$thread$FG$, $FG,2$process$FG$ or $FG,2$task$FG$.
+
+* The $LK,"Scheduler",A="FI:::/System/Kernel/Sched.TC"$ is for home systems.  It is not preemptive.  Disk requests are not broken-up, so sharing is bad.  It is simple.
+
+* $LK,"MultiCore",A="FI:::/Doc/MultiCore.DD"$ is done $FG,2$master/slave$FG$, instead of $FG,2$SMP$FG$.  $FG,2$Core0$FG$ applications explicitly assigns jobs.  Locks are present allowing multicore file, heap, and hardware access, though.
+
+
+* All tasks have a heap and a sym table.  Scope is that of environment vars in other operating systems.  As text is typed at the command line or you run programs by $FG,2$#include$FG$ing them, the syms go in the table.  If a sym is not found, the parent task's table is checked.  The father of all tasks has the API syms you'll need waiting in it's table.  No need to $FG,2$#include$FG$ headers.
+
+* No need for namespaces -- scoping occurs automatically based on task symbol table hierarchy with the $LK,"Anokos Task",A="FF:::/Doc/Glossary.DD,Anokos Task"$$FG$'s symbol system-wide global.
+
+* A few $LK,"corners are cut",A="FI:::/Doc/CutCorners.DD"$ to keep the code simple.

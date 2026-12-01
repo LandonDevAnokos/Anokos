@@ -50,7 +50,7 @@ I64 BCnt(I64 d)
 }
 
 U0 IntCore0TimerHndlr(CTask *)
-{//Called from $LK,"IntCore0TimerHndlr",A="FF:::/Kernel/KInts.TC,IntCore0TimerHndlr"$
+{//Called from $LK,"IntCore0TimerHndlr",A="FF:::/System/Kernel/KInts.TC,IntCore0TimerHndlr"$
   I64 i;
   if (mp_cnt>1)
     while (LBts(&sys_semas[SEMA_SYS_TIMER],0))
@@ -120,7 +120,7 @@ I64 TimeCal()
       i=SysTimerRead-timer_start;
     }
     if (!i)
-      AdamErr("Timer Cal Error");
+      AnokosErr("Timer Cal Error");
     else {
       cnts.time_stamp_freq/=i;
       cnts.time_stamp_kHz_freq=cnts.time_stamp_freq/1000;

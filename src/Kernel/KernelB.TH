@@ -1,7 +1,7 @@
 /*  Kernel ASM symbols.
-$LK,"KernelB",A="FF:::/Kernel/Kernel.PRJ,KernelB"$ Kernel.PRJ
-$LK,"KernelB",A="FF:::/Compiler/Compiler.PRJ,KernelB"$ Compiler.PRJ
-$LK,"KernelB",A="FF:::/StartOS.TC,KernelB"$ StartOS.TC
+$LK,"KernelB",A="FF:::/System/Kernel/Kernel.PRJ,KernelB"$ Kernel.PRJ
+$LK,"KernelB",A="FF:::/System/Compiler/Compiler.PRJ,KernelB"$ Compiler.PRJ
+$LK,"KernelB",A="FF:::/System/StartOS.TC,KernelB"$ StartOS.TC
 */
 
 #help_index "Bit"

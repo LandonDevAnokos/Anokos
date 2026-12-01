@@ -13,7 +13,7 @@ boot that map everything to itself, and never changes them except for device map
 tasks run in ring 0 (the GDT in `KStart16.TC` has ring-3 segments only so the demos can try
 them). A pointer is valid in every task, so tasks can share data just by passing pointers.
 
-Code lives low. `src/Doc/MemOverview.DD` explains that the compiler uses 32-bit relative `CALL`
+Code lives low. [Documentation/MemOverview.DD](https://github.com/LandonDevAnokos/Anokos/blob/main/Documentation/MemOverview.DD) explains that the compiler uses 32-bit relative `CALL`
 and `JMP`, so all code must sit within 2 GiB. So the code heap is the bottom of RAM, at most
 2 GiB, and some structures used through 32-bit addresses come from it: `Spawn` allocates each
 `CTask` there "so addr will be short", and `Core0Init` puts `cpu_structs` there for the other
@@ -65,7 +65,7 @@ The low part of the resulting map, on x86:
 0x00007C00   Kernel.BIN.C (BOOT_RAM_BASE), mem_boot_base just after its header
 0x00097000   MP_VECT_ADDR: start-up code for the other cores
 0x000A0000   VGA memory (text mode at 0xB8000, reach it through text.vga_text_alias)
-0x00100000   CSysFixedArea: boot CPU, Adam's CTask and CHeapCtrl, sys_code_bp
+0x00100000   CSysFixedArea: boot CPU, the Anokos task's CTask and CHeapCtrl, sys_code_bp
              then PML2, PML3, PML4
 MEM_HEAP_BASE  code heap ... up to mem_heap_limit (at most 2 GiB)
                data heap: the rest of RAM (E820 type 1 ranges)
@@ -83,9 +83,22 @@ devices at `dev.uncached_alias+address`: the local APIC (`LAPIC_EOI`, `LAPIC_ICR
 (`HPET_GCAP_ID`), and VGA text memory (`text.vga_text_alias`).
 
 `SysGrInit` makes one exception for the VBE framebuffer. If the framebuffer lies inside the
-normal identity map, it uses that cacheable address, because the firmware's MTRRs already make
-video memory uncached or write-combining. Only a framebuffer above the identity map goes through
-the alias.
+normal identity map, it uses that address and makes it **write-combining** with `MemWcSet`. Only a
+framebuffer above the identity map goes through the alias.
+
+### Write-combining
+
+Write-combining (WC) memory collects writes in a buffer and sends them in bursts. It is right for
+framebuffers and wrong for normal memory, because its writes are weakly ordered. The firmware's
+MTRRs often leave video memory plain uncached. On the 2015 MacBook Pro, copying a full
+2880x1800 frame to the uncached framebuffer took 1.4 seconds; with WC it takes about 1 ms.
+
+The page attribute table (PAT) picks a memory type from a page's PWT and PCD bits. Every core
+sets it in `SYS_ENTER_LONG_MODE` (KStart64.TC), with entry 1 (PWT set, PCD clear) changed from
+write-through to WC. Nothing else in Anokos uses that combination: normal pages have neither bit
+and the uncached alias has both. A WC page type wins over an uncached MTRR.
+`MemWcSet(addr,size)` sets PWT on the 2 MiB pages of an identity-mapped range. It changes the
+partial pages at the ends only when the firmware's E820 map says they hold no RAM.
 
 ## Block pools
 
@@ -112,7 +125,7 @@ There are two pools, both reached through globals bound to asm labels in `KStart
 
 `SYS_INIT_16MEG_SYS_CODE_BP` (in `PageTables.TC`) gives `sys_code_bp` the memory from
 `MEM_HEAP_BASE` to the E801 limit below 16 MiB, and sets `RLf_16MEG_SYS_CODE_BP`. That is enough
-for Adam's heap and the early boot.
+for the Anokos task's heap and the early boot.
 
 `BlkPoolsInit` in
 [Mem/BlkPool.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Mem/BlkPool.TC)
@@ -131,7 +144,7 @@ ACPI tables, ACPI NVS memory, UEFI runtime memory or the boot RAM disk. (TempleO
 the ACPI tables at the top of RAM, and heap allocations overwrote the FADT and DSDT. Fixed in
 Starved Rock 1.0.0.) With more than 2 GiB, each E820 type 1 range above the limit goes to the
 data pool. The first range becomes the pool itself
-(`BlkPoolInit`), and Adam's `data_heap` is switched to a new `CHeapCtrl` on it. Later ranges are
+(`BlkPoolInit`), and the Anokos task's `data_heap` is switched to a new `CHeapCtrl` on it. Later ranges are
 added with `BlkPoolAdd`. Finally it sets `RLf_FULL_HEAPS`. Only type 1 ranges ever go into a pool.
 
 ### Allocating pags
@@ -182,10 +195,10 @@ Each task has two heaps, `code_heap` and `data_heap`. `Spawn` in `KTask.TC` crea
 yourself. The loader does that for compiled code (`KLoad.TC`), and the JIT compiler and
 `IntFaultHndlrsNew` do it for generated machine code.
 
-Adam's heap is special because it exists before any TerryC code runs. `KStart64.TC` fills in the
-`adam_hc` in `CSysFixedArea` by hand, the same way `HeapCtrlInit` would, and points both of
-Adam's heaps at it. `BlkPoolsInit` later gives Adam a separate data heap. Adam never dies, so
-Adam's heap is the closest thing Anokos has to kernel memory. Use `AMAlloc`, `ACAlloc`,
+The Anokos task's heap is special because it exists before any TerryC code runs. `KStart64.TC` fills in the
+`anokos_hc` in `CSysFixedArea` by hand, the same way `HeapCtrlInit` would, and points both of
+The Anokos task's heaps at it. `BlkPoolsInit` later gives the Anokos task a separate data heap. The Anokos task never dies, so
+The Anokos task's heap is the closest thing Anokos has to kernel memory. Use `AMAlloc`, `ACAlloc`,
 `AStrNew` and `AMAllocIdent` for anything that must outlive the current task.
 
 You can make your own heap with `HeapCtrlInit(NULL,task,bp)` and pass the `CHeapCtrl` to
@@ -200,7 +213,7 @@ watches. `HeapCtrlDel` frees a heap and all its memory.
 | `CAlloc(size,task_or_hc=NULL)` | `MAlloc` and zero |
 | `MAllocIdent(src,..)`, `StrNew(str,..)` | Copy a heap object or a string |
 | `MAllocAligned(size,align,..,misalign)`, `CAllocAligned` | Power-of-two alignment |
-| `AMAlloc`, `ACAlloc`, `AStrNew`, `AMAllocIdent` | Same, in Adam's heap |
+| `AMAlloc`, `ACAlloc`, `AStrNew`, `AMAllocIdent` | Same, in the Anokos task's heap |
 | `Free(ptr)` | Free. `NULL` is allowed |
 | `MSize(ptr)` | Usable size of the object (can be more than you asked for) |
 | `MSize2(ptr)` | Internal size, header included |
@@ -267,7 +280,7 @@ run back to the pool. Everything the task allocated is gone at once, its stack i
 
 This has one big consequence: **memory you allocate belongs to your task, wherever the pointer
 goes.** If you build something for another task, or for the system, allocate it in that task's
-heap (`MAlloc(size,other_task)`) or in Adam's (`AMAlloc`). `TaskMemAlloced` and `TaskMemUsed` in
+heap (`MAlloc(size,other_task)`) or in the Anokos task's (`AMAlloc`). `TaskMemAlloced` and `TaskMemUsed` in
 `Anokos/AMem.TC` report a task's totals. See [Tasks](tasks.md).
 
 ## Device memory
@@ -357,4 +370,4 @@ cleans the cache over the framebuffer, then rewrites each of its 2 MiB L2 entrie
 index 2 (Normal non-cacheable). It clears each entry and flushes the TLB before writing the new
 one, the "break before make" order ARM requires. It only works in a GiB that is split into 2 MiB
 blocks and returns `FALSE` otherwise. `ArmMboxFbInit` calls it. On QEMU virt the ramfb
-framebuffer is an ordinary `MAllocAligned` block in Adam's heap and is left cacheable.
+framebuffer is an ordinary `MAllocAligned` block in the Anokos task's heap and is left cacheable.

@@ -193,7 +193,7 @@ public Bool GfxInit(CGfxBackend *be=NULL)
     be=GfxSoftBackend;
   }
   MemSet(&gfx,0,sizeof(CGfxGlbls));
-  gfx.mem_task=adam_task;
+  gfx.mem_task=anokos_task;
   gfx.be=be;
   gfx.w=be->w;
   gfx.h=be->h;

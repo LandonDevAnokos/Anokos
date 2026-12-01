@@ -38,6 +38,8 @@ def compile_project(path, out=None, map_out=None, root=None, arch="x86_64",
     rel = os.path.relpath(os.path.abspath(path), root).replace(os.sep, "/")
     if rel.startswith(".."):
         raise SystemExit(f"{path} is not under the root {root}")
+    import vfs
+    rel = vfs.image_rel(rel)  # src/Kernel/Kernel.PRJ is /System/Kernel/Kernel.PRJ in Anokos
     base, ext = os.path.splitext(rel)
     name = ("/" + base).encode("latin-1")
     kernel.Env.stdin = bytearray(kernel.DISTRO_CFG_ANSWERS if cfg is None else cfg)

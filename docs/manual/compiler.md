@@ -32,7 +32,7 @@ includes the files in this order, which is also roughly the order of the pipelin
 
 At load time `CInit` builds the tables: `CmpLoadDefines`, `CmpFillTables`, then
 `AsmHashLoad` reads `OpCodes.DD` into `cmp.asm_hash` and `UAsmHashLoad` sorts the opcodes for
-the unassembler. `AsmHashLoad` also hangs `cmp.asm_hash` off the Adam task's hash table, so
+the unassembler. `AsmHashLoad` also hangs `cmp.asm_hash` off the Anokos task's hash table, so
 every task sees keywords, registers and opcodes (see [symbols](symbols.md)).
 
 ## CCmpCtrl
@@ -270,7 +270,7 @@ that uses them (`IC_ENTER` pushes `used_reg_mask`).
 
 Kernel and compiler are the only AOT modules. `MakeAll` in
 [BootHDIns.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Anokos/Opt/Boot/BootHDIns.TC)
-runs `Cmp("/Compiler/Compiler","Compiler",,':')` and `Cmp("/Kernel/Kernel","Kernel",,':')`,
+runs `Cmp("/System/Compiler/Compiler","Compiler",,':')` and `Cmp("/System/Kernel/Kernel","Kernel",,':')`,
 writing `Compiler.BIN.Z`, `Kernel.BIN.Z` and their MAP files; the build tool's stage 1 in a VM
 (`--compiler vm`, `tools/stage1/AnokosBuild.HC`) does the same. By default the build uses
 [terryc](https://github.com/LandonDevAnokos/Anokos/blob/main/tools/terryc/README.md), this
@@ -283,10 +283,11 @@ compiler become imports.
 
 At boot, `KMain` calls `Load("Compiler",LDF_SILENT)` and then `ExeFile("StartOS")`, so
 [StartOS.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/StartOS.TC) and everything it
-includes (`/Anokos/MakeAnokos`, `~/MakeHome`) is JIT-compiled by the Adam task.
+includes (`/System/Anokos/MakeAnokos`, the utilities in `/System/Anokos/Opt` and the desktop
+environments in `/System/DesktopEnvironments`) is JIT-compiled by the Anokos task.
 
 The ARM64 kernel is built by the x86 system:
-`Cmp("/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8")` with `OPTf_ARM64` set in
+`Cmp("/System/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8")` with `OPTf_ARM64` set in
 [KernelArm64.PRJ](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KernelArm64.PRJ)
 (`tools/stage3/Arm64Build.TC`), or by terryc with `--arch arm64`. The compiler doesn't run on
 ARM64 yet. See [building](build.md).

@@ -16,7 +16,7 @@ Bool RegCache()
     return TRUE;
 }
 
-public Bool RegDft(U8 *path,U8 *val,Bool is_adam_entry=FALSE)
+public Bool RegDft(U8 *path,U8 *val,Bool is_anokos_entry=FALSE)
 {//Add code doc tree branch to registry.
   Bool res,unlock_doc;
   RegCache;
@@ -24,11 +24,11 @@ public Bool RegDft(U8 *path,U8 *val,Bool is_adam_entry=FALSE)
   if (!DocTreeFind(sys_registry_doc,path)) {
     DocTreeMake(sys_registry_doc,path);
     DocPrint(sys_registry_doc,"%s",val);
-    if (is_adam_entry) {
-      if (Fs==adam_task)
+    if (is_anokos_entry) {
+      if (Fs==anokos_task)
 	ExePrint("%s",val);
       else
-	Adam("%s",val);
+	Anokos("%s",val);
     }
     if (DrvIsWritable(*sys_registry_doc->filename.name))
       DocWrite(sys_registry_doc);
@@ -108,10 +108,10 @@ U0 RegInit()
   RegDft("Anokos/SysMsgFlags","sys_msg_flags[0]=0;\n",TRUE);
   StrPrint(buf,"registry_version=%4.3f;\n",sys_os_version);
   version_present=RegDft("Anokos/SysRegVer",buf,TRUE);
-  RegExe("Adam");
+  RegExe("Anokos");
   if (registry_version!=sys_os_version) {
     RegWrite("Anokos/SysRegVer",buf);
-    RegExe("Adam");
+    RegExe("Anokos");
   }
 }
 
@@ -120,7 +120,7 @@ U0 RegInit()
 
 public U0 AOnceFlush()
 {//Flush AOnce() buf.
-  RegWrite("Once/Adam","");
+  RegWrite("Once/Anokos","");
 }
 
 public U0 OnceFlush()
@@ -129,11 +129,11 @@ public U0 OnceFlush()
 }
 
 public U0 AOnce(U8 *fmt,...)
-{//Add Adam code to $LK,"~/Registry.TC"$, executed next boot.
+{//Add Anokos task code to $LK,"~/Registry.TC"$, executed next boot.
   U8 *buf=StrPrintJoin(NULL,fmt,argc,argv);
-  if (!Bt(&sys_run_level,RLf_ONCE_ADAM))
+  if (!Bt(&sys_run_level,RLf_ONCE_ANOKOS))
     AOnceFlush;
-  RegAppend("Once/Adam","%s\n",buf);
+  RegAppend("Once/Anokos","%s\n",buf);
   Free(buf);
 }
 
@@ -147,14 +147,14 @@ public U0 Once(U8 *fmt,...)
 }
 
 public U0 AOnceDrv(U8 drv_let=0,U8 *fmt,...)
-{//Add Adam code to drv $LK,"~/Registry.TC"$, executed next boot.
+{//Add Anokos task code to drv $LK,"~/Registry.TC"$, executed next boot.
   U8 *buf=StrPrintJoin(NULL,fmt,argc,argv);
   I64 old_drv_let=*sys_registry_doc->filename.name;
   if (drv_let)
     *sys_registry_doc->filename.name=drv_let;
-  if (!Bt(&sys_run_level,RLf_ONCE_ADAM))
+  if (!Bt(&sys_run_level,RLf_ONCE_ANOKOS))
     AOnceFlush;
-  RegAppend("Once/Adam","%s\n",buf);
+  RegAppend("Once/Anokos","%s\n",buf);
   Free(buf);
   *sys_registry_doc->filename.name=old_drv_let;
 }
@@ -176,12 +176,12 @@ public U0 OnceExe()
 {//Execute Once code. Call goes in $LK,"~/Once.TC"$.
   try {
 
-    RegDft("Once/Adam","");
-    if (RegCnt("Once/Adam")>2) {
-      Adam("RegExe(\"Once/Adam\");");
+    RegDft("Once/Anokos","");
+    if (RegCnt("Once/Anokos")>2) {
+      Anokos("RegExe(\"Once/Anokos\");");
       AOnceFlush;
     }
-    LBts(&sys_run_level,RLf_ONCE_ADAM);
+    LBts(&sys_run_level,RLf_ONCE_ANOKOS);
 
     RegDft("Once/User","");
     if (RegCnt("Once/User")>2) {
@@ -192,7 +192,7 @@ public U0 OnceExe()
 
   } catch {
     AOnceFlush;
-    LBts(&sys_run_level,RLf_ONCE_ADAM);
+    LBts(&sys_run_level,RLf_ONCE_ANOKOS);
     OnceFlush;
     LBts(&sys_run_level,RLf_ONCE_USER);
   }

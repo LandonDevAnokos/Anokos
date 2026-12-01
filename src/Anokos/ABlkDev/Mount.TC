@@ -1,6 +1,6 @@
 #help_index "Install;File/Cmd Line (Typically);Cmd Line (Typically);"
 U8 Mount2(U8 boot_drv_let,CDoc *_doc,Bool _caller_is_prtdsk)
-{//If _doc, called by $LK,"::/Kernel/KCfg.TC"$ else called by $LK,"Mount",A="MN:Mount"$().
+{//If _doc, called by $LK,"::/System/Kernel/KCfg.TC"$ else called by $LK,"Mount",A="MN:Mount"$().
   I64 cnt,total=0,num_hints,drv_let,type,unit,prt_num;
   U8 blks_buf[STR_LEN],addr_buf[STR_LEN],base0_buf[STR_LEN],base1_buf[STR_LEN],
 	*filename=NULL,*filename2=NULL,res=0;
@@ -24,7 +24,7 @@ U8 Mount2(U8 boot_drv_let,CDoc *_doc,Bool _caller_is_prtdsk)
     '\n';
     if (type=Let2BlkDevType(drv_let)) {
       whole_drv=FALSE;
-      if (_doc) { //Called by $LK,"::/Kernel/KCfg.TC"$
+      if (_doc) { //Called by $LK,"::/System/Kernel/KCfg.TC"$
 	doc=_doc;
 	make_free=FALSE;
       } else { //Called by $LK,"Mount",A="MN:Mount"$()
@@ -50,7 +50,7 @@ U8 Mount2(U8 boot_drv_let,CDoc *_doc,Bool _caller_is_prtdsk)
 	case BDT_ATAPI:
 	  num_hints=ATARep(,,&head);
 	  if (type==BDT_ATAPI && boot_drv_let)
-	    "<ENTER> to use booted CD/DVD\n"; //Only $LK,"::/Kernel/KCfg.TC"$
+	    "<ENTER> to use booted CD/DVD\n"; //Only $LK,"::/System/Kernel/KCfg.TC"$
 	  do {
 	    if (num_hints)
 	      "Enter dev number or\nport with $$PURPLE$$0x$$FG$$ prefix.\n"
@@ -102,7 +102,7 @@ U8 Mount2(U8 boot_drv_let,CDoc *_doc,Bool _caller_is_prtdsk)
 	case BDT_ATA:
 	case BDT_ATAPI:
 	  if (type==BDT_ATAPI && !*base0_buf) {
-	    DocPrint(doc,"GetBaseUnit(bd);\n"); //Only $LK,"::/Kernel/KCfg.TC"$
+	    DocPrint(doc,"GetBaseUnit(bd);\n"); //Only $LK,"::/System/Kernel/KCfg.TC"$
 	    if (drv_let==boot_drv_let)
 	      make_free=TRUE;
 	  } else
@@ -114,7 +114,7 @@ U8 Mount2(U8 boot_drv_let,CDoc *_doc,Bool _caller_is_prtdsk)
 	  break;
       }
       DocPrint(doc,"BlkDevAdd(bd,%d,%d,%d);\n",prt_num,whole_drv,make_free);
-      if (_doc) //Called by $LK,"::/Kernel/KCfg.TC"$
+      if (_doc) //Called by $LK,"::/System/Kernel/KCfg.TC"$
 	cnt++;
       else { //Called by $LK,"Mount",A="MN:Mount"$()
 	if ((cnt=ExeDoc(doc)) && whole_drv) {
@@ -129,14 +129,14 @@ U8 Mount2(U8 boot_drv_let,CDoc *_doc,Bool _caller_is_prtdsk)
     }
     total+=cnt;
   } while (cnt && !_caller_is_prtdsk ||
-	!total && _doc); //At least 1 if Called by $LK,"::/Kernel/KCfg.TC"$
+	!total && _doc); //At least 1 if Called by $LK,"::/System/Kernel/KCfg.TC"$
   Free(filename);
   Free(filename2);
   return res;
 }
 
 public U8 Mount(Bool caller_is_prtdsk=FALSE)
-{//Mount drives. Called from $LK,"DskPrt(Mount)",A="FF:::/Anokos/ABlkDev/DskPrt.TC,Mount("$.
+{//Mount drives. Called from $LK,"DskPrt(Mount)",A="FF:::/System/Anokos/ABlkDev/DskPrt.TC,Mount("$.
   return Mount2(0,NULL,caller_is_prtdsk);
 }
 

@@ -1,0 +1,260 @@
+//FdeFa session: the FdeFa task (desktop, taskbar, start button) and
+//$LK,"FdeFaStart",A="MN:FdeFaStart"$(), which Desktop("FdeFa"); calls.
+
+#help_index "Desktop/FdeFa"
+
+U0 FdeSrvTick()
+{//Runs in the window server every frame: flush terminal windows.
+  I64 i;
+  CWnd *w;
+  TmTick; //Task Monitor: CPU time of each task
+  for (i=0;i<wnd.cnt;i++) {
+    w=wnd.z[i];
+    if (w->on_destroy==&FdeTermWndDel)
+      FdeTermTick(w);
+  }
+}
+
+U0 FdeCtrlAltT(I64)
+{//Ctrl+Alt+T: a new terminal window.
+  if (fde.running && TaskValidate(fde.task) && fde.wd)
+    TaskMsg(fde.task,0,WND_MSG_CMD,WND_CMD_TERM,fde.wd,0);
+}
+
+U0 FdeHomeDirs()
+{//Make the user's folders, and put the wallpaper in Pictures.
+  if (!DrvIsWritable)
+    return;
+  try {
+    if (!IsDir("~/Documents")) DirMk("~/Documents");
+    if (!IsDir("~/Pictures")) DirMk("~/Pictures");
+    if (!IsDir("~/Music")) DirMk("~/Music");
+    if (!IsDir("~/Videos")) DirMk("~/Videos");
+    if (!IsDir("~/Downloads")) DirMk("~/Downloads");
+    if (!FileFind("~/Pictures/StarvedRock.jpg") && FileFind(FDE_WALL_DFT))
+      Copy(FDE_WALL_DFT,"~/Pictures/StarvedRock.jpg");
+  } catch
+    Fs->catch_except=TRUE;
+}
+
+U8 *FdeStepName(I64 step)
+{
+  switch (step) {
+    case 0: return "not started";
+    case 1: return "theme";
+    case 2: return "home folders";
+    case 3: return "wallpaper";
+    case 4: return "windows";
+    case 5: return "desktop icons";
+    case 6: return "taskbar";
+    case 7: return "running";
+  }
+  return "?";
+}
+
+U0 FdeEvt(CWndEvt *e)
+{
+  if (e->code==WND_MSG_CMD) {
+    switch (e->cmd) {
+      case WND_CMD_MENU:
+	FdeStartMenu;
+	break;
+      case WND_CMD_TERM:
+	FdeTermNew;
+	break;
+      case WND_CMD_TASKS:
+	FdeTaskMonNew;
+	break;
+      case FDE_CMD_WALL:
+	FdeWallMake;
+	FdeDeskRedrawAll;
+	break;
+      case WND_CMD_CONTEXT:
+	if (e->w==fde.wd)
+	  FdeDeskMenu(FdeDeskSelected,gfx.w/3,gfx.h/3);
+	break;
+    }
+    return;
+  }
+  if (e->code==MSG_KEY_DOWN) {
+    if (e->w==fde.wd || !e->w)
+      FdeDeskKey(e);
+    return;
+  }
+  if (e->w==fde.wd)
+    FdeDeskMs(e);
+  else if (e->w==fde.bar)
+    FdeBarMs(e);
+  else if (e->w==fde.orb)
+    FdeOrbMs(e);
+}
+
+U0 FdeTask(I64)
+{
+  CWndEvt e;
+  CDateStruct ds;
+  I64 S;
+  BreakLock;
+  LBts(&Fs->display_flags,DISPLAYf_NOT_RAW);
+  fde.task=Fs;
+  fde.desk_hot=fde.task_hot=-1;
+  fde.step=1;
+  FdeBarLayout;
+  FdeThemeInit;
+  S=fde.s;
+  fde.step=2;
+  FdeHomeDirs;
+  fde.step=3;
+  FdeWallMake;
+  fde.step=4;
+  fde.wd=WndNew("Desktop",0,0,gfx.w,gfx.h,
+	WNDF_BOTTOM|WNDF_MOUSE|WNDF_NOLIST|WNDF_CLOSE_MSG,0);
+  fde.bar=WndNew("Taskbar",fde.bar_x,fde.bar_y,fde.bar_w,fde.bar_h,
+	WNDF_TOP|WNDF_GLASS|WNDF_MOUSE|WNDF_NOFOCUS|WNDF_NOLIST|WNDF_CLOSE_MSG,0);
+  fde.orb=WndNew("Start",fde.orb_x,fde.orb_y,fde.orb_sz,fde.orb_sz,
+	WNDF_TOP|WNDF_GLASS|WNDF_MOUSE|WNDF_NOFOCUS|WNDF_NOLIST|WNDF_CLOSE_MSG,0);
+  if (!fde.wd || !fde.bar || !fde.orb) {
+    fde.quit=FDE_QUIT_TERM;
+    return;
+  }
+  wnd.root=fde.wd;
+  fde.step=5;
+  FdeDeskLoad;
+  FdeDeskRedrawAll;
+  fde.step=6;
+  FdeBarDraw;
+  FdeOrbDraw;
+  fde.step=7;
+  WndFocus(fde.wd);
+  wnd.tick=&FdeSrvTick;
+  CtrlAltCBSet('T',&FdeCtrlAltT,"Cmd/Terminal window");
+  no_warn S;
+  while (!fde.quit) {
+    try {
+      if (WndEvtGet(&e,0.5) && e.code!=WND_MSG_CLOSE)
+	FdeEvt(&e);
+      Date2Struct(&ds,Now);
+      if (fde.bar_change!=wnd.change_cnt || ds.min!=fde.clock_min ||
+	    FdeWifiSig!=fde.wifi_sig)
+	FdeBarDraw;
+    } catch {
+      PutExcept;
+      Fs->catch_except=TRUE;
+    }
+  }
+}
+
+U0 FdeEnd(CTask *fde_task)
+{//Close every window, stop the window server, give the screen back.
+  I64 i;
+  F64 t0;
+  CTask *task;
+  wnd.tick=NULL;
+  TmUnhook;
+  for (i=0;i<wnd.cnt;i++) {
+    task=wnd.z[i]->task;
+    if (task!=fde_task && task!=Fs && TaskValidate(task))
+      Kill(task,FALSE);
+  }
+  if (TaskValidate(fde_task) && fde_task!=Fs)
+    Kill(fde_task,FALSE);
+  t0=tS;
+  while (tS-t0<2.0) {//Let them die
+    for (i=0;i<wnd.cnt;i++)
+      if (TaskValidate(wnd.z[i]->task) && wnd.z[i]->task!=Fs)
+	goto fe_wait;
+    break;
+fe_wait:
+    Sleep(20);
+  }
+  WndStop;
+  FdeDeskFree;
+  GfxSurfDel(fde.wall);
+  fde.wall=NULL;
+  fde.wd=fde.bar=fde.orb=NULL;
+  CtrlAltCBSet('T',NULL);
+  TermLock(&term);
+  term.paused=FALSE;
+  term.all_dirty=TRUE;
+  TermRender(&term);
+  TermUnlock(&term);
+  sys_focus_task=Fs;
+  fde.running=FALSE;
+}
+
+public U0 FdeFaStart()
+{//Start FdeFa. Returns to the terminal when you leave it.
+  CTask *task;
+  I64 quit,step,frames;
+  F64 t0;
+  Bool srv;
+  if (fde.running) {
+    "FdeFa is already running.\n";
+    return;
+  }
+  if (!Bt(&sys_run_level,RLf_VBE) || vbe.bpp!=32) {
+    "FdeFa needs a 32-bit framebuffer.\n";
+    return;
+  }
+  "FdeFa: %dx%d, starting the window system
+",vbe.width,vbe.height;
+  FdeCfgLoad;
+  if (!WndStart) {
+    "The window system didn't start.\n";
+    return;
+  }
+  fde.s=1;
+  if (gfx.h>=1400)
+    fde.s=2; //HiDPI screens such as a MacBook Pro's 2880x1800
+  fde.f_ui=GfxFontGet(12*fde.s);
+  fde.f_bold=GfxFontGet(12*fde.s,TRUE);
+  fde.f_title=GfxFontGet(13*fde.s);
+  fde.f_small=GfxFontGet(11*fde.s);
+  fde.f_big=GfxFontGet(16*fde.s);
+  "FdeFa: fonts loaded, starting the desktop
+";
+  if (!fde.f_ui || !fde.f_bold || !fde.f_title) {
+    WndStop;
+    "FdeFa can't find its fonts in /System/Anokos/Fonts.\n";
+    return;
+  }
+  fde.running=TRUE;
+  fde.quit=0;
+  fde.step=0;
+  term.paused=TRUE; //The window server is the input pump now
+  task=Spawn(&FdeTask,NULL,"FdeFa");
+  t0=tS;
+  while (TaskValidate(task) && !fde.quit) {
+    Sleep(50);
+    if (fde.step<7 && tS-t0>30.0) {//Watchdog: no desktop after 30 s
+      quit=FDE_QUIT_STUCK;
+      fde.quit=quit;
+    }
+  }
+  quit=fde.quit;
+  step=fde.step;
+  frames=gfx.frames;
+  srv=TaskValidate(wnd.srv_task);
+  FdeEnd(task);
+  if (quit==FDE_QUIT_STUCK || step<7) {
+    "FdeFa didn't start: it stopped at step %d (%s).
+",step,FdeStepName(step);
+    "Window server running: %d, frames shown: %d, debug mode: %d.
+",
+	  srv,frames,IsDbgMode;
+    "Desktop; tries again. DeskAutoStart(OFF); boots to this terminal.
+";
+    return;
+  }
+  switch (quit) {
+    case FDE_QUIT_REBOOT:
+      Reboot;
+      break;
+    case FDE_QUIT_OFF:
+      PowerOff;
+      break;
+    case 0:
+      "FdeFa stopped.\n";
+      break;
+  }
+}

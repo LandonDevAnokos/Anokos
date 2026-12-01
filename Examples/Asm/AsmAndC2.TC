@@ -11,18 +11,18 @@ I64 glbl_ona=Freq2Ona(400),glbl_ona_step=10,glbl_ona_base=Freq2Ona(100);
 
 asm {
 //Opcodes are slightly different to make writing my x86_64 assembler easier.
-//See $LK,"::/Compiler/OpCodes.DD"$.
+//See $LK,"::/System/Compiler/OpCodes.DD"$.
 
 JIFFIES_MSG:	DU8 "Jiffies:",0;
 
-//See $LK,"::/Kernel/StrA.TC",A="FL:::/Kernel/StrA.TC,1"$ and $LK,"::/Kernel/KUtils.TC"$.
+//See $LK,"::/System/Kernel/StrA.TC",A="FL:::/System/Kernel/StrA.TC,1"$ and $LK,"::/System/Kernel/KUtils.TC"$.
 
 _BEEPS2::
 //You can clobber RAX,RBX,RCX,RDX,R8,R9.  The compiler expects that.
 //See $LK,"REGG_CLOBBERED",A="MN:REGG_CLOBBERED"$ and $LK,"REGG_STK_TMP",A="MN:REGG_STK_TMP"$.
 	PUSH	RBP
 	MOV	RBP,RSP
-	MOV	RCX,U64 SF_ARG1[RBP] //$LK,"SF_ARG1",A="FF:::/Kernel/KernelA.TH,SF_ARG1"$
+	MOV	RCX,U64 SF_ARG1[RBP] //$LK,"SF_ARG1",A="FF:::/System/Kernel/KernelA.TH,SF_ARG1"$
 
 	PUSH	U64 [&cnts.jiffies]
 

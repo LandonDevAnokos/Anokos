@@ -1,0 +1,699 @@
+//Task Monitor: the list pages, Processes, Users, Details and Startup.
+//Rows are rebuilt from the snapshot after every sample; the selection is
+//kept by task number, so it stays on the same process.
+
+#help_index "Desktop/FdeFa/Task Monitor"
+
+#define TMC_PUB		20	//Startup columns
+#define TMC_SSTAT	21
+#define TMC_IMPACT	22
+#define TM_COLS		10
+
+class CTmCols
+{
+  I64	n,x[TM_COLS+1],id[TM_COLS];
+  Bool	right[TM_COLS];
+};
+
+U8 *TmColName(CTm *t,I64 id)
+{
+  switch (id) {
+    case TMC_NAME:
+      if (t->tab==TMT_USERS) return "User";
+      return "Name";
+    case TMC_PID:	return "PID";
+    case TMC_STATUS:	return "Status";
+    case TMC_CORE:	return "Core";
+    case TMC_CPU:	return "CPU";
+    case TMC_TIME:	return "CPU time";
+    case TMC_MEM:
+      if (t->tab==TMT_DETAILS) return "Memory";
+      return "Memory";
+    case TMC_ALLOC:	return "Allocated";
+    case TMC_DESC:	return "Description";
+    case TMC_PUB:	return "Publisher";
+    case TMC_SSTAT:	return "Status";
+    case TMC_IMPACT:	return "Startup impact";
+  }
+  return "";
+}
+
+U0 TmColAdd(CTmCols *c,I64 id,I64 w,Bool right=FALSE)
+{//w<0: takes what is left (one such column).
+  c->id[c->n]=id;
+  c->x[c->n]=w;
+  c->right[c->n]=right;
+  c->n++;
+}
+
+U0 TmColsGet(CTm *t,CTmCols *c,I64 x0,I64 x1)
+{//Column ids and x positions (c->x[n] is the right end) for this tab.
+  I64 S=fde.s,i,fixed=0,flex,x,w;
+  c->n=0;
+  if (t->fewer) {//Fewer details: just the apps' names
+    TmColAdd(c,TMC_NAME,-1);
+    goto cg_place;
+  }
+  switch (t->tab) {
+    case TMT_PROCS:
+    case TMT_USERS:
+      TmColAdd(c,TMC_NAME,-1);
+      TmColAdd(c,TMC_STATUS,96*S);
+      TmColAdd(c,TMC_CPU,66*S,TRUE);
+      TmColAdd(c,TMC_MEM,88*S,TRUE);
+      break;
+    case TMT_DETAILS:
+      TmColAdd(c,TMC_NAME,128*S);
+      TmColAdd(c,TMC_PID,48*S,TRUE);
+      TmColAdd(c,TMC_STATUS,92*S);
+      TmColAdd(c,TMC_CORE,44*S,TRUE);
+      TmColAdd(c,TMC_CPU,44*S,TRUE);
+      TmColAdd(c,TMC_TIME,72*S,TRUE);
+      TmColAdd(c,TMC_MEM,80*S,TRUE);
+      TmColAdd(c,TMC_ALLOC,80*S,TRUE);
+      TmColAdd(c,TMC_DESC,-1);
+      break;
+    case TMT_START:
+      TmColAdd(c,TMC_NAME,-1);
+      TmColAdd(c,TMC_PUB,110*S);
+      TmColAdd(c,TMC_SSTAT,90*S);
+      TmColAdd(c,TMC_IMPACT,110*S);
+      break;
+  }
+cg_place:
+  for (i=0;i<c->n;i++)
+    if (c->x[i]>0)
+      fixed+=c->x[i];
+  flex=MaxI64(80*S,x1-x0-fixed);
+  x=x0;
+  for (i=0;i<c->n;i++) {
+    w=c->x[i];
+    if (w<0) w=flex;
+    c->x[i]=x;
+    x+=w;
+  }
+  c->x[c->n]=x;
+}
+
+//***** Layout of a list page *****
+
+I64 TmBarH(CTm *t)
+{//The strip below the list with the buttons.
+  return 40*fde.s;
+}
+
+U0 TmListRect(CTm *t,I64 *_x,I64 *_y,I64 *_w,I64 *_h)
+{//The list's box, header included.
+  I64 S=fde.s,px,py,pw,ph;
+  if (t->fewer) {
+    *_x=0;
+    *_y=0;
+    *_w=t->w->client.w;
+    *_h=t->w->client.h-TmBarH(t);
+    return;
+  }
+  TmPage(t,&px,&py,&pw,&ph);
+  *_x=px+8*S;
+  *_y=py+8*S;
+  *_w=pw-16*S;
+  *_h=ph-16*S-TmBarH(t)+8*S;
+  if (t->tab==TMT_START) {//Room for the line above the list
+    *_y+=20*S;
+    *_h-=20*S;
+  }
+}
+
+I64 TmHeadH(CTm *t)
+{
+  if (t->fewer) return 0;
+  if (t->tab==TMT_PROCS || t->tab==TMT_USERS)
+    return 40*fde.s; //Two lines: the total, then the name
+  return 24*fde.s;
+}
+
+I64 TmVisRows(CTm *t)
+{
+  I64 x,y,w,h;
+  TmListRect(t,&x,&y,&w,&h);
+  return MaxI64(1,(h-TmHeadH(t)-2)/t->row_h);
+}
+
+//***** Rows *****
+
+Bool TmIsExp(CTm *t,I64 num)
+{
+  I64 i;
+  for (i=0;i<t->exp_n;i++)
+    if (t->exp[i]==num)
+      return TRUE;
+  return FALSE;
+}
+
+U0 TmExpSet(CTm *t,I64 num,Bool on)
+{
+  I64 i;
+  for (i=0;i<t->exp_n;i++)
+    if (t->exp[i]==num) {
+      if (!on)
+	t->exp[i]=t->exp[--t->exp_n];
+      return;
+    }
+  if (on && t->exp_n<TM_EXP)
+    t->exp[t->exp_n++]=num;
+}
+
+I64 TmCmp(CTm *t,CTmProc *a,CTmProc *b,I64 col,I64 dir)
+{//<0 if a goes before b.
+  I64 r=0;
+  switch (col) {
+    case TMC_NAME:
+      if (t->tab==TMT_DETAILS) r=StrICmp(a->name,b->name);
+      else r=StrICmp(a->show,b->show);
+      break;
+    case TMC_PID:	r=a->num-b->num;	break;
+    case TMC_STATUS:	r=a->suspended-b->suspended; break;
+    case TMC_CORE:	r=a->core-b->core;	break;
+    case TMC_CPU:	r=a->cpu10-b->cpu10;	break;
+    case TMC_TIME:	r=a->hits-b->hits;	break;
+    case TMC_MEM:	r=a->mem-b->mem;	break;
+    case TMC_ALLOC:	r=a->alloc-b->alloc;	break;
+    case TMC_DESC:	r=StrICmp(a->title,b->title); break;
+  }
+  if (!r) r=a->num-b->num;
+  return r*dir;
+}
+
+I64 TmSorted(CTm *t,I64 *idx,I64 kind,Bool idle)
+{//Process numbers (indexes into d->p) of a kind (all, if kind<0), sorted
+//the way the tab is.
+  CTmData *d=t->d;
+  I64 i,j,k,n=0,col,dir;
+  if (t->tab==TMT_DETAILS) {
+    col=t->sort;
+    dir=t->sort_dir;
+  } else {
+    col=t->psort;
+    dir=t->psort_dir;
+  }
+  for (i=0;i<d->n;i++) {
+    if (d->p[i].kind==TMK_IDLE && !idle) goto ts_next;
+    if (kind>=0 && d->p[i].kind!=kind) goto ts_next;
+    k=n++;
+    while (k>0 && TmCmp(t,&d->p[i],&d->p[idx[k-1]],col,dir)<0) {
+      idx[k]=idx[k-1];
+      k--;
+    }
+    idx[k]=i;
+ts_next:
+    j=0;
+  }
+  no_warn j;
+  return n;
+}
+
+U0 TmRowAdd(CTm *t,I64 type,I64 kind,I64 idx,I64 num)
+{
+  CTmRow *r;
+  if (t->n_rows>=TM_ROWS) return;
+  r=&t->rows[t->n_rows++];
+  r->type=type;
+  r->kind=kind;
+  r->idx=idx;
+  r->num=num;
+}
+
+U0 TmRowsProc(CTm *t,I64 i)
+{//A process row, and its windows if it is an expanded app.
+  CTmProc *p=&t->d->p[i];
+  I64 j;
+  TmRowAdd(t,TMR_PROC,p->kind,i,p->num);
+  if (p->kind==TMK_APP && TmIsExp(t,p->num))
+    for (j=0;j<p->nwnd;j++)
+      TmRowAdd(t,TMR_WND,p->kind,j,p->num);
+}
+
+U0 TmRowsBuild(CTm *t)
+{
+  CTmData *d=t->d;
+  I64 i,k,n,idx[TM_PROCS];
+  t->n_rows=0;
+  if (t->fewer) {
+    n=TmSorted(t,idx,TMK_APP,FALSE);
+    for (i=0;i<n;i++)
+      TmRowAdd(t,TMR_PROC,TMK_APP,idx[i],d->p[idx[i]].num);
+    goto rb_done;
+  }
+  switch (t->tab) {
+    case TMT_PROCS:
+      if (t->group)
+	for (k=0;k<TMK_CNT;k++) {
+	  n=TmSorted(t,idx,k,FALSE);
+	  if (!n) goto rb_next;
+	  TmRowAdd(t,TMR_GROUP,k,n,-1);
+	  if (!t->grp_closed[k])
+	    for (i=0;i<n;i++)
+	      TmRowsProc(t,idx[i]);
+rb_next:
+	  n=0;
+	}
+      else {
+	n=TmSorted(t,idx,-1,FALSE);
+	for (i=0;i<n;i++)
+	  TmRowsProc(t,idx[i]);
+      }
+      break;
+    case TMT_USERS:
+      TmRowAdd(t,TMR_USER,0,0,-2);
+      if (t->users_open) {
+	n=TmSorted(t,idx,-1,FALSE);
+	for (i=0;i<n;i++)
+	  if (d->p[idx[i]].kind!=TMK_SYS)
+	    TmRowAdd(t,TMR_PROC,d->p[idx[i]].kind,idx[i],d->p[idx[i]].num);
+      }
+      break;
+    case TMT_DETAILS:
+      n=TmSorted(t,idx,-1,TRUE);
+      for (i=0;i<n;i++)
+	TmRowAdd(t,TMR_PROC,d->p[idx[i]].kind,idx[i],d->p[idx[i]].num);
+      break;
+    case TMT_START:
+      for (i=0;i<desk_env_cnt;i++)
+	TmRowAdd(t,TMR_PROC,0,i,i);
+      break;
+  }
+rb_done:
+  t->top=ClampI64(t->top,0,MaxI64(0,t->n_rows-TmVisRows(t)));
+}
+
+Bool TmRowSel(CTm *t,CTmRow *r)
+{//Is r the selected row?
+  if (t->tab==TMT_START && !t->fewer)
+    return r->idx==t->start_sel;
+  switch (r->type) {
+    case TMR_GROUP:
+      return t->sel_num==-1-r->kind;
+    case TMR_USER:
+      return t->sel_num==-10;
+    case TMR_PROC:
+      return t->sel_num==r->num && t->sel_wnd<0;
+    case TMR_WND:
+      return t->sel_num==r->num && t->sel_wnd==r->idx;
+  }
+  return FALSE;
+}
+
+I64 TmSelRow(CTm *t)
+{//The selected row, or -1.
+  I64 i;
+  for (i=0;i<t->n_rows;i++)
+    if (TmRowSel(t,&t->rows[i]))
+      return i;
+  return -1;
+}
+
+U0 TmSelect(CTm *t,I64 i)
+{//Select row i.
+  CTmRow *r;
+  if (!(0<=i<t->n_rows)) return;
+  r=&t->rows[i];
+  if (t->tab==TMT_START && !t->fewer) {
+    t->start_sel=r->idx;
+    return;
+  }
+  t->sel_wnd=-1;
+  switch (r->type) {
+    case TMR_GROUP:	t->sel_num=-1-r->kind;	break;
+    case TMR_USER:	t->sel_num=-10;		break;
+    case TMR_PROC:	t->sel_num=r->num;	break;
+    case TMR_WND:
+      t->sel_num=r->num;
+      t->sel_wnd=r->idx;
+      break;
+  }
+}
+
+U0 TmShowSel(CTm *t)
+{//Scroll so the selected row shows.
+  I64 i=TmSelRow(t),n=TmVisRows(t);
+  if (i<0) return;
+  if (i<t->top) t->top=i;
+  if (i>=t->top+n) t->top=i-n+1;
+}
+
+CTmProc *TmSelProc(CTm *t)
+{//The selected process, or NULL.
+  if (t->sel_num<0 || t->tab==TMT_START && !t->fewer)
+    return NULL;
+  return TmFind(t->d,t->sel_num);
+}
+
+//***** Drawing a list *****
+
+U8 *TmStatus(CTmProc *p,Bool details)
+{
+  if (p->suspended) return "Suspended";
+  if (p->hung) return "Not responding";
+  if (details) return "Running";
+  return "";
+}
+
+CGfxSurf *TmProcIcon(CTmProc *p)
+{
+  switch (p->kind) {
+    case TMK_APP:
+      if (p->nwnd && p->wnds[0]->icon)
+	return p->wnds[0]->icon;
+      return FdeIcon("FileGeneric",16);
+    case TMK_BG:	return FdeIcon("Settings",16);
+    case TMK_SYS:	return FdeIcon("AnokosLogo",16);
+  }
+  return FdeIcon("Computer",16);
+}
+
+U0 TmCellText(CGfxSurf *s,CTmCols *c,I64 i,I64 y,U8 *st,U32 col=TM_TEXT)
+{//Text in column i, cut to fit.
+  I64 S=fde.s,x0=c->x[i],x1=c->x[i+1],w;
+  CGfxFont *f=fde.f_ui;
+  if (c->right[i]) {
+    w=MinI64(GfxFontW(f,st),x1-x0-12*S);
+    FdeText(s,x1-8*S-w,y,st,col,f,x1-x0-12*S);
+  } else
+    FdeText(s,x0+6*S,y,st,col,f,x1-x0-10*S);
+}
+
+U0 TmDrawRow(CTm *t,CGfxSurf *s,CTmCols *c,CTmRow *r,I64 y,I64 x0,I64 x1)
+{
+  CTmData *d=t->d;
+  CTmProc *p=NULL;
+  CDeskEnv *de;
+  CWnd *w;
+  I64 S=fde.s,i,id,rh=t->row_h,ty=y+(rh-fde.f_ui->line_h)/2,ind=0,mem,cpu,
+	nx;
+  U8 buf[96];
+  CGfxSurf *ic=NULL;
+  Bool sel=TmRowSel(t,r),open;
+  if (r->type==TMR_PROC && (t->tab!=TMT_START || t->fewer))
+    p=&d->p[r->idx];
+  else if (r->type==TMR_WND)
+    p=TmFind(d,r->num);
+//Heat map behind CPU and Memory (Processes and Users)
+  if ((t->tab==TMT_PROCS || t->tab==TMT_USERS) && !t->fewer)
+    for (i=0;i<c->n;i++) {
+      id=c->id[i];
+      if (id!=TMC_CPU && id!=TMC_MEM) goto dr_heat;
+      cpu=-1;
+      if (r->type==TMR_PROC && p) {
+	cpu=p->cpu10;
+	mem=p->mem;
+      } else if (r->type==TMR_USER)
+	cpu=TmTotal(d,-1,&mem);
+      if (cpu<0) goto dr_heat;
+      if (id==TMC_CPU)
+	GfxFill(s,c->x[i],y,c->x[i+1]-c->x[i],rh,TmHeat(cpu,300));
+      else
+	GfxFill(s,c->x[i],y,c->x[i+1]-c->x[i],rh,
+	      TmHeat(mem,MaxI64(1,d->mem_total/16)));
+dr_heat:
+      id=0;
+    }
+  if (sel)
+    GfxRRect(s,x0+1,y,x1-x0-2,rh-S,2*S,0xB0DCEBFC,0xB0C1DCFC,GFXM_OVER);
+  else if (t->hot_row>=0 && &t->rows[t->hot_row]==r)
+    GfxRRect(s,x0+1,y,x1-x0-2,rh-S,2*S,0x80E5F3FB,0x80D9ECFA,GFXM_OVER);
+  if (sel)
+    GfxRRectLine(s,x0+1,y,x1-x0-2,rh-S,2*S,0xFF7DA2CE);
+  for (i=0;i<c->n;i++) {
+    id=c->id[i];
+    switch (r->type) {
+      case TMR_GROUP:
+	if (id==TMC_NAME) {
+	  TmChevron(s,c->x[i]+6*S,y+rh/2-4*S,!t->grp_closed[r->kind],
+		0x4D6185);
+	  switch (r->kind) {
+	    case TMK_APP: StrPrint(buf,"Apps (%d)",r->idx); break;
+	    case TMK_BG:
+	      StrPrint(buf,"Background processes (%d)",r->idx);
+	      break;
+	    default: StrPrint(buf,"Anokos processes (%d)",r->idx);
+	  }
+	  FdeText(s,c->x[i]+20*S,ty,buf,TM_BLUE,fde.f_bold,
+		c->x[c->n]-c->x[i]-24*S);
+	}
+	break;
+      case TMR_USER:
+	cpu=TmTotal(d,-1,&mem);
+	switch (id) {
+	  case TMC_NAME:
+	    TmChevron(s,c->x[i]+6*S,y+rh/2-4*S,t->users_open,0x4D6185);
+	    ic=FdeIcon("UserFolder",16);
+	    if (ic) GfxBlitAlpha(s,c->x[i]+20*S,y+(rh-ic->h)/2,ic);
+	    StrPrint(buf,"Anokos User (%d)",d->cnt[TMK_APP]+d->cnt[TMK_BG]);
+	    FdeText(s,c->x[i]+42*S,ty,buf,TM_TEXT,fde.f_ui,
+		  c->x[i+1]-c->x[i]-46*S);
+	    break;
+	  case TMC_CPU:	TmCellText(s,c,i,ty,TmPct10(cpu,buf)); break;
+	  case TMC_MEM:	TmCellText(s,c,i,ty,TmBytes(mem,buf)); break;
+	}
+	break;
+      case TMR_WND:
+	if (id==TMC_NAME && p && r->idx<p->nwnd) {
+	  w=p->wnds[r->idx];
+	  if (WndValid(w)) {
+	    nx=c->x[i]+44*S;
+	    if (w->icon) GfxBlitAlpha(s,nx-22*S,y+(rh-w->icon->h)/2,w->icon);
+	    FdeText(s,nx,ty,w->title,TM_TEXT,fde.f_ui,c->x[i+1]-nx-4*S);
+	  }
+	}
+	break;
+      case TMR_PROC:
+	if (t->tab==TMT_START && !t->fewer) {
+	  de=&desk_envs[r->idx];
+	  open=desk_env_autostart && !StrICmp(de->name,desk_env_dft);
+	  switch (id) {
+	    case TMC_NAME:
+	      ic=FdeIcon("Computer",16);
+	      if (ic) GfxBlitAlpha(s,c->x[i]+6*S,y+(rh-ic->h)/2,ic);
+	      StrPrint(buf,"%s desktop",de->name);
+	      FdeText(s,c->x[i]+28*S,ty,buf,TM_TEXT,fde.f_ui,
+		    c->x[i+1]-c->x[i]-32*S);
+	      break;
+	    case TMC_PUB:	TmCellText(s,c,i,ty,"Anokos"); break;
+	    case TMC_SSTAT:
+	      if (open) TmCellText(s,c,i,ty,"Enabled");
+	      else TmCellText(s,c,i,ty,"Disabled");
+	      break;
+	    case TMC_IMPACT:
+	      if (open) TmCellText(s,c,i,ty,"High");
+	      else TmCellText(s,c,i,ty,"None");
+	      break;
+	  }
+	  break;
+	}
+	if (!p) break;
+	switch (id) {
+	  case TMC_NAME:
+	    nx=c->x[i]+6*S;
+	    if (t->tab==TMT_PROCS && !t->fewer) {
+	      if (t->group) nx+=12*S;
+	      if (p->kind==TMK_APP && p->nwnd)
+		TmChevron(s,nx-2*S,y+rh/2-4*S,TmIsExp(t,p->num),0x4D6185);
+	      nx+=14*S;
+	    }
+	    if (t->tab==TMT_USERS) nx+=28*S;
+	    ic=TmProcIcon(p);
+	    if (ic) GfxBlitAlpha(s,nx,y+(rh-ic->h)/2,ic);
+	    nx+=22*S;
+	    if (t->tab==TMT_DETAILS)
+	      StrCpy(buf,p->name);
+	    else if (p->kind==TMK_APP && p->nwnd>1)
+	      StrPrint(buf,"%s (%d)",p->show,p->nwnd);
+	    else
+	      StrCpy(buf,p->show);
+	    FdeText(s,nx,ty,buf,TM_TEXT,fde.f_ui,c->x[i+1]-nx-4*S);
+	    break;
+	  case TMC_PID:
+	    StrPrint(buf,"%d",p->num);
+	    TmCellText(s,c,i,ty,buf);
+	    break;
+	  case TMC_STATUS:
+	    if (p->hung)
+	      TmCellText(s,c,i,ty,TmStatus(p,t->tab==TMT_DETAILS),0xC00000);
+	    else
+	      TmCellText(s,c,i,ty,TmStatus(p,t->tab==TMT_DETAILS),TM_DIM);
+	    break;
+	  case TMC_CORE:
+	    StrPrint(buf,"%d",p->core);
+	    TmCellText(s,c,i,ty,buf);
+	    break;
+	  case TMC_CPU:
+	    if (t->tab==TMT_DETAILS)
+	      StrPrint(buf,"%02d",(p->cpu10+5)/10);
+	    else
+	      TmPct10(p->cpu10,buf);
+	    TmCellText(s,c,i,ty,buf);
+	    break;
+	  case TMC_TIME:
+	    TmCellText(s,c,i,ty,TmTime(p->hits,buf));
+	    break;
+	  case TMC_MEM:
+	    if (p->kind!=TMK_IDLE)
+	      TmCellText(s,c,i,ty,TmBytes(p->mem,buf));
+	    break;
+	  case TMC_ALLOC:
+	    if (p->kind!=TMK_IDLE)
+	      TmCellText(s,c,i,ty,TmBytes(p->alloc,buf));
+	    break;
+	  case TMC_DESC:
+	    TmCellText(s,c,i,ty,p->title,TM_DIM);
+	    break;
+	}
+	break;
+    }
+  }
+}
+
+U0 TmDrawHead(CTm *t,CGfxSurf *s,CTmCols *c,I64 x,I64 y,I64 w)
+{//Column headers. Processes and Users show the totals above CPU and
+//Memory, as Windows 10 does.
+  CTmData *d=t->d;
+  I64 S=fde.s,i,id,hh=TmHeadH(t),tx,tw,sorted,dir,mem=0;
+  U8 buf[32],*l;
+  CGfxFont *f=fde.f_ui,*fb=t->f_val;
+  GfxGradV(s,x,y,w,hh,0xFFFFFF,0xF7F8FA);
+  GfxFill(s,x,y+hh-1,w,1,0xD5D5D5);
+  if (t->tab==TMT_DETAILS) {
+    sorted=t->sort;
+    dir=t->sort_dir;
+  } else if (t->tab==TMT_START) {
+    sorted=-1;
+    dir=1;
+  } else {
+    sorted=t->psort;
+    dir=t->psort_dir;
+  }
+  for (i=0;i<c->n;i++) {
+    id=c->id[i];
+    l=TmColName(t,id);
+    if (i)
+      GfxFill(s,c->x[i],y+3*S,1,hh-6*S,0xE5E5E5);
+    if (hh>30*S) {//Two lines
+      if (id==TMC_CPU || id==TMC_MEM) {
+	if (id==TMC_CPU)
+	  StrPrint(buf,"%d%%",(d->cpu10+5)/10);
+	else if (d->mem_total)
+	  StrPrint(buf,"%d%%",d->mem_used*100/d->mem_total);
+	tw=GfxFontW(fb,buf);
+	FdeText(s,c->x[i+1]-8*S-tw,y+3*S,buf,0x1E1E1E,fb);
+	tw=GfxFontW(f,l);
+	FdeText(s,c->x[i+1]-8*S-tw,y+hh-f->line_h-4*S,l,0x4C607A,f);
+      } else
+	FdeText(s,c->x[i]+6*S,y+hh-f->line_h-4*S,l,0x4C607A,f,
+	      c->x[i+1]-c->x[i]-10*S);
+    } else {
+      if (c->right[i]) {
+	tw=GfxFontW(f,l);
+	tx=c->x[i+1]-8*S-tw;
+      } else
+	tx=c->x[i]+6*S;
+      FdeText(s,tx,y+(hh-f->line_h)/2,l,0x4C607A,f,c->x[i+1]-c->x[i]-10*S);
+    }
+    if (id==sorted) {//Sort arrow on top, Windows 7 style
+      tx=(c->x[i]+c->x[i+1])/2;
+      for (tw=0;tw<4*S;tw++)
+	if (dir>0)
+	  GfxFill(s,tx-tw,y+S+tw,2*tw+1,1,0x97A5B8);
+	else
+	  GfxFill(s,tx-(4*S-1-tw),y+S+tw,2*(4*S-1-tw)+1,1,0x97A5B8);
+    }
+  }
+  no_warn mem;
+}
+
+U0 TmDrawList(CTm *t)
+{
+  CGfxSurf *s=&t->w->client,v;
+  CTmCols c;
+  I64 S=fde.s,x,y,w,h,hh=TmHeadH(t),i,ly,lh,rows,th,tt,sbw=14*S,lw;
+  TmListRect(t,&x,&y,&w,&h);
+  if (!t->fewer)
+    GfxFrame(s,x,y,w,h,0x828790);
+  x++;
+  y++;
+  w-=2;
+  h-=2;
+  lw=w-sbw;
+  GfxSurfView(&v,s,0,0,s->w,s->h);
+  TmColsGet(t,&c,x,x+lw);
+  if (hh) {
+    GfxClipSet(&v,x,y,lw,hh);
+    TmDrawHead(t,&v,&c,x,y,lw);
+    GfxFill(s,x+lw,y,sbw,hh,0xF7F8FA);
+    GfxFill(s,x+lw,y+hh-1,sbw,1,0xD5D5D5);
+  }
+  ly=y+hh;
+  lh=h-hh;
+  rows=TmVisRows(t);
+  GfxFill(s,x,ly,lw,lh,0xFFFFFF);
+  GfxClipSet(&v,x,ly,lw,lh);
+  for (i=t->top;i<t->n_rows && i<=t->top+rows;i++)
+    TmDrawRow(t,&v,&c,&t->rows[i],ly+(i-t->top)*t->row_h,x,x+lw);
+  if (!t->n_rows)
+    GfxFontTextC(&v,x,ly+16*S,lw,"There is nothing to show.",TM_DIM,
+	  fde.f_ui);
+//Scroll bar
+  GfxFill(s,x+lw,ly,sbw,lh,0xF0F0F0);
+  GfxFill(s,x+lw,ly,1,lh,0xE5E5E5);
+  if (t->n_rows>rows && lh>0) {
+    th=MaxI64(20*S,lh*rows/t->n_rows);
+    tt=ly+(lh-th)*t->top/MaxI64(1,t->n_rows-rows);
+    GfxRRect(s,x+lw+3*S,tt,sbw-6*S,th,3*S,0xFFD6D6D6,0xFFC2C2C2);
+  }
+}
+
+//***** Hit testing *****
+
+I64 TmRowAt(CTm *t,I64 mx,I64 my)
+{//The list row at mx,my, or -1.
+  I64 x,y,w,h,ly,i;
+  TmListRect(t,&x,&y,&w,&h);
+  ly=y+1+TmHeadH(t);
+  if (!(x<mx<x+w-15*fde.s) || !(ly<=my<y+h-1))
+    return -1;
+  i=t->top+(my-ly)/t->row_h;
+  if (i<t->n_rows)
+    return i;
+  return -1;
+}
+
+I64 TmHeadAt(CTm *t,I64 mx,I64 my)
+{//The column (TMC_*) whose header is at mx,my, or -1.
+  CTmCols c;
+  I64 x,y,w,h,i;
+  TmListRect(t,&x,&y,&w,&h);
+  if (!TmHeadH(t) || !(y<=my<y+1+TmHeadH(t)))
+    return -1;
+  TmColsGet(t,&c,x+1,x+w-1-14*fde.s);
+  for (i=0;i<c.n;i++)
+    if (c.x[i]<=mx<c.x[i+1])
+      return c.id[i];
+  return -1;
+}
+
+Bool TmOnChevron(CTm *t,I64 row,I64 mx)
+{//Did a click at mx hit row's expand arrow?
+  CTmRow *r=&t->rows[row];
+  I64 x,y,w,h,S=fde.s,cx;
+  TmListRect(t,&x,&y,&w,&h);
+  x++;
+  switch (r->type) {
+    case TMR_GROUP:
+    case TMR_USER:
+      return x<=mx<x+22*S;
+    case TMR_PROC:
+      if (t->tab!=TMT_PROCS || t->fewer) return FALSE;
+      cx=x+6*S;
+      if (t->group) cx+=12*S;
+      return cx-4*S<=mx<cx+14*S;
+  }
+  return FALSE;
+}

@@ -1,0 +1,1543 @@
+//Broadcom FullMAC Wi-Fi over PCIe, like Linux's brcmfmac: the BCM43602 in
+//the 2015 MacBook Pro.  The chip runs its own firmware, which does 802.11
+//and the WPA2 handshake.  The driver loads the firmware into the chip's RAM,
+//starts the chip's ARM core and then talks to the firmware through rings in
+//host memory ("msgbuf"): commands (ioctls), events and Ethernet frames.
+//
+//The chip's own bus (the "backplane") holds its cores' registers.  BAR0 is
+//a 4 KiB window onto it, moved by PCI config register 0x80; BAR2 is the
+//chip's RAM (TCM), where the firmware goes.  Nothing happens at boot: the
+//firmware is loaded when something calls $LK,"WifiUp",A="MN:WifiUp"$.
+//
+//  WifiScan;                     list networks
+//  WifiJoin("Home");             join, asking for the password
+//  WifiConnect("Home","secret"); join
+//  WifiRep;                      state and counters
+
+#help_index "Networking/Wi-Fi"
+
+#define BR_PCI_VENDOR	0x14E4
+#define BR_PCI_43602	0x43BA
+#define BR_BAR0_WIN	0x80		//PCI config: backplane address of the window
+#define BR_WIN_SIZE	0x1000
+#define BR_CC_BASE	0x18000000	//ChipCommon
+#define BR_FW_FILE	"::/System/Firmware/brcmfmac43602-pcie.bin"
+
+//Core ids
+#define BRC_CC		0x800
+#define BRC_80211	0x812
+#define BRC_PMU		0x827
+#define BRC_PCIE2	0x83C
+#define BRC_ARM_CR4	0x83E
+#define BRC_GCI		0x840
+#define BRC_SOCRAM	0x80E	//Internal memory
+
+//Wrapper (AI) registers, from a core's wrapper base
+#define BRW_IOCTL	0x408
+#define BRW_RESET_CTL	0x800
+#define BRW_IOCTL_CLK	1
+#define BRW_IOCTL_FGC	2
+#define BRW_CR4_CPUHALT	0x20
+#define BRW_D11_PHYCLK	4
+#define BRW_D11_PHYRST	8
+
+//ARM CR4 core registers
+#define BR_CR4_CAP	0x04
+#define BR_CR4_BANKIDX	0x40
+#define BR_CR4_BANKINFO	0x44
+#define BR_CR4_BANKPDA	0x4C
+
+#define BR_CORES_MAX	32
+#define BR_VER_LEN	32
+#define BR_STATUS_LEN	128
+
+class CBrCore
+{
+  I64	id,rev,base,wrap;
+};
+
+//msgbuf rings: two host-to-device, three device-to-host
+#define BRR_CTRL_SUB	0	//Control requests
+#define BRR_RXPOST	1	//Empty receive buffers
+#define BRR_CTRL_CPL	2	//Control completions and events
+#define BRR_TX_CPL	3	//Sent packets
+#define BRR_RX_CPL	4	//Received packets
+#define BRR_FLOW	5	//Our TX flow ring
+#define BRR_CNT		6
+
+//Message types
+#define BRM_GEN_STATUS		0x01
+#define BRM_RING_STATUS		0x02
+#define BRM_FLOW_CREATE		0x03
+#define BRM_FLOW_CREATE_CPL	0x04
+#define BRM_FLOW_DELETE		0x05
+#define BRM_FLOW_DELETE_CPL	0x06
+#define BRM_IOCTL_REQ		0x09
+#define BRM_IOCTL_ACK		0x0A
+#define BRM_IORESP_POST		0x0B
+#define BRM_IOCTL_CPL		0x0C
+#define BRM_EVENT_POST		0x0D
+#define BRM_EVENT		0x0E
+#define BRM_TX_POST		0x0F
+#define BRM_TX_STATUS		0x10
+#define BRM_RX_POST		0x11
+#define BRM_RX_CPL		0x12
+
+//Packet ids for the buffers we give the firmware
+#define BR_IORESP_N	8
+#define BR_EVENT_N	8
+#define BR_RX_N		64
+#define BR_TX_N		64
+#define BRP_IORESP	0x100
+#define BRP_EVENT	0x200
+#define BRP_RX		0x400
+#define BRP_TX		0x800
+#define BRP_IOCTL	0xFFFE
+#define BR_CTL_SIZE	8192	//Ioctl response and event buffers
+#define BR_PKT_SIZE	2048	//Packet buffers
+#define BR_IOCTL_MAX	1514	//Most an ioctl request sends
+
+//Firmware commands (WLC_...)
+#define BRC_GET_VERSION	1
+#define BRC_UP		2
+#define BRC_DOWN	3
+#define BRC_SET_INFRA	20
+#define BRC_SET_AUTH	22
+#define BRC_GET_BSSID	23
+#define BRC_SET_SSID	26
+#define BRC_DISASSOC	52
+#define BRC_GET_RSSI	127
+#define BRC_GET_VAR	262
+#define BRC_SET_VAR	263
+#define BRC_SET_WSEC_PMK 268
+
+#define BR_PCIE_H2D_DB	0x140	//PCIE2 core: host-to-device doorbell
+
+class CBrRing
+{
+  U8	*buf;
+  I64	items,isize,
+	w,r,		//Our copy of the write (H2D) or read (D2H) index
+	w_addr,r_addr;	//Where the indexes are in TCM
+};
+
+class CBrcm
+{
+  CPCIDev *pd;
+  U8	*regs,*tcm;
+  I64	tcm_size,chip,chip_rev,core_cnt,
+	rambase,ramsize,shared;
+  CBrCore cores[BR_CORES_MAX],*pcie;
+  I64	flags,version,max_rxbufpost,rx_dataoffset,ring_info,
+	h2d_mb,d2h_mb,h2d_w,h2d_r,flow_status,
+	cons_base,cons_buf,cons_size,cons_r;
+  CBrRing rings[BRR_CNT];
+  U8	*ioresp[BR_IORESP_N],*event[BR_EVENT_N],*rx[BR_RX_N],*tx[BR_TX_N],
+	*ioctbuf,*scratch,*ringupd;
+  I64	sub_lock,poll_lock,io_lock;
+  I64	io_trans,io_status,io_len,io_max;
+  U8	*io_out;
+  Bool	io_done,up,flow_done,flow_up,show,tx_used[BR_TX_N];
+  CNetIf *nif;
+  CTask *task;
+  U8	mac[6],fw_ver[BR_VER_LEN],status[BR_STATUS_LEN];
+  I64	stat_rx,stat_tx,stat_events,up_lock;
+};
+
+CBrcm br;
+
+//***** Register access *****
+
+U0 BrWin(I64 addr)
+{//Point the BAR0 window at backplane address addr (4 KiB aligned).
+  CPCIDev *pd=br.pd;
+  PCIWriteU32(pd->bus,pd->dev,pd->fun,BR_BAR0_WIN,addr&~(BR_WIN_SIZE-1));
+}
+
+U32 BrRd(I64 addr)
+{//A 32-bit backplane register.
+  BrWin(addr);
+  return *(br.regs+addr&(BR_WIN_SIZE-1))(U32 *);
+}
+
+U0 BrWr(I64 addr,I64 val)
+{
+  BrWin(addr);
+  *(br.regs+addr&(BR_WIN_SIZE-1))(U32 *)=val;
+}
+
+U32 BrTcmRd(I64 off)
+{
+  return *(br.tcm+off)(U32 *);
+}
+
+U0 BrTcmWr(I64 off,I64 val)
+{
+  *(br.tcm+off)(U32 *)=val;
+}
+
+CBrCore *BrCore(I64 id)
+{
+  I64 i;
+  for (i=0;i<br.core_cnt;i++)
+    if (br.cores[i].id==id)
+      return &br.cores[i];
+  return NULL;
+}
+
+//***** Finding the cores (the EROM) *****
+
+Bool BrEromScan()
+{//Read the enumeration ROM: a list of cores with their register and
+//wrapper addresses.
+  I64 erom=BrRd(BR_CC_BASE+0xFC),end=erom+0x1000,cia,cib,val,type,id,
+	base,wrap,st,nmw,nsw,szt,sz;
+  CBrCore *c;
+  br.core_cnt=0;
+  while (erom<end) {
+    cia=BrRd(erom);
+    erom+=4;
+    type=cia&0xF;
+    if (type==0xF) //End of table
+      break;
+    if (type!=1) //Not a component
+      goto es_next;
+    cib=BrRd(erom);
+    erom+=4;
+    if (cib&0xF!=1)
+      return FALSE;
+    id=cia>>8&0xFFF;
+    nmw=cib>>14&0x1F;
+    nsw=cib>>19&0x1F;
+    base=0;
+    wrap=0;
+    while (erom<end) {//Its master ports and address ranges
+      val=BrRd(erom);
+      type=val&0xF;
+      if (type==3) {//Master port
+	erom+=4;
+      } else if (type&~8==5) {//Address
+	erom+=4;
+	if (val&8)
+	  erom+=4; //High 32 bits: these are all below 4 GiB
+	szt=val>>4&3;
+	if (szt==3) {
+	  sz=BrRd(erom);
+	  erom+=4;
+	  if (sz&8)
+	    erom+=4;
+	}
+	st=val>>6&3;
+	if (!st && !base && !(val>>8&0xF))
+	  base=val&~0xFFF;
+	if (st>=2 && !wrap)
+	  wrap=val&~0xFFF;
+      } else
+	break;
+    }
+    if ((nmw+nsw || id==BRC_PMU || id==BRC_GCI) && br.core_cnt<BR_CORES_MAX) {
+      c=&br.cores[br.core_cnt++];
+      c->id=id;
+      c->rev=cib>>24&0xFF;
+      c->base=base;
+      c->wrap=wrap;
+    }
+es_next:
+    type=0;
+  }
+  return br.core_cnt>0;
+}
+
+//***** Core reset through the wrapper *****
+
+U0 BrCoreDisable(CBrCore *c,I64 prereset,I64 reset)
+{
+  F64 t0;
+  if (!(BrRd(c->wrap+BRW_RESET_CTL)&1)) {
+    BrWr(c->wrap+BRW_IOCTL,prereset|BRW_IOCTL_FGC|BRW_IOCTL_CLK);
+    BrRd(c->wrap+BRW_IOCTL);
+    BrWr(c->wrap+BRW_RESET_CTL,1);
+    Busy(20);
+    t0=tS;
+    while (!(BrRd(c->wrap+BRW_RESET_CTL)&1) && tS-t0<0.3)
+      Busy(100);
+  }
+  BrWr(c->wrap+BRW_IOCTL,reset|BRW_IOCTL_FGC|BRW_IOCTL_CLK);
+  BrRd(c->wrap+BRW_IOCTL);
+}
+
+U0 BrCoreReset(CBrCore *c,I64 prereset,I64 reset,I64 postreset)
+{//Put a core in reset, then take it out with postreset set.
+  I64 i;
+  BrCoreDisable(c,prereset,reset);
+  for (i=0;i<50 && BrRd(c->wrap+BRW_RESET_CTL)&1;i++) {
+    BrWr(c->wrap+BRW_RESET_CTL,0);
+    Busy(40);
+  }
+  BrWr(c->wrap+BRW_IOCTL,postreset|BRW_IOCTL_CLK);
+  BrRd(c->wrap+BRW_IOCTL);
+}
+
+//***** Status *****
+
+U0 BrSay(U8 *fmt,...)
+{//Set the status line that WifiStatus returns, and print it unless quiet.
+  U8 *st=StrPrintJoin(NULL,fmt,argc,argv);
+  I64 n=MinI64(StrLen(st),BR_STATUS_LEN-1);
+  MemCpy(br.status,st,n);
+  br.status[n]=0;
+  if (br.show && Fs!=br.task)
+    "Wi-Fi: %s\n",st;
+  Free(st);
+}
+
+//***** Bring-up *****
+
+Bool BrMap()
+{//Map BAR0 and BAR2; turn on memory access and bus mastering.
+  CPCIDev *pd=br.pd;
+  I64 cmd;
+  if (!pd)
+    pd=br.pd=PciDevFind(BR_PCI_VENDOR,BR_PCI_43602);
+  if (!pd)
+    return FALSE;
+  cmd=PCIReadU16(pd->bus,pd->dev,pd->fun,4);
+  PCIWriteU16(pd->bus,pd->dev,pd->fun,4,cmd|6);
+  if (!br.regs)
+    br.regs=HwMmioPtr(pd->bar[0],0x8000);
+  br.tcm_size=pd->bar_size[2];
+  if (!br.tcm)
+    br.tcm=HwMmioPtr(pd->bar[2],br.tcm_size);
+  return br.regs && br.tcm;
+}
+
+Bool BrWatchdogReset()
+{//Reset the whole chip with ChipCommon's watchdog, as brcmfmac does.
+  CPCIDev *pd=br.pd;
+  I64 lsc,i,val,ofs[11];
+  CBrCore *pcie=BrCore(BRC_PCIE2);
+  ofs[0]=0x4;   ofs[1]=0x4C;  ofs[2]=0x58;  ofs[3]=0x5C;
+  ofs[4]=0x60;  ofs[5]=0x64;  ofs[6]=0xDC;  ofs[7]=0x228;
+  ofs[8]=0x248; ofs[9]=0x4E0; ofs[10]=0x4F4;
+  lsc=PCIReadU32(pd->bus,pd->dev,pd->fun,0xBC);
+  PCIWriteU32(pd->bus,pd->dev,pd->fun,0xBC,lsc&~3); //ASPM off
+  BrWr(BR_CC_BASE+0x80,4);
+  Sleep(100);
+  PCIWriteU32(pd->bus,pd->dev,pd->fun,0xBC,lsc);
+  if (pcie && pcie->rev<=13) //Restore the PCIe core's config registers
+    for (i=0;i<11;i++) {
+      BrWr(pcie->base+0x120,ofs[i]);
+      val=BrRd(pcie->base+0x124);
+      BrWr(pcie->base+0x124,val);
+    }
+  return TRUE;
+}
+
+I64 BrRamSize(CBrCore *arm)
+{//RAM size from the ARM CR4's bank registers.
+  I64 cap=BrRd(arm->base+BR_CR4_CAP),nb,i,info,size=0;
+  nb=cap&0xF+cap>>4&0xF; //& binds tighter than +
+  for (i=0;i<nb;i++) {
+    BrWr(arm->base+BR_CR4_BANKIDX,i);
+    info=BrRd(arm->base+BR_CR4_BANKINFO);
+    size+=(info&0x3F+1)*8192;
+  }
+  return size;
+}
+
+Bool BrProbe()
+{//Map the chip, find its cores and RAM. Changes nothing.
+  I64 id;
+  CBrCore *arm;
+  if (!BrMap)
+    return FALSE;
+  id=BrRd(BR_CC_BASE);
+  br.chip=id&0xFFFF;
+  br.chip_rev=id>>16&0xF;
+  if (!BrEromScan || !(arm=BrCore(BRC_ARM_CR4)) || !BrCore(BRC_80211))
+    return FALSE;
+  br.rambase=0x180000; //Where the 43602's RAM starts
+  br.ramsize=BrRamSize(arm);
+  return TRUE;
+}
+
+public Bool BrcmInfo()
+{//The Wi-Fi chip's cores and RAM. Changes nothing.
+  I64 i;
+  CBrCore *c;
+  if (!BrProbe) {
+    "No BCM43602 Wi-Fi chip (PCI 14E4:43BA).\n";
+    return FALSE;
+  }
+  "Chip %X rev %d, %d cores:\n",br.chip,br.chip_rev,br.core_cnt;
+  for (i=0;i<br.core_cnt;i++) {
+    c=&br.cores[i];
+    "  core %03X rev %2d regs 0x%08X wrapper 0x%08X\n",c->id,c->rev,c->base,
+	  c->wrap;
+  }
+  "RAM 0x%X bytes at 0x%X, TCM BAR %d MiB\n",br.ramsize,br.rambase,
+	br.tcm_size>>20;
+  return TRUE;
+}
+
+U0 BrPassive(CBrCore *arm,CBrCore *d11)
+{//Halt the ARM and hold the 802.11 core's PHY in reset.
+  I64 val=BrRd(arm->wrap+BRW_IOCTL)&BRW_CR4_CPUHALT;
+  BrCoreReset(arm,val,BRW_CR4_CPUHALT,BRW_CR4_CPUHALT);
+  BrCoreDisable(d11,BRW_D11_PHYRST|BRW_D11_PHYCLK,BRW_D11_PHYCLK);
+}
+
+Bool BrcmFwLoad(U8 *filename=BR_FW_FILE)
+{//Reset the chip, load the firmware, start it and wait for it to say
+//where its shared memory is.
+  CBrCore *arm,*d11;
+  I64 i,n,size,written,shared,rstvec;
+  U32 *fw;
+  F64 t0;
+  if (!BrProbe) {
+    BrSay("No BCM43602 Wi-Fi chip.");
+    return FALSE;
+  }
+  arm=BrCore(BRC_ARM_CR4);
+  d11=BrCore(BRC_80211);
+  if (!FileFind(filename,,FUF_Z_OR_NOT_Z) || !(fw=FileRead(filename,&size))) {
+    BrSay("The firmware file %s is missing.",filename);
+    return FALSE;
+  }
+//As brcmfmac: halt the chip, reset it, halt it again.
+  BrPassive(arm,d11);
+  BrWatchdogReset;
+  BrEromScan;
+  BrPassive(arm,d11);
+//Power up RAM banks 5 and 7, where the firmware keeps its stack. This must
+  //come after the ARM's reset, which sets the bank registers back to their
+  //defaults.
+  BrWr(arm->base+BR_CR4_BANKIDX,5);
+  BrWr(arm->base+BR_CR4_BANKPDA,0);
+  BrWr(arm->base+BR_CR4_BANKIDX,7);
+  BrWr(arm->base+BR_CR4_BANKPDA,0);
+  br.ramsize=BrRamSize(arm);
+  n=(size+3)/4;
+  if (br.rambase+br.ramsize>br.tcm_size || n*4>br.ramsize) {
+    BrSay("The firmware doesn't fit the chip's RAM.");
+    Free(fw);
+    return FALSE;
+  }
+  for (i=0;i<n;i++)
+    BrTcmWr(br.rambase+i*4,fw[i]);
+  for (i=0;i<n;i++)
+    if (BrTcmRd(br.rambase+i*4)!=fw[i]) {
+      BrSay("Loading the firmware failed at 0x%X.",i*4);
+      Free(fw);
+      return FALSE;
+    }
+  rstvec=fw[0];
+  Free(fw);
+//No NVRAM file: the 43602 reads its own. The last word of RAM gets the
+  //shared memory address when the firmware is up.
+  BrTcmWr(br.rambase+br.ramsize-4,0);
+  written=BrTcmRd(br.rambase+br.ramsize-4);
+//The 43602 wants its internal memory core reset before the ARM starts.
+  if (BrCore(BRC_SOCRAM))
+    BrCoreReset(BrCore(BRC_SOCRAM),0,0,0);
+  BrTcmWr(0,rstvec);
+  BrCoreReset(arm,BRW_CR4_CPUHALT,0,0);
+  t0=tS;
+  while (tS-t0<5.0) {
+    shared=BrTcmRd(br.rambase+br.ramsize-4);
+    if (shared!=written)
+      break;
+    Sleep(20);
+  }
+  if (shared==written) {
+    BrSay("The firmware didn't start.");
+    return FALSE;
+  }
+  br.shared=shared;
+  return TRUE;
+}
+
+//***** msgbuf: rings in host memory, indexes in TCM *****
+
+U8 *BrDma(I64 size)
+{//Zeroed memory the chip can reach (identity mapped, below 2 GiB).
+  return CAllocAligned(size,4096,anokos_task->code_heap);
+}
+
+I64 BrTcmRd16(I64 off)
+{
+  return *(br.tcm+off)(U16 *);
+}
+
+U0 BrTcmWr16(I64 off,I64 val)
+{
+  *(br.tcm+off)(U16 *)=val;
+}
+
+U0 BrRingInit(I64 n,I64 desc,I64 items,I64 isize,I64 w_addr,I64 r_addr)
+{//Give ring n host memory and tell the firmware where it is.
+  CBrRing *rg=&br.rings[n];
+  rg->items=items;
+  rg->isize=isize;
+  if (!rg->buf)
+    rg->buf=BrDma(items*isize);
+  else
+    MemSet(rg->buf,0,items*isize);
+  rg->w=0;
+  rg->r=0;
+  rg->w_addr=w_addr;
+  rg->r_addr=r_addr;
+  BrTcmWr16(desc+4,items);
+  BrTcmWr16(desc+6,isize);
+  BrTcmWr(desc+8,rg->buf);
+  BrTcmWr(desc+12,0);
+}
+
+U8 *BrRingSlot(I64 n)
+{//The next free item of host-to-device ring n, zeroed; NULL when full.
+//Call with br.sub_lock held.
+  CBrRing *rg=&br.rings[n];
+  U8 *m;
+  if ((rg->w+1)%rg->items==BrTcmRd16(rg->r_addr))
+    return NULL;
+  m=rg->buf+rg->w*rg->isize;
+  MemSet(m,0,rg->isize);
+  return m;
+}
+
+U0 BrRingPost(I64 n)
+{//Hand the item from BrRingSlot to the firmware.
+  CBrRing *rg=&br.rings[n];
+  rg->w=(rg->w+1)%rg->items;
+  BrTcmWr16(rg->w_addr,rg->w);
+  BrWr(br.pcie->base+BR_PCIE_H2D_DB,1);
+}
+
+U0 BrSubLock()
+{
+  while (LBts(&br.sub_lock,0))
+    Yield;
+}
+
+U0 BrSubUnlock()
+{
+  LBtr(&br.sub_lock,0);
+}
+
+Bool BrPostCtl(I64 type,I64 id,U8 *buf)
+{//Give the firmware an ioctl response or event buffer.
+  U8 *m;
+  BrSubLock;
+  if (m=BrRingSlot(BRR_CTRL_SUB)) {
+    m[0]=type;
+    *(m+4)(U32 *)=id;
+    *(m+8)(U16 *)=BR_CTL_SIZE;
+    *(m+16)(U32 *)=buf;
+    BrRingPost(BRR_CTRL_SUB);
+  }
+  BrSubUnlock;
+  return m!=NULL;
+}
+
+Bool BrPostRx(I64 i)
+{//Give the firmware receive buffer i.
+  U8 *m;
+  BrSubLock;
+  if (m=BrRingSlot(BRR_RXPOST)) {
+    m[0]=BRM_RX_POST;
+    *(m+4)(U32 *)=BRP_RX+i;
+    *(m+10)(U16 *)=BR_PKT_SIZE;
+    *(m+24)(U32 *)=br.rx[i];
+    BrRingPost(BRR_RXPOST);
+  }
+  BrSubUnlock;
+  return m!=NULL;
+}
+
+//***** Firmware console *****
+
+public U0 BrcmCons()
+{//Print what the firmware wrote to its console since last time.
+  I64 w,c;
+  if (!br.cons_buf)
+    return;
+  w=BrTcmRd(br.cons_base+16);
+  if (!(0<=w<br.cons_size))
+    return;
+  while (br.cons_r!=w) {
+    c=*(br.tcm+br.cons_buf+br.cons_r)(U8 *);
+    if (c=='$$')
+      "$$$$";
+    else if (c==0x0A || 0x20<=c<0x7F)
+      '' c;
+    br.cons_r=(br.cons_r+1)%br.cons_size;
+  }
+}
+
+//***** Completions from the firmware *****
+
+extern U0 BrEvent(U8 *pkt,I64 len);
+extern U0 BrRxPkt(I64 ifidx,U8 *pkt,I64 len);
+
+U0 BrMsg(U8 *m)
+{
+  I64 id=*(m+4)(U32 *),i,n;
+  switch (m[0]) {
+    case BRM_IOCTL_ACK:
+      break;
+    case BRM_IOCTL_CPL:
+      i=id-BRP_IORESP;
+      if (*(m+14)(U16 *)==br.io_trans && !br.io_done) {
+	n=*(m+12)(U16 *);
+	br.io_len=n;
+	if (0<=i<BR_IORESP_N && br.io_out)
+	  MemCpy(br.io_out,br.ioresp[i],MinI64(n,br.io_max));
+	br.io_status=*(m+8)(I16 *);
+	br.io_done=TRUE;
+      }
+      if (0<=i<BR_IORESP_N)
+	BrPostCtl(BRM_IORESP_POST,id,br.ioresp[i]);
+      break;
+    case BRM_EVENT:
+      i=id-BRP_EVENT;
+      if (0<=i<BR_EVENT_N) {
+	br.stat_events++;
+	BrEvent(br.event[i]+br.rx_dataoffset,*(m+12)(U16 *));
+	BrPostCtl(BRM_EVENT_POST,id,br.event[i]);
+      }
+      break;
+    case BRM_RX_CPL:
+      i=id-BRP_RX;
+      if (0<=i<BR_RX_N) {
+	br.stat_rx++;
+	n=*(m+16)(U16 *);
+	if (!n)
+	  n=br.rx_dataoffset;
+	BrRxPkt(m[1],br.rx[i]+n,*(m+14)(U16 *));
+	BrPostRx(i);
+      }
+      break;
+    case BRM_TX_STATUS:
+      i=id-BRP_TX;
+      if (0<=i<BR_TX_N)
+	br.tx_used[i]=FALSE;
+      break;
+    case BRM_FLOW_CREATE_CPL:
+      br.flow_status=*(m+8)(I16 *);
+      br.flow_done=TRUE;
+      break;
+  }
+}
+
+U0 BrD2h(I64 n)
+{//Handle everything new in device-to-host ring n.
+  CBrRing *rg=&br.rings[n];
+  I64 w=BrTcmRd16(rg->w_addr);
+  if (!(0<=w<rg->items))
+    return;
+  while (rg->r!=w) {
+    BrMsg(rg->buf+rg->r*rg->isize);
+    rg->r=(rg->r+1)%rg->items;
+    BrTcmWr16(rg->r_addr,rg->r);
+  }
+}
+
+public U0 BrcmPoll()
+{//Handle the firmware's completions. Any task may call it.
+  if (!br.up || LBts(&br.poll_lock,0))
+    return;
+  BrD2h(BRR_CTRL_CPL);
+  BrD2h(BRR_TX_CPL);
+  BrD2h(BRR_RX_CPL);
+  LBtr(&br.poll_lock,0);
+}
+
+//***** Ioctls and iovars *****
+
+#define BR_ERR_TIMEOUT	-1000
+#define BR_ERR_BUSY	-1001
+
+I64 BrIoctl(I64 cmd,U8 *buf,I64 len,I64 ifidx=0)
+{//Send a firmware command. buf has len bytes for it and gets up to len
+//bytes of its answer.  Returns the firmware's status, 0 for success.
+  U8 *m;
+  I64 res;
+  F64 t0;
+  if (!br.up)
+    return BR_ERR_BUSY;
+  while (LBts(&br.io_lock,0))
+    Yield;
+  MemSet(br.ioctbuf,0,BR_IOCTL_MAX);
+  MemCpy(br.ioctbuf,buf,MinI64(len,BR_IOCTL_MAX));
+  br.io_trans=(br.io_trans+1)&0xFFFF;
+  br.io_out=buf;
+  br.io_max=len;
+  br.io_len=0;
+  br.io_done=FALSE;
+  BrSubLock;
+  if (m=BrRingSlot(BRR_CTRL_SUB)) {
+    m[0]=BRM_IOCTL_REQ;
+    m[1]=ifidx;
+    *(m+4)(U32 *)=BRP_IOCTL;
+    *(m+8)(U32 *)=cmd;
+    *(m+12)(U16 *)=br.io_trans;
+    *(m+14)(U16 *)=MinI64(len,BR_IOCTL_MAX);
+    *(m+16)(U16 *)=len;
+    *(m+24)(U32 *)=br.ioctbuf;
+    BrRingPost(BRR_CTRL_SUB);
+  }
+  BrSubUnlock;
+  if (!m)
+    res=BR_ERR_BUSY;
+  else {
+    t0=tS;
+    while (!br.io_done && tS-t0<3.0) {
+      BrcmPoll;
+      Sleep(1);
+    }
+    if (br.io_done)
+      res=br.io_status;
+    else
+      res=BR_ERR_TIMEOUT;
+  }
+  br.io_out=NULL;
+  LBtr(&br.io_lock,0);
+  return res;
+}
+
+I64 BrVarGet(U8 *name,U8 *buf,I64 len)
+{//Read an iovar into buf (len bytes).
+  I64 n=StrLen(name)+1,res,size=MaxI64(len,n);
+  U8 *tmp=CAlloc(size);
+  StrCpy(tmp,name);
+  res=BrIoctl(BRC_GET_VAR,tmp,size);
+  MemCpy(buf,tmp,len);
+  Free(tmp);
+  return res;
+}
+
+I64 BrVarSet(U8 *name,U8 *data,I64 len)
+{//Set an iovar: name, a zero, then the value.
+  I64 n=StrLen(name)+1,res;
+  U8 *tmp=CAlloc(n+len);
+  StrCpy(tmp,name);
+  MemCpy(tmp+n,data,len);
+  res=BrIoctl(BRC_SET_VAR,tmp,n+len);
+  Free(tmp);
+  return res;
+}
+
+I64 BrVarSetInt(U8 *name,I64 val)
+{
+  U32 v=val;
+  return BrVarSet(name,&v,4);
+}
+
+I64 BrCmdInt(I64 cmd,I64 val)
+{//A command that takes one 32-bit value.
+  U32 v=val;
+  return BrIoctl(cmd,&v,4);
+}
+
+//***** Starting the rings *****
+
+Bool BrMsgbufInit()
+{//Read the shared area, set up the rings and give the firmware buffers.
+  I64 sh=br.shared,ri,ringmem,h2d_w,h2d_r,d2h_w,d2h_r,i;
+  br.pcie=BrCore(BRC_PCIE2);
+  br.flags=BrTcmRd(sh);
+  br.version=br.flags&0xFF;
+  if (!(5<=br.version<=7)) {
+    BrSay("Firmware protocol version %d isn't supported.",br.version);
+    return FALSE;
+  }
+  if (br.flags&0x10000) {
+    BrSay("The firmware wants ring indexes in host memory (0x%X).",br.flags);
+    return FALSE;
+  }
+  br.max_rxbufpost=BrTcmRd16(sh+34);
+  br.rx_dataoffset=BrTcmRd(sh+36);
+  br.h2d_mb=BrTcmRd(sh+40);
+  br.d2h_mb=BrTcmRd(sh+44);
+  br.ring_info=ri=BrTcmRd(sh+48);
+  br.cons_base=BrTcmRd(sh+20);
+  br.cons_buf=0;
+  if (br.rambase<=br.cons_base<br.rambase+br.ramsize) {
+    br.cons_buf=BrTcmRd(br.cons_base+8);
+    br.cons_size=BrTcmRd(br.cons_base+12);
+    br.cons_r=0;
+  }
+  ringmem=BrTcmRd(ri);
+  br.h2d_w=h2d_w=BrTcmRd(ri+4);
+  br.h2d_r=h2d_r=BrTcmRd(ri+8);
+  d2h_w=BrTcmRd(ri+12);
+  d2h_r=BrTcmRd(ri+16);
+  BrRingInit(BRR_CTRL_SUB,ringmem,64,40,h2d_w,h2d_r);
+  BrRingInit(BRR_RXPOST,ringmem+16,512,32,h2d_w+4,h2d_r+4);
+  BrRingInit(BRR_CTRL_CPL,ringmem+32,64,24,d2h_w,d2h_r);
+  if (br.version<7) {
+    BrRingInit(BRR_TX_CPL,ringmem+48,1024,16,d2h_w+4,d2h_r+4);
+    BrRingInit(BRR_RX_CPL,ringmem+64,512,32,d2h_w+8,d2h_r+8);
+  } else {
+    BrRingInit(BRR_TX_CPL,ringmem+48,1024,24,d2h_w+4,d2h_r+4);
+    BrRingInit(BRR_RX_CPL,ringmem+64,512,40,d2h_w+8,d2h_r+8);
+  }
+//Scratch and ring-update buffers, as brcmfmac gives them. All host
+  //memory is allocated the first time and reused after a restart.
+  if (!br.ioctbuf) {
+    br.scratch=BrDma(4096);
+    br.ringupd=BrDma(4096);
+    br.ioctbuf=BrDma(BR_CTL_SIZE);
+    for (i=0;i<BR_IORESP_N;i++)
+      br.ioresp[i]=BrDma(BR_CTL_SIZE);
+    for (i=0;i<BR_EVENT_N;i++)
+      br.event[i]=BrDma(BR_CTL_SIZE);
+    for (i=0;i<BR_RX_N;i++)
+      br.rx[i]=BrDma(BR_PKT_SIZE);
+    for (i=0;i<BR_TX_N;i++)
+      br.tx[i]=BrDma(BR_PKT_SIZE);
+  }
+  for (i=0;i<BR_TX_N;i++)
+    br.tx_used[i]=FALSE;
+  BrTcmWr(sh+56,br.scratch);
+  BrTcmWr(sh+60,0);
+  BrTcmWr(sh+52,8);
+  BrTcmWr(sh+68,br.ringupd);
+  BrTcmWr(sh+72,0);
+  BrTcmWr(sh+64,1024);
+  br.flow_up=FALSE;
+  br.sub_lock=0;
+  br.poll_lock=0;
+  br.io_lock=0;
+  br.up=TRUE;
+  for (i=0;i<BR_IORESP_N;i++)
+    BrPostCtl(BRM_IORESP_POST,BRP_IORESP+i,br.ioresp[i]);
+  for (i=0;i<BR_EVENT_N;i++)
+    BrPostCtl(BRM_EVENT_POST,BRP_EVENT+i,br.event[i]);
+  for (i=0;i<BR_RX_N && i<br.max_rxbufpost;i++)
+    BrPostRx(i);
+  return TRUE;
+}
+
+Bool BrcmUp(U8 *filename=BR_FW_FILE)
+{//Load the firmware, set up the rings, read the MAC address and version.
+  U8 buf[256],*b=buf;
+  I64 res,i;
+  br.up=FALSE;
+  if (!BrcmFwLoad(filename) || !BrMsgbufInit)
+    return FALSE;
+  MemSet(b,0,256);
+  if (res=BrVarGet("cur_etheraddr",b,6)) {
+    BrSay("The firmware doesn't answer (%d).",res);
+    br.up=FALSE;
+    return FALSE;
+  }
+  MemCpy(br.mac,b,6);
+  MemSet(b,0,256);
+  BrVarGet("ver",b,255);
+  b[255]=0;
+//"wl0: Nov 10 2015 06:38:10 version 7.35.177.61 (r598657) FWID ..."
+  if (StrFind("version ",b))
+    b=StrFind("version ",b)+8;
+  for (i=0;i<BR_VER_LEN-1 && b[i] && b[i]>' ';i++)
+    br.fw_ver[i]=b[i];
+  br.fw_ver[i]=0;
+  return TRUE;
+}
+
+//***** Events *****
+
+//Event types (WLC_E_...)
+#define BRE_SET_SSID	0
+#define BRE_JOIN	1
+#define BRE_AUTH	3
+#define BRE_DEAUTH	5
+#define BRE_DEAUTH_IND	6
+#define BRE_ASSOC	7
+#define BRE_REASSOC	9
+#define BRE_DISASSOC	11
+#define BRE_DISASSOC_IND 12
+#define BRE_LINK	16
+#define BRE_PSK_SUP	46
+#define BRE_ESCAN_RESULT 69
+
+#define BRE_ST_PARTIAL	8	//More scan results follow
+#define BR_SUP_KEYED	6	//PSK_SUP: the WPA2 handshake is done
+
+class CBrWifi
+{
+  CWifiNet nets[WIFI_NETS_MAX];
+  I64	net_cnt,scan_id,state,rssi,drops,psk_state,join_status,
+	ev_type[16],ev_status[16],ev_reason[16],ev_flags[16],ev_w,ev_r;
+  Bool	scanning,scan_done,linked,join_done,pad[4];
+  U8	ssid[WIFI_SSID_LEN+1],bssid[6];
+};
+
+CBrWifi brw;
+
+I64 BrBe16(U8 *p)
+{
+  return p[0]<<8|p[1];
+}
+
+I64 BrBe32(U8 *p)
+{
+  return p[0]<<24|p[1]<<16|p[2]<<8|p[3];
+}
+
+I64 BrBssSec(U8 *bi)
+{//Security of a scan result, from its capability bits and information
+//elements. bi is the firmware's BSS info: IEs at offset bi[116].
+  I64 cap=*(bi+16)(U16 *),off=*(bi+116)(U16 *),len=*(bi+120)(U32 *),
+	id,n,sec=WIFI_SEC_OPEN,i,cnt;
+  U8 *ie=bi+off,*end=ie+len,*a;
+  if (cap&0x10)
+    sec=WIFI_SEC_WEP;
+  while (ie+2<=end) {
+    id=ie[0];
+    n=ie[1];
+    if (ie+2+n>end)
+      break;
+    if (id==48 && n>=8) {//RSN: WPA2, or WPA3 if SAE is its only key management
+      sec=WIFI_SEC_WPA2;
+      a=ie+2+2+4; //After the version and group cipher
+      cnt=*a(U16 *);
+      a+=2+cnt*4;
+      if (a+2<=ie+2+n) {
+	cnt=*a(U16 *);
+	a+=2;
+	for (i=0;i<cnt && a+4<=ie+2+n;i++) {
+	  if (a[0]==0x00 && a[1]==0x0F && a[2]==0xAC && a[3]==2)
+	    goto bs_psk;
+	  a+=4;
+	}
+	sec=WIFI_SEC_WPA3;
+bs_psk:
+	i=0;
+      }
+    } else if (id==221 && n>=4 && sec<WIFI_SEC_WPA &&
+	  ie[2]==0x00 && ie[3]==0x50 && ie[4]==0xF2 && ie[5]==1)
+      sec=WIFI_SEC_WPA;
+    ie+=2+n;
+  }
+  return sec;
+}
+
+U0 BrBssAdd(U8 *bi)
+{//Add a scan result. A network seen on several access points or bands
+//is listed once, with its strongest signal.
+  I64 i,n=MinI64(bi[18],WIFI_SSID_LEN),rssi=*(bi+78)(I16 *),ch=bi[88];
+  U8 ssid[WIFI_SSID_LEN+1];
+  CWifiNet *b;
+  if (!n) //Hidden network
+    return;
+  MemCpy(ssid,bi+19,n);
+  ssid[n]=0;
+  if (!ch)
+    ch=*(bi+72)(U16 *)&0xFF;
+  for (i=0;i<brw.net_cnt;i++)
+    if (!StrCmp(brw.nets[i].ssid,ssid)) {
+      b=&brw.nets[i];
+      if (rssi>b->rssi) {
+	b->rssi=rssi;
+	b->ch=ch;
+	MemCpy(b->bssid,bi+8,6);
+      }
+      return;
+    }
+  if (brw.net_cnt>=WIFI_NETS_MAX)
+    return;
+  b=&brw.nets[brw.net_cnt++];
+  MemCpy(b->bssid,bi+8,6);
+  StrCpy(b->ssid,ssid);
+  b->rssi=rssi;
+  b->ch=ch;
+  b->sec=BrBssSec(bi);
+}
+
+U0 BrEscanResult(I64 status,U8 *d,I64 len)
+{
+  I64 cnt,i,blen;
+  U8 *bi;
+  if (status==BRE_ST_PARTIAL) {
+    if (len<12)
+      return;
+    cnt=*(d+10)(U16 *);
+    bi=d+12;
+    for (i=0;i<cnt && bi+128<=d+len;i++) {
+      BrBssAdd(bi);
+      blen=*(bi+4)(U32 *);
+      if (blen<128)
+	break;
+      bi+=blen;
+    }
+  } else {
+    brw.scanning=FALSE;
+    brw.scan_done=TRUE;
+  }
+}
+
+U0 BrLinkLost()
+{
+  brw.linked=FALSE;
+  brw.drops++;
+  if (brw.state==WIFI_CONNECTED) {
+    brw.state=WIFI_ON;
+    if (br.nif)
+      br.nif->ip=0;
+    BrSay("Disconnected from %s.",brw.ssid);
+  }
+}
+
+U0 BrEvent(U8 *pkt,I64 len)
+{//A firmware event: an Ethernet frame of type 0x886C, Broadcom's header,
+//then a big-endian event message and its data.
+  I64 type,status,reason,dlen;
+  U8 *em=pkt+24;
+  if (len<72 || BrBe16(pkt+12)!=0x886C)
+    return;
+  type=BrBe32(em+4);
+  status=BrBe32(em+8);
+  reason=BrBe32(em+12);
+  dlen=BrBe32(em+20);
+  if (dlen>len-72)
+    dlen=len-72;
+  if (type!=BRE_ESCAN_RESULT) {//Keep the last 16 for WifiConnect
+    brw.ev_type[brw.ev_w&15]=type;
+    brw.ev_status[brw.ev_w&15]=status;
+    brw.ev_reason[brw.ev_w&15]=reason;
+    brw.ev_flags[brw.ev_w&15]=BrBe16(em+2);
+    brw.ev_w++;
+  }
+  switch (type) {
+    case BRE_ESCAN_RESULT:
+      BrEscanResult(status,pkt+72,dlen);
+      break;
+    case BRE_SET_SSID:
+      brw.join_status=status;
+      brw.join_done=TRUE;
+      break;
+    case BRE_PSK_SUP:
+      brw.psk_state=status;
+      break;
+    case BRE_LINK:
+      if (BrBe16(em+2)&1) {
+	brw.linked=TRUE;
+	MemCpy(brw.bssid,em+24,6);
+      } else if (brw.linked)
+	BrLinkLost;
+      break;
+    case BRE_DEAUTH:
+    case BRE_DEAUTH_IND:
+    case BRE_DISASSOC:
+    case BRE_DISASSOC_IND:
+      if (brw.linked)
+	BrLinkLost;
+      break;
+  }
+}
+
+U0 BrEventsOn()
+{//Ask the firmware for the events we use.
+  U8 mask[16],*m=mask;
+  I64 i,ev[12];
+  ev[0]=BRE_SET_SSID; ev[1]=BRE_JOIN;     ev[2]=BRE_AUTH;
+  ev[3]=BRE_DEAUTH;   ev[4]=BRE_DEAUTH_IND; ev[5]=BRE_ASSOC;
+  ev[6]=BRE_REASSOC;  ev[7]=BRE_DISASSOC; ev[8]=BRE_DISASSOC_IND;
+  ev[9]=BRE_LINK;     ev[10]=BRE_PSK_SUP; ev[11]=BRE_ESCAN_RESULT;
+  MemSet(m,0,16);
+  BrVarGet("event_msgs",m,16);
+  for (i=0;i<12;i++)
+    Bts(m,ev[i]);
+  BrVarSet("event_msgs",m,16);
+}
+
+U8 *BrEventName(I64 type)
+{
+  switch (type) {
+    case BRE_SET_SSID:		return "join done";
+    case BRE_JOIN:		return "joined";
+    case BRE_AUTH:		return "auth";
+    case BRE_DEAUTH:		return "deauth";
+    case BRE_DEAUTH_IND:	return "deauth by AP";
+    case BRE_ASSOC:		return "assoc";
+    case BRE_REASSOC:		return "reassoc";
+    case BRE_DISASSOC:		return "disassoc";
+    case BRE_DISASSOC_IND:	return "disassoc by AP";
+    case BRE_LINK:		return "link";
+    case BRE_PSK_SUP:		return "WPA handshake";
+  }
+  return "event";
+}
+
+U0 BrEventsShow()
+{//Print the events logged since WifiConnect started.
+  I64 i;
+  while (brw.ev_r!=brw.ev_w) {
+    i=brw.ev_r&15;
+    "  %s (%d): status %d reason %d flags %d\n",BrEventName(brw.ev_type[i]),
+	  brw.ev_type[i],brw.ev_status[i],brw.ev_reason[i],brw.ev_flags[i];
+    brw.ev_r++;
+  }
+}
+
+//***** Sending and receiving *****
+
+#define BR_FLOW_ITEMS	512
+#define BR_FLOW_ISIZE	48
+
+Bool BrFlowCreate(U8 *da)
+{//Make the TX flow ring (flow 0, best effort) and wait for the firmware.
+  CBrRing *rg=&br.rings[BRR_FLOW];
+  U8 *m;
+  F64 t0;
+  br.flow_up=FALSE;
+  rg->items=BR_FLOW_ITEMS;
+  rg->isize=BR_FLOW_ISIZE;
+  if (!rg->buf)
+    rg->buf=BrDma(BR_FLOW_ITEMS*BR_FLOW_ISIZE);
+  rg->w=0;
+  rg->r=0;
+  rg->w_addr=br.h2d_w+8; //After the two common host-to-device rings
+  rg->r_addr=br.h2d_r+8;
+  BrTcmWr16(rg->w_addr,0);
+  BrTcmWr16(rg->r_addr,0);
+  br.flow_done=FALSE;
+  BrSubLock;
+  if (m=BrRingSlot(BRR_CTRL_SUB)) {
+    m[0]=BRM_FLOW_CREATE;
+    MemCpy(m+8,da,6);
+    MemCpy(m+14,br.mac,6);
+    m[20]=1;			//FIFO: best effort
+    *(m+22)(U16 *)=2;		//Ring id: flow 0 comes after rings 0 and 1
+    *(m+28)(U16 *)=BR_FLOW_ITEMS;
+    *(m+30)(U16 *)=BR_FLOW_ISIZE;
+    *(m+32)(U32 *)=rg->buf;
+    BrRingPost(BRR_CTRL_SUB);
+  }
+  BrSubUnlock;
+  if (!m)
+    return FALSE;
+  t0=tS;
+  while (!br.flow_done && tS-t0<2.0) {
+    BrcmPoll;
+    Sleep(1);
+  }
+  if (!br.flow_done || br.flow_status) {
+    BrSay("Making the send ring failed (%d).",br.flow_status);
+    return FALSE;
+  }
+  br.flow_up=TRUE;
+  return TRUE;
+}
+
+I64 BrNetSend(CNetIf *nif,U8 *frame,I64 len)
+{//The network stack's send function: one Ethernet frame.
+  I64 i;
+  U8 *m;
+  no_warn nif;
+  if (!br.flow_up || !brw.linked || len<14 || len>BR_PKT_SIZE)
+    return -1;
+  for (i=0;i<BR_TX_N;i++)
+    if (!LBts(&br.tx_used[i],0))
+      goto ns_got;
+  return -1;
+ns_got:
+  MemCpy(br.tx[i],frame,len);
+  BrSubLock;
+  if (m=BrRingSlot(BRR_FLOW)) {
+    m[0]=BRM_TX_POST;
+    *(m+4)(U32 *)=BRP_TX+i;
+    MemCpy(m+8,frame,14);
+    m[22]=1;			//802.3 frame, priority 0
+    m[23]=1;			//One segment
+    *(m+32)(U32 *)=br.tx[i]+14;
+    *(m+42)(U16 *)=len-14;
+    BrRingPost(BRR_FLOW);
+  }
+  BrSubUnlock;
+  if (!m) {
+    br.tx_used[i]=FALSE;
+    return -1;
+  }
+  br.stat_tx++;
+  return len;
+}
+
+U0 BrRxPkt(I64 ifidx,U8 *pkt,I64 len)
+{
+  no_warn ifidx;
+  if (br.nif && brw.state==WIFI_CONNECTED)
+    NetRx(br.nif,pkt,len);
+}
+
+U0 BrTask(I64)
+{//Handles the firmware's completions (received frames, events) and reads
+//the signal strength now and then.
+  F64 t_rssi=0;
+  I32 rssi;
+  while (br.up) {
+    BrcmPoll;
+    if (brw.linked && tS-t_rssi>3.0) {
+      rssi=0;
+      if (!BrIoctl(BRC_GET_RSSI,&rssi,4))
+	brw.rssi=rssi;
+      t_rssi=tS;
+    }
+    Sleep(2);
+  }
+  br.task=NULL;
+}
+
+//***** Commands *****
+
+public U8 *WifiSecName(I64 sec)
+{//"Open", "WPA2" and so on.
+  switch (sec) {
+    case WIFI_SEC_OPEN: return "Open";
+    case WIFI_SEC_WEP:  return "WEP";
+    case WIFI_SEC_WPA:  return "WPA";
+    case WIFI_SEC_WPA2: return "WPA2";
+    case WIFI_SEC_WPA3: return "WPA3";
+  }
+  return "?";
+}
+
+public Bool WifiUp(Bool show=TRUE)
+{//Start the Wi-Fi chip: load its firmware and turn the radio on.
+  I64 res;
+  if (br.up)
+    return TRUE;
+  while (LBts(&br.up_lock,0))
+    Yield;
+  if (br.up)
+    goto wu_done;
+  br.show=show;
+  brw.state=WIFI_STARTING;
+  BrSay("Starting...");
+  if (!BrcmUp)
+    goto wu_fail;
+  BrEventsOn;
+  BrVarSetInt("mpc",0);		//Keep the radio powered
+  BrCmdInt(BRC_SET_INFRA,1);	//Join access points, not ad hoc networks
+  if (res=BrCmdInt(BRC_UP,1)) {
+    BrSay("Turning the radio on failed (%d).",res);
+    goto wu_fail;
+  }
+  if (!br.task)
+    br.task=Spawn(&BrTask,NULL,"Wi-Fi",,anokos_task);
+  brw.state=WIFI_ON;
+  BrSay("On. BCM43602, firmware %s, MAC %02X:%02X:%02X:%02X:%02X:%02X",
+	br.fw_ver,br.mac[0],br.mac[1],br.mac[2],br.mac[3],br.mac[4],br.mac[5]);
+wu_done:
+  LBtr(&br.up_lock,0);
+  return TRUE;
+wu_fail:
+  br.up=FALSE;
+  brw.state=WIFI_OFF;
+  LBtr(&br.up_lock,0);
+  return FALSE;
+}
+
+Bool BrScanStart()
+{//Start an escan of every channel.
+  U8 p[80],*b=p;
+  I64 res;
+  MemSet(b,0,80);
+  brw.net_cnt=0;
+  brw.scan_done=FALSE;
+  brw.scanning=TRUE;
+  brw.scan_id=(brw.scan_id+1)&0xFFFF;
+  *b(U32 *)=1;			//Version
+  *(b+4)(U16 *)=1;		//Start
+  *(b+6)(U16 *)=brw.scan_id;
+  b+=8;				//The scan parameters
+  MemSet(b+36,0xFF,6);		//Any BSSID
+  b[42]=2;			//Any BSS type
+  MemSet(b+44,0xFF,16);		//Default probes and dwell times
+  if (res=BrVarSet("escan",p,76)) {
+    BrSay("Scanning failed (%d).",res);
+    brw.scanning=FALSE;
+    return FALSE;
+  }
+  return TRUE;
+}
+
+U0 BrNetsSort()
+{//Strongest first.
+  I64 i,j;
+  CWifiNet tmp;
+  for (i=1;i<brw.net_cnt;i++)
+    for (j=i;j>0 && brw.nets[j].rssi>brw.nets[j-1].rssi;j--) {
+      MemCpy(&tmp,&brw.nets[j],sizeof(CWifiNet));
+      MemCpy(&brw.nets[j],&brw.nets[j-1],sizeof(CWifiNet));
+      MemCpy(&brw.nets[j-1],&tmp,sizeof(CWifiNet));
+    }
+}
+
+public I64 WifiScan(F64 timeout=8.0,Bool show=TRUE)
+{//Scan for networks, strongest first. Returns how many were found.
+//WifiNets gets the list.
+  F64 t0=tS;
+  I64 i;
+  CWifiNet *b;
+  if (!WifiUp(show))
+    return 0;
+  br.show=show;
+  if (!BrScanStart)
+    return 0;
+  while (!brw.scan_done && tS-t0<timeout)
+    Sleep(5);
+  brw.scanning=FALSE;
+  BrNetsSort;
+  if (show) {
+    "%d networks:\n",brw.net_cnt;
+    for (i=0;i<brw.net_cnt;i++) {
+      b=&brw.nets[i];
+      "  %4d dBm  ch %3d  %-5s %s\n",b->rssi,b->ch,WifiSecName(b->sec),
+	    b->ssid;
+    }
+  }
+  return brw.net_cnt;
+}
+
+public I64 WifiNets(CWifiNet *dst,I64 max)
+{//Copy the last scan's networks to dst. Returns how many.
+  I64 n=ClampI64(brw.net_cnt,0,max);
+  MemCpy(dst,brw.nets,n*sizeof(CWifiNet));
+  return n;
+}
+
+public Bool WifiConnect(U8 *ssid,U8 *pass=NULL,Bool show=TRUE,
+	F64 timeout=20.0)
+{//Join a network, like WifiConnect("Home","password"), then get an
+//address with DHCP.  No password: an open network.  The chip's firmware
+//does the WPA2 handshake.
+  U8 s[36],k[72],*b,ip[16];
+  I64 n=StrLen(ssid),pn=0,res;
+  F64 t0,t_link=0;
+  Bool keyed=FALSE;
+  if (pass)
+    pn=StrLen(pass);
+  br.show=show;
+  if (!(1<=n<=WIFI_SSID_LEN)) {
+    BrSay("A network name has 1 to 32 characters.");
+    return FALSE;
+  }
+  if (pn && !(8<=pn<=63)) {
+    BrSay("A WPA2 password has 8 to 63 characters.");
+    return FALSE;
+  }
+  if (!WifiUp(show))
+    return FALSE;
+  br.show=show;
+  if (brw.linked || brw.state==WIFI_CONNECTED) {
+    BrIoctl(BRC_DISASSOC,NULL,0);
+    Sleep(200);
+  }
+  if (br.nif)
+    br.nif->ip=0;
+  brw.state=WIFI_JOINING;
+  StrCpy(brw.ssid,ssid);
+  brw.linked=FALSE;
+  brw.psk_state=-1;
+  brw.join_done=FALSE;
+  brw.ev_r=brw.ev_w;
+  if (pn) {
+    BrVarSetInt("wpa_auth",0x80);	//WPA2 personal
+    BrVarSetInt("wsec",4);		//AES
+    BrCmdInt(BRC_SET_AUTH,0);		//Open system authentication
+    BrVarSetInt("sup_wpa",1);		//The firmware's supplicant
+    b=k;
+    MemSet(b,0,72);
+    *b(U16 *)=pn;
+    *(b+2)(U16 *)=1;			//A passphrase, not a key
+    MemCpy(b+4,pass,pn);
+    res=BrIoctl(BRC_SET_WSEC_PMK,b,69);
+    MemSet(b,0,72);
+    if (res) {
+      BrSay("Setting the password failed (%d).",res);
+      goto wc_fail;
+    }
+  } else {
+    BrVarSetInt("wpa_auth",0);
+    BrVarSetInt("wsec",0);
+    BrCmdInt(BRC_SET_AUTH,0);
+    BrVarSetInt("sup_wpa",0);
+  }
+  b=s;
+  MemSet(b,0,36);
+  *b(U32 *)=n;
+  MemCpy(b+4,ssid,n);
+  if (res=BrIoctl(BRC_SET_SSID,b,36)) {
+    BrSay("Joining failed (%d).",res);
+    goto wc_fail;
+  }
+  BrSay("Joining %s...",ssid);
+  t0=tS;
+  while (TRUE) {
+    keyed=!pn || brw.psk_state==BR_SUP_KEYED;
+    if (brw.linked && keyed)
+      break;
+    if (brw.linked && !t_link)
+      t_link=tS;
+    if (brw.join_done && brw.join_status) {
+      if (brw.join_status==3)
+	BrSay("%s isn't in range.",ssid);
+      else
+	BrSay("Couldn't join %s.",ssid);
+      goto wc_fail;
+    }
+    if (t_link>0 && (!brw.linked || tS-t_link>10.0)) {
+      BrSay("%s didn't accept the password.",ssid);
+      goto wc_fail;
+    }
+    if (tS-t0>timeout) {
+      BrSay("Joining %s timed out.",ssid);
+      goto wc_fail;
+    }
+    Sleep(20);
+  }
+  if (!br.flow_up && !BrFlowCreate(brw.bssid))
+    goto wc_fail;
+  if (!br.nif && !(br.nif=NetIfAdd("wlan",br.mac,&br,&BrNetSend))) {
+    BrSay("No room for another network interface.");
+    goto wc_fail;
+  }
+//The first interface gets the cable address 192.168.77.2; Wi-Fi's address
+  //comes from DHCP.
+  br.nif->ip=0;
+  br.nif->mask=0;
+  brw.state=WIFI_CONNECTED;
+  BrSay("Connected to %s. Getting an address...",ssid);
+  if (DhcpIf(br.nif,show))
+    BrSay("Connected to %s, address %s.",ssid,NetIpStr(br.nif->ip,ip));
+  else
+    BrSay("Connected to %s, but DHCP gave no address.",ssid);
+  return TRUE;
+wc_fail:
+  if (show)
+    BrEventsShow;
+  BrIoctl(BRC_DISASSOC,NULL,0);
+  brw.linked=FALSE;
+  brw.state=WIFI_ON;
+  return FALSE;
+}
+
+public Bool WifiJoin(U8 *ssid)
+{//Join a network, asking for its password without showing it. Just
+//Enter for an open network.
+  U8 buf[64],*b=buf;
+  I64 n=0,ch;
+  Bool res;
+  "Password for %s: ",ssid;
+  while (TRUE) {
+    ch=GetChar(NULL,FALSE);
+    if (ch=='\n' || ch=='\r')
+      break;
+    if (ch==CH_ESC) {
+      '\n';
+      return FALSE;
+    }
+    if (ch==CH_BACKSPACE) {
+      if (n) {
+	n--;
+	'' CH_BACKSPACE;
+      }
+    } else if (0x20<=ch<0x7F && n<63) {
+      b[n++]=ch;
+      '*';
+    }
+  }
+  '\n';
+  b[n]=0;
+  if (n)
+    res=WifiConnect(ssid,b);
+  else
+    res=WifiConnect(ssid);
+  MemSet(b,0,64);
+  return res;
+}
+
+public U0 WifiDisconnect()
+{//Leave the network.
+  if (!br.up)
+    return;
+  BrIoctl(BRC_DISASSOC,NULL,0);
+  brw.linked=FALSE;
+  if (br.nif)
+    br.nif->ip=0;
+  if (brw.state==WIFI_CONNECTED || brw.state==WIFI_JOINING) {
+    brw.state=WIFI_ON;
+    BrSay("Disconnected from %s.",brw.ssid);
+  }
+}
+
+public I64 WifiState(U8 *ssid=NULL)
+{//WIFI_NONE (no chip), WIFI_OFF, WIFI_STARTING, WIFI_ON, WIFI_JOINING or
+//WIFI_CONNECTED. ssid gets the network's name when joining or connected.
+  I64 res=brw.state;
+  if (!br.pd && !PciDevFind(BR_PCI_VENDOR,BR_PCI_43602))
+    res=WIFI_NONE;
+  else if (res==WIFI_NONE)
+    res=WIFI_OFF;
+  if (ssid) {
+    if (res==WIFI_JOINING || res==WIFI_CONNECTED)
+      StrCpy(ssid,brw.ssid);
+    else
+      *ssid=0;
+  }
+  return res;
+}
+
+public U8 *WifiStatus()
+{//The last thing Wi-Fi did, as a sentence.
+  return br.status;
+}
+
+public I64 WifiRssi()
+{//Signal strength of the network we're on, in dBm, or 0.
+  if (brw.state!=WIFI_CONNECTED)
+    return 0;
+  return brw.rssi;
+}
+
+public U0 WifiRep()
+{//Wi-Fi state and counters.
+  U8 a[16];
+  if (WifiState()==WIFI_NONE) {
+    "No Wi-Fi chip. Anokos has a driver for the BCM43602.\n";
+    return;
+  }
+  if (!br.up) {
+    "Wi-Fi is off. WifiUp; starts it.\n";
+    return;
+  }
+  "BCM43602, firmware %s, MAC %02X:%02X:%02X:%02X:%02X:%02X\n",br.fw_ver,
+	br.mac[0],br.mac[1],br.mac[2],br.mac[3],br.mac[4],br.mac[5];
+  if (brw.state==WIFI_CONNECTED) {
+    "Connected to %s, %d dBm",brw.ssid,brw.rssi;
+    if (br.nif && br.nif->ip)
+      ", %s is %s",br.nif->name,NetIpStr(br.nif->ip,a);
+    '\n';
+  } else
+    "Not connected: %s\n",br.status;
+  "rx %d frames, tx %d frames, %d events, %d disconnects\n",br.stat_rx,
+	br.stat_tx,br.stat_events,brw.drops;
+}
+
+//***** Driver model *****
+
+Bool BrcmDrvrInit(CHwDev *hd)
+{//Just remember the chip. The firmware is loaded by WifiUp.
+  if (hd->pci)
+    br.pd=hd->pci;
+  return TRUE;
+}
+
+U0 BrcmDrvrReg()
+{
+  CDrvr *d=DrvrNew("brcmfmac","Broadcom BCM43602 Wi-Fi (firmware loaded by "
+	"WifiUp)",DRVT_NET,&BrcmDrvrInit);
+  DrvrMatchAdd(d,DMK_PCI_ID,BR_PCI_VENDOR<<16|BR_PCI_43602,0xFFFFFFFF);
+}

@@ -1,4 +1,4 @@
-//ARM64 version of the asm in $LK,"KHashA",A="FI:::/Kernel/KHashA.TC"$: symbol table hashing and
+//ARM64 version of the asm in $LK,"KHashA",A="FI:::/System/Kernel/KHashA.TC"$: symbol table hashing and
 //lookup, in TerryC with the same hash function and results as the x86
 //asm. The original labels branch here.
 

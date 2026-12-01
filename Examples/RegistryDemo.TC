@@ -1,6 +1,6 @@
 /*The ~/Registry.TC.Z file is TerryC code.
-You can execute a tree branch of it.The Adam
-branch is executed in the Adam task boot phase.
+You can execute a tree branch of it.The Anokos task
+branch is executed in the Anokos task boot phase.
 Normally, you will place var declarations
 in the branch you make, but since an arthmetic expression
 is valid in TerryC you can place simple expressions

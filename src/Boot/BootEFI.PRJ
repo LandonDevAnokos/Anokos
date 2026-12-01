@@ -1,5 +1,5 @@
 //UEFI loader, /EFI/BOOT/BOOTX64.EFI. Built by tools/build_iso.py and tools/mkefi.py.
-#include "/Kernel/KernelA.TH"
-#include "/Boot/Boot.TH"
-#include "/Boot/EFI.TH"
-#include "/Boot/BootEFI"
+#include "/System/Kernel/KernelA.TH"
+#include "/System/Boot/Boot.TH"
+#include "/System/Boot/EFI.TH"
+#include "/System/Boot/BootEFI"

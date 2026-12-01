@@ -1,5 +1,5 @@
 //Drivers: declarations for JIT code (the kernel's own are in DrvExts.TC
-//and the files themselves). Included by $LK,"StartOS",A="FI:::/StartOS.TC"$ after $LK,"DrvA.TH",A="FI:::/Drivers/DrvA.TH"$.
+//and the files themselves). Included by $LK,"StartOS",A="FI:::/System/StartOS.TC"$ after $LK,"DrvA.TH",A="FI:::/System/Drivers/DrvA.TH"$.
 
 #help_index "Drivers"
 public extern CDrvrGlbls drvrs;
@@ -65,6 +65,7 @@ public extern U0 KbdChromebookMap(Bool search_is_caps=TRUE);
 #help_index "Drivers/USB"
 public extern U0 UsbRep(Bool ports=FALSE);
 public extern U0 UsbStart();
+public extern U0 HidTest(F64 secs=20.0);
 public extern U8 *HwMmioPtr(I64 phys,I64 size=0x1000);
 
 #help_index "Drivers/SD and eMMC"
@@ -96,6 +97,37 @@ public extern U0 DrvrsLateInit();
 public extern Bool drvr_log_ser;
 public extern U0 DrvrLog(U8 *fmt,...);
 public extern Bool DrvrLogSer(Bool val=ON);
+
+#help_index "Networking"
+public extern U32 NetIpParse(U8 *st);
+public extern U8 *NetIpStr(U32 ip,U8 *buf);
+public extern CNetIf *NetIfFor(U32 ip);
+public extern Bool NetIp(U8 *ip,U8 *mask="255.255.255.0",I64 if_num=0);
+public extern Bool NetUdpListen(I64 port,
+	U0 (*fn)(CNetIf *nif,U8 *src_mac,U32 src_ip,I64 src_port,I64 dst_port,
+	U8 *data,I64 len));
+public extern I64 NetUdpSendTo(CNetIf *nif,U8 *dst_mac,U32 dst_ip,
+	I64 src_port,I64 dst_port,U8 *data,I64 len);
+public extern Bool Ping(U8 *host,I64 cnt=4);
+public extern U0 NetRep();
+public extern Bool Dhcp(I64 if_num=-1);
+public extern Bool DhcpIf(CNetIf *nif,Bool show=TRUE);
+
+#help_index "Networking/Wi-Fi"
+public extern Bool WifiUp(Bool show=TRUE);
+public extern I64 WifiScan(F64 timeout=8.0,Bool show=TRUE);
+public extern I64 WifiNets(CWifiNet *dst,I64 max);
+public extern Bool WifiConnect(U8 *ssid,U8 *pass=NULL,Bool show=TRUE,
+	F64 timeout=20.0);
+public extern Bool WifiJoin(U8 *ssid);
+public extern U0 WifiDisconnect();
+public extern I64 WifiState(U8 *ssid=NULL);
+public extern U8 *WifiStatus();
+public extern I64 WifiRssi();
+public extern U8 *WifiSecName(I64 sec);
+public extern U0 WifiRep();
+public extern Bool BrcmInfo();
+public extern U0 BrcmCons();
 
 #help_index "Drivers/Power"
 public extern U0 PowerOff();

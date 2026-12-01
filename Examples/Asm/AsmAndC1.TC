@@ -7,7 +7,7 @@ it from the cmd line.
 
 asm {
 //Opcodes are slightly different to make writing my x86_64 assembler easier.
-//See $LK,"::/Compiler/OpCodes.DD"$.
+//See $LK,"::/System/Compiler/OpCodes.DD"$.
 
 	IMPORT	Beep;
 
@@ -16,7 +16,7 @@ _BEEPS::
 //See $LK,"REGG_CLOBBERED",A="MN:REGG_CLOBBERED"$ and $LK,"REGG_STK_TMP",A="MN:REGG_STK_TMP"$.
 	PUSH	RBP
 	MOV	RBP,RSP
-	MOV	RCX,U64 SF_ARG1[RBP]  //$LK,"SF_ARG1",A="FF:::/Kernel/KernelA.TH,SF_ARG1"$
+	MOV	RCX,U64 SF_ARG1[RBP]  //$LK,"SF_ARG1",A="FF:::/System/Kernel/KernelA.TH,SF_ARG1"$
 
 @@05:	PUSH	RCX
 //U0 $LK,"Beep",A="MN:Beep"$(I8 ona=62,Bool busy=FALSE)
@@ -57,7 +57,7 @@ I64 AsmAndC1()
     MOV		RAX,RCX	//ona=loop*10+50
     IMUL2	RAX,10 //TempleOS uses nonstandard opcodes
 		//to avoid multiple form of the same one.
-		//See $LK,"::/Compiler/OpCodes.DD"$.
+		//See $LK,"::/System/Compiler/OpCodes.DD"$.
     ADD		RAX,40
     PUSH	RAX
     CALL	Snd

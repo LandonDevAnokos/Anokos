@@ -1,11 +1,11 @@
-"""The kernel and Adam functions that compile-time code calls.
+"""The kernel and the Anokos task functions that compile-time code calls.
 
 `#exe {}` blocks and constant expressions are compiled with the port's
 own compiler (JIT mode) and run on the x86 emulator (x86emu.py).  When
 that code calls a kernel function (StreamPrint, Option, StrNew, GetStr,
 Mount2...), the call lands here, in Python.
 
-`init()` builds the environment the in-OS build compiles in: the Adam
+`init()` builds the environment the in-OS build compiles in: the Anokos task
 task's hash table with the compiler's tables (CInit), the kernel's classes
 and #defines (src/Kernel/KernelA.TH, JIT-compiled) and the declarations of
 prelude.TC, whose functions are bound to the Python builtins below.
@@ -727,7 +727,7 @@ def init(root, opcodes=None, quiet=True):
     import lexer
     lexer.Glbl.quiet = quiet
     Fs.hash_table = HashTableNew(2048)
-    Fs.hash_table.name = "adam"
+    Fs.hash_table.name = "anokos"
     QueInit(Fs.cc_head)
     vfs.mount(root)
     UndefinedExtern_addr = mem.fun_addr(UndefinedExtern)  # noqa: F841

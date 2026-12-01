@@ -118,6 +118,6 @@ BMHD2_HISTART:
 BMHD2_OLD_CS_RIP:
 	DU16	0,0;
 BMHD2_END::
-//Continues here $LK,"::/Anokos/Opt/Boot/BootHD.TC",A="FF:::/Anokos/Opt/Boot/BootHD.TC,START"$
+//Continues here $LK,"::/System/Anokos/Opt/Boot/BootHD.TC",A="FF:::/System/Anokos/Opt/Boot/BootHD.TC,START"$
 #assert BMHD2_END-BMHD2_START<MODULE_SIZE
 }

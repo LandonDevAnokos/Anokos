@@ -191,7 +191,7 @@ CBinFile *Load(U8 *filename,I64 ld_flags=0,CBinFile *bfh_addr=INVALID_PTR)
     return NULL;
   }
 
-  //See $LK,"Patch Table Generation",A="FF:::/Compiler/CMain.TC,IET_ABS_ADDR"$
+  //See $LK,"Patch Table Generation",A="FF:::/System/Compiler/CMain.TC,IET_ABS_ADDR"$
   module_align=1<<bfh->module_align_bits;
   if (!module_align || bfh->bin_signature!=BIN_SIGNATURE_VAL) {
     Free(bfh);
@@ -242,7 +242,7 @@ U0 LoadKernel()
   HashGenericAdd(KERNEL_MODULE_NAME,HTT_MODULE|HTF_PUBLIC,
 	mem_boot_base-sizeof(CBinFile));
 
-  //Abs patches done here $LK,"CPatchTableAbsAddr",A="FF:D:/Kernel/KStart32.TC,CPatchTableAbsAddr"$.
+  //Abs patches done here $LK,"CPatchTableAbsAddr",A="FF:D:/System/Kernel/KStart32.TC,CPatchTableAbsAddr"$.
   LoadPass1(sys_boot_patch_table_base,mem_boot_base,LDF_NO_ABSS|LDF_SILENT);
 
   //No main routines

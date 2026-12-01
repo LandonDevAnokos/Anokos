@@ -27,19 +27,32 @@ ARM64 (QEMU `virt`, Raspberry Pi 3/4; boots to the terminal, in progress).
 | `src/Drivers/Bus/` | PCI/PCIe enumeration (ECAM or ports), I2C (DesignWare) |
 | `src/Drivers/Firmware/` | ACPI tables and the AML namespace reader, SMBIOS, hardware detection (`HwRep`) |
 | `src/Drivers/Storage/`, `FileSys/` | ATA/ATAPI, SDHCI eMMC/SD, RAM disks; RedSea and FAT32 file systems |
-| `src/Drivers/Input/`, `Usb/` | PS/2 keyboard and mouse, I2C touchpads; xHCI USB (keyboards, mice, drives) |
+| `src/Drivers/Input/`, `Usb/` | PS/2 keyboard and mouse, I2C touchpads; xHCI USB (keyboards, mice, drives, Ethernet adapters) |
+| `src/Drivers/Net/` | network stack, DHCP, BCM43602 Wi-Fi (`BrcmFmac.TC`) |
+| `src/Firmware/` | device firmware with its licence, stored uncompressed in `/System/Firmware` (BCM43602 Wi-Fi) |
 | `src/Drivers/Video/`, `Timer/`, `Power/`, `Machines/` | VBE/GOP framebuffer, PIT/HPET/RTC, ACPI power off and reset, machine profiles (Chromebook 3180, QEMU, VirtualBox) |
 | `src/Drivers/Arm64/` | ARM64 board drivers (UART, interrupt controllers, framebuffer, clock) |
 | `src/Boot/` | boot loaders, built by terryc in stage 2: `BootDisk` (BIOS MBR + stage 2), `BootEFI` (UEFI, PE32+ by `tools/mkefi.py`) |
 | `src/Compiler/` | TerryC compiler and assemblers (x86-64 and ARM64 back ends) |
-| `src/Anokos/` | system layer, JIT-compiled at boot (DolDoc, utilities, `Term.TC` terminal, `Gfx`/`Wnd`/`Desktop` desktop) |
-| `src/StartOS.TC` | runs at boot after the kernel |
+| `src/Anokos/` | system layer, JIT-compiled at boot (DolDoc, utilities, `Term.TC` terminal, `Gfx`/`Wnd` display layer, `DeskEnv.TC` desktop framework, `Fonts/`) |
+| `src/DesktopEnvironments/` | desktop environments, one folder each with a `Load.TC`: `FdeFa` (Windows 7 style, the default), `AnoDesk` (Xfce-like) |
+| `src/StartOS.TC` | runs at boot after the kernel: settings, utilities, map files, desktop environments, then the terminal |
+| `src/Home/`, `src/Apps/`, `src/Misc/`, `src/Downloads/` | the user's files (`/Home` in the image) |
 | `src/0000Boot/0000Kernel.BIN.C`, `src/Compiler/Compiler.BIN`, `*.MAP` | generated binaries, checked in |
 | `tools/` | host build tools (Python 3); `tools/terryc/` is the TerryC compiler in Python |
 | `Examples/` | TerryC programming examples, not part of the OS |
+| `Documentation/` | TempleOS's DolDoc help pages, updated for Anokos names; not in the built image |
 | `docs/` | documentation and the website (GitHub Pages from `main`): `manual/`, `BUILDING.md`, `ROADMAP.md`, `ARM64-PORT.md`, `CREDITS.md`, `releases/` (plans and notes), `index.html`/`history.html`, `code-map/` |
 | `.github/` | `CONTRIBUTING.md`, issue and pull request templates |
 | `TempleOS/` | the pristine upstream ISO. **Never modify.** |
+
+The built image isn't laid out like `src/`. The system is under `/System` (`/System/Kernel`,
+`/System/Compiler`, `/System/Anokos`, `/System/Drivers`, `/System/Boot`, `/System/0000Boot`,
+`/System/DesktopEnvironments`, `/System/Firmware`, `/System/StartOS.TC`) and the user's files under `/Home`
+(`src/Home`, plus `/Home/Apps`, `/Home/Misc`, `/Home/Downloads`). `IMAGE_DIRS` in
+`tools/terryc/vfs.py` is the mapping; terryc and `tools/anokos_build.py` both use it. Source
+paths use the image names: `#include "/System/Kernel/KernelA.TH"`. A new top-level folder in
+`src/` needs an `IMAGE_DIRS` entry.
 
 ## Hard rules
 
@@ -58,7 +71,7 @@ ARM64 (QEMU `virt`, Raspberry Pi 3/4; boots to the terminal, in progress).
 
   ```
   #ifdef ARCH_ARM64
-  #include "/Kernel/Arm64/<File>"
+  #include "/System/Kernel/Arm64/<File>"
   #else
   ...x86 code...
   #endif
@@ -85,6 +98,8 @@ python3 tools/anokos_build.py kernel                         # stage 1: compiler
 python3 tools/anokos_build.py kernel --compiler vm --vm-backend qemu   # stage 1 inside Anokos in a VM
 python3 tools/anokos_build.py all --update-src --headless    # stage 1+2, copy binaries into src/
 python3 tools/anokos_build.py image                          # stage 2 only: build/Anokos.ISO = build/Anokos.img
+python3 tools/anokos_build.py image --de FdeFa --de-default FdeFa   # choose the desktop environments
+python3 tools/anokos_build.py image --no-de-autostart        # boot to the terminal, not the desktop
 python3 tools/anokos_build.py run --headless                 # boot the ISO, screenshot build/run.png
 python3 tools/anokos_build.py run --headless --firmware efi --medium img --disk-ctl usb --keys 'Ver;\r'
 python3 tools/anokos_build.py selfcheck                      # in-OS compiler vs. terryc, x86 and ARM64 (~2 min)
@@ -102,6 +117,10 @@ python3 tools/codemap.py                                     # refresh the websi
   normal).
 - `run` options: `--firmware bios|efi`, `--medium iso|img`, `--disk-ctl sata|ide|usb` (for
   `img`), `--wait`/`--keys`/`--wait2` to type a command and take the screenshot later.
+- Anokos starts the default desktop environment (FdeFa) at boot when there is a 32-bit
+  framebuffer. `run --keys` types into the terminal, so build the image with `--no-de-autostart`
+  (or `--de none`) first. `--de` (`iso`/`image`/`all`) takes names separated by commas, `all`
+  (default) or `none`; `--de-default NAME` picks the default (FdeFa).
 - `run-arm64` waits for `@@ARM64 BOOT OK`, types `--keys` on the serial console (the ARM64
   keyboard), and saves `build/arm64/run_<board>.png`. Look at the screenshot.
 - Changes outside `src/Kernel`, `src/Drivers` and `src/Compiler` are JIT-compiled at boot: `iso` + `run` is
@@ -109,7 +128,8 @@ python3 tools/codemap.py                                     # refresh the websi
 
 Before you call a change done:
 
-- kernel or compiler change: stage 1 has 0 errors, and `run` boots to the terminal;
+- kernel or compiler change: stage 1 has 0 errors, and `run` boots to the desktop (or, with
+  `--no-de-autostart`, to the terminal);
 - shared kernel file or ARM64 change: also `arm64` builds and `run-arm64` reports
   `@@ARM64 BOOT OK` on `virt`, `rpi3` and `rpi4`;
 - after `--update-src`, commit the regenerated binaries and MAP files with the source;

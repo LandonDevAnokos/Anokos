@@ -22,5 +22,6 @@ LBts(&sys_run_level,RLf_DOC);
 #include "Term"
 #include "Gfx/MakeGfx"
 #include "Wnd/MakeWnd"
-#include "Desktop/MakeDesktop"
+#include "DeskEnv"
+#include "Remote"
 Cd("..");;

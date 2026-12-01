@@ -1,31 +1,35 @@
 //Drivers compiled into the kernel after the block device layer: the
 //driver model, firmware tables, hardware detection, machine profiles,
 //timers and power. The other kernel drivers are included where the kernel
-//needs them first; see $LK,"Kernel.PRJ",A="FI:::/Kernel/Kernel.PRJ"$ and ::/Drivers/README.md.
+//needs them first; see $LK,"Kernel.PRJ",A="FI:::/System/Kernel/Kernel.PRJ"$ and ::/System/Drivers/README.md.
 //Paths are absolute, so this works from any current directory.
 
-#include "/Drivers/DrvModel"
-#include "/Drivers/Storage/DskDrvr"
+#include "/System/Drivers/DrvModel"
+#include "/System/Drivers/Storage/DskDrvr"
 #ifdef ARCH_ARM64
-#include "/Drivers/Arm64/Platform"
+#include "/System/Drivers/Arm64/Platform"
 #else
-#include "/Drivers/DrvLog"
-#include "/Drivers/Firmware/FwHooks"
-#include "/Drivers/Firmware/ACPI"
-#include "/Drivers/Firmware/SMBIOS"
-#include "/Drivers/Firmware/HwDetect"
-#include "/Drivers/Machines/Machines"
-#include "/Drivers/Timer/Timers"
-#include "/Drivers/Power/Power"
-#include "/Drivers/Bus/PCIRep"
-#include "/Drivers/Input/Hid"
-#include "/Drivers/Usb/Xhci"
-#include "/Drivers/Usb/UsbHid"
-#include "/Drivers/Usb/UsbMsc"
-#include "/Drivers/Usb/UsbCore"
-#include "/Drivers/Firmware/Aml"
-#include "/Drivers/Storage/Sdhci"
-#include "/Drivers/Bus/I2cDw"
-#include "/Drivers/Input/I2cHid"
-#include "/Drivers/DrvList"
+#include "/System/Drivers/DrvLog"
+#include "/System/Drivers/Firmware/FwHooks"
+#include "/System/Drivers/Firmware/ACPI"
+#include "/System/Drivers/Firmware/SMBIOS"
+#include "/System/Drivers/Firmware/HwDetect"
+#include "/System/Drivers/Machines/Machines"
+#include "/System/Drivers/Timer/Timers"
+#include "/System/Drivers/Power/Power"
+#include "/System/Drivers/Bus/PCIRep"
+#include "/System/Drivers/Input/Hid"
+#include "/System/Drivers/Usb/Xhci"
+#include "/System/Drivers/Usb/UsbHid"
+#include "/System/Drivers/Usb/UsbMsc"
+#include "/System/Drivers/Net/Net"
+#include "/System/Drivers/Net/Dhcp"
+#include "/System/Drivers/Usb/UsbNet"
+#include "/System/Drivers/Usb/UsbCore"
+#include "/System/Drivers/Firmware/Aml"
+#include "/System/Drivers/Storage/Sdhci"
+#include "/System/Drivers/Bus/I2cDw"
+#include "/System/Drivers/Input/I2cHid"
+#include "/System/Drivers/Net/BrcmFmac"
+#include "/System/Drivers/DrvList"
 #endif

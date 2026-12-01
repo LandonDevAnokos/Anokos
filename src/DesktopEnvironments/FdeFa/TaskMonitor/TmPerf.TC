@@ -1,0 +1,325 @@
+//Task Monitor: the Performance page.  Windows 10's layout (a list of
+//resources with small graphs on the left, the chosen one on the right)
+//with Windows 7's green-on-black graphs.
+
+#help_index "Desktop/FdeFa/Task Monitor"
+
+I64 TmPerfCnt(CTm *t)
+{//CPU, Memory, Disk, then the network interfaces.
+  return TMP_NET+t->d->nif;
+}
+
+I64 TmPerfItemH()
+{
+  return 62*fde.s;
+}
+
+U0 TmPerfSide(CTm *t,I64 *_x,I64 *_y,I64 *_w,I64 *_h)
+{//The list of resources on the left.
+  I64 px,py,pw,ph;
+  TmPage(t,&px,&py,&pw,&ph);
+  *_x=px+1;
+  *_y=py+1;
+  *_w=MinI64(210*fde.s,pw/3);
+  *_h=ph-2;
+}
+
+I64 TmPerfAt(CTm *t,I64 mx,I64 my)
+{
+  I64 x,y,w,h,i;
+  TmPerfSide(t,&x,&y,&w,&h);
+  if (!(x<=mx<x+w))
+    return -1;
+  i=(my-y-6*fde.s)/TmPerfItemH;
+  if (my>=y+6*fde.s && i<TmPerfCnt(t))
+    return i;
+  return -1;
+}
+
+U8 *TmGHz(U8 *buf)
+{
+  I64 f=cnts.time_stamp_freq/10000000;
+  StrPrint(buf,"%d.%02d GHz",f/100,f%100);
+  return buf;
+}
+
+U8 *TmMac(U8 *mac,U8 *buf)
+{
+  StrPrint(buf,"%02X:%02X:%02X:%02X:%02X:%02X",
+	mac[0],mac[1],mac[2],mac[3],mac[4],mac[5]);
+  return buf;
+}
+
+U8 *TmPerfTitle(CTm *t,I64 i,U8 *buf)
+{
+  switch (i) {
+    case TMP_CPU:	return "CPU";
+    case TMP_MEM:	return "Memory";
+    case TMP_DISK:	return "Disk 0";
+  }
+  StrPrint(buf,"Ethernet %d",i-TMP_NET);
+  if (t->d->ifs)
+    StrPrint(buf,"Network (%s)",t->d->ifs[i-TMP_NET].name);
+  return buf;
+}
+
+U8 *TmPerfSub(CTm *t,I64 i,U8 *buf)
+{//The second line of a resource in the list.
+  CTmData *d=t->d;
+  U8 a[32],b[32];
+  I64 n;
+  switch (i) {
+    case TMP_CPU:
+      StrPrint(buf,"%d%%  %s",(d->cpu10+5)/10,TmGHz(a));
+      break;
+    case TMP_MEM:
+      n=0;
+      if (d->mem_total) n=d->mem_used*100/d->mem_total;
+      StrPrint(buf,"%s/%s GB (%d%%)",TmGB(d->mem_used,a),
+	    TmGB(d->mem_total,b),n);
+      break;
+    case TMP_DISK:
+      StrPrint(buf,"R %s  W %s",TmRate(d->rd_rate,a),TmRate(d->wr_rate,b));
+      break;
+    default:
+      i-=TMP_NET;
+      StrPrint(buf,"S: %s R: %s",TmKbps(d->tx_rate[i],a),
+	    TmKbps(d->rx_rate[i],b));
+  }
+  return buf;
+}
+
+I64 TmPerfMax(CTm *t,I64 i)
+{//The top of resource i's graph.
+  CTmData *d=t->d;
+  switch (i) {
+    case TMP_CPU:
+    case TMP_MEM:
+      return 1000;
+    case TMP_DISK:
+      return TmNice(MaxI64(64*1024,TmHistMax(d->h_rd,d->h_wr)));
+  }
+  i-=TMP_NET;
+  return TmNice(MaxI64(1250,TmHistMax(d->h_rx[i],d->h_tx[i])));
+}
+
+U0 TmPerfGraph(CTm *t,CGfxSurf *s,I64 i,I64 x,I64 y,I64 w,I64 h,
+	Bool small=FALSE)
+{
+  CTmData *d=t->d;
+  I64 max=TmPerfMax(t,i);
+  switch (i) {
+    case TMP_CPU:
+      TmGraph(s,x,y,w,h,d->h_cpu,NULL,max,d->samples,small);
+      break;
+    case TMP_MEM:
+      TmGraph(s,x,y,w,h,d->h_mem,NULL,max,d->samples,small);
+      break;
+    case TMP_DISK:
+      TmGraph(s,x,y,w,h,d->h_rd,d->h_wr,max,d->samples,small);
+      break;
+    default:
+      i-=TMP_NET;
+      TmGraph(s,x,y,w,h,d->h_rx[i],d->h_tx[i],max,d->samples,small);
+  }
+}
+
+U0 TmStat(CGfxSurf *s,CTm *t,I64 x,I64 y,U8 *label,U8 *val)
+{//A Windows 10 statistic: a small gray label over a big value.
+  FdeText(s,x,y,label,TM_DIM,fde.f_small);
+  FdeText(s,x,y+fde.f_small->line_h+2*fde.s,val,TM_TEXT,t->f_val);
+}
+
+U0 TmKv(CGfxSurf *s,I64 x,I64 y,I64 kw,U8 *key,U8 *val)
+{//"Cores:   2" on the right of the statistics.
+  FdeText(s,x,y,key,TM_DIM,fde.f_ui);
+  FdeText(s,x+kw,y,val,TM_TEXT,fde.f_ui);
+}
+
+U0 TmDrawPerf(CTm *t)
+{
+  CGfxSurf *s=&t->w->client,v;
+  CTmData *d=t->d;
+  CNetIf *nif;
+  I64 S=fde.s,sx,sy,sw,sh,i,n=TmPerfCnt(t),y,rx,ry,rw,rh,gy,gh,gw,cols,rows,
+	cw,ch,c,sty,kx,kw,lh,max,k,x2;
+  U8 buf[128],a[32],b[32],*l;
+  CGfxFont *f=fde.f_ui;
+  TmPerfSide(t,&sx,&sy,&sw,&sh);
+  t->perf=ClampI64(t->perf,0,n-1);
+//The list on the left
+  GfxFill(s,sx+sw,sy,1,sh,0xE5E5E5);
+  for (i=0;i<n;i++) {
+    y=sy+6*S+i*TmPerfItemH;
+    if (i==t->perf) {
+      GfxFill(s,sx+3*S,y,sw-6*S,TmPerfItemH-2*S,0xCCE8FF);
+      GfxFrame(s,sx+3*S,y,sw-6*S,TmPerfItemH-2*S,0x99D1FF);
+    } else if (i==t->perf_hot) {
+      GfxFill(s,sx+3*S,y,sw-6*S,TmPerfItemH-2*S,0xE5F3FB);
+      GfxFrame(s,sx+3*S,y,sw-6*S,TmPerfItemH-2*S,0xB8D6FB);
+    }
+    TmPerfGraph(t,s,i,sx+9*S,y+7*S,64*S,TmPerfItemH-16*S,TRUE);
+    x2=sx+82*S;
+    FdeText(s,x2,y+9*S,TmPerfTitle(t,i,buf),TM_TEXT,fde.f_big,
+	  sw-x2+sx-6*S);
+    FdeText(s,x2,y+11*S+fde.f_big->line_h,TmPerfSub(t,i,buf),TM_DIM,
+	  fde.f_small,sw-x2+sx-6*S);
+  }
+//The chosen resource
+  rx=sx+sw+16*S;
+  ry=sy+10*S;
+  rw=sx+(s->w-12*S)-rx-12*S;
+  rh=sy+sh-ry-8*S;
+  if (rw<60*S || rh<60*S)
+    return;
+  i=t->perf;
+  FdeText(s,rx,ry,TmPerfTitle(t,i,buf),TM_TEXT,t->f_head,rw/2);
+  switch (i) {
+    case TMP_CPU:
+      if (*hw_info.cpu_name)
+	l=hw_info.cpu_name;
+      else
+	l=hw_info.cpu_vendor;
+      break;
+    case TMP_MEM:	l=TmBytes(d->mem_phys,buf); break;
+    case TMP_DISK:	l="ATA/ATAPI"; break;
+    default:
+      l="Network adapter";
+  }
+  lh=t->f_head->line_h;
+  k=MinI64(GfxFontW(fde.f_title,l),rw/2);
+  FdeText(s,rx+rw-k,ry+lh-fde.f_title->line_h,l,TM_TEXT,fde.f_title,rw/2);
+//Above the graph
+  gy=ry+lh+22*S;
+  max=TmPerfMax(t,i);
+  switch (i) {
+    case TMP_CPU:
+      l="% Utilization";
+      StrCpy(a,"100%");
+      break;
+    case TMP_MEM:
+      l="Memory usage";
+      TmBytes(d->mem_total,a);
+      break;
+    case TMP_DISK:
+      l="Transfer rate (green read, yellow write)";
+      TmRate(max,a);
+      break;
+    default:
+      l="Throughput (green received, yellow sent)";
+      TmKbps(max,a);
+  }
+  FdeText(s,rx,gy-fde.f_small->line_h-3*S,l,TM_DIM,fde.f_small,rw*2/3);
+  k=GfxFontW(fde.f_small,a);
+  FdeText(s,rx+rw-k,gy-fde.f_small->line_h-3*S,a,TM_DIM,fde.f_small);
+//The graph, or one per core
+  gh=MaxI64(60*S,rh*45/100);
+  gw=rw;
+  if (i==TMP_CPU && t->per_core && mp_cnt>1) {
+    c=MinI64(mp_cnt,TM_CPUS);
+    cols=1;
+    while (cols*cols<c) cols++;
+    rows=(c+cols-1)/cols;
+    cw=(gw-(cols-1)*4*S)/cols;
+    ch=(gh-(rows-1)*4*S)/rows;
+    for (k=0;k<c;k++) {
+      x2=rx+k%cols*(cw+4*S);
+      y=gy+k/cols*(ch+4*S);
+      TmGraph(s,x2,y,cw,ch,d->h_core[k],NULL,1000,d->samples,ch<50*S);
+      StrPrint(buf,"CPU %d",k);
+      GfxSurfView(&v,s,x2,y,cw,ch);
+      FdeText(&v,4*S,2*S,buf,0x80FF80,fde.f_small);
+    }
+  } else
+    TmPerfGraph(t,s,i,rx,gy,gw,gh);
+  FdeText(s,rx,gy+gh+2*S,"60 seconds",TM_DIM,fde.f_small);
+  k=GfxFontW(fde.f_small,"0");
+  FdeText(s,rx+rw-k,gy+gh+2*S,"0",TM_DIM,fde.f_small);
+//Statistics
+  sty=gy+gh+fde.f_small->line_h+14*S;
+  kw=GfxFontW(f,"Logical processors:")+12*S;
+  kx=MaxI64(rx+220*S,rx+rw-kw-130*S);
+  lh=f->line_h+5*S;
+  switch (i) {
+    case TMP_CPU:
+      StrPrint(buf,"%d%%",(d->cpu10+5)/10);
+      TmStat(s,t,rx,sty,"Utilization",buf);
+      TmStat(s,t,rx+100*S,sty,"Speed",TmGHz(buf));
+      k=0;
+      for (c=0;c<d->n;c++)
+	if (d->p[c].kind!=TMK_IDLE) k++;
+      StrPrint(buf,"%d",k);
+      TmStat(s,t,rx,sty+44*S,"Processes",buf);
+      StrPrint(buf,"%d",wnd.cnt);
+      TmStat(s,t,rx+100*S,sty+44*S,"Windows",buf);
+      TmStat(s,t,rx,sty+88*S,"Up time",TmUpTime(buf));
+      TmKv(s,kx,sty,kw,"Base speed:",TmGHz(buf));
+      TmKv(s,kx,sty+lh,kw,"Sockets:","1");
+      StrPrint(buf,"%d",mp_cnt);
+      TmKv(s,kx,sty+2*lh,kw,"Cores:",buf);
+      TmKv(s,kx,sty+3*lh,kw,"Logical processors:",buf);
+      TmKv(s,kx,sty+4*lh,kw,"Vendor:",hw_info.cpu_vendor);
+      StrPrint(buf,"%d/%d/%d",hw_info.cpu_family,hw_info.cpu_model,
+	    hw_info.cpu_stepping);
+      TmKv(s,kx,sty+5*lh,kw,"Family/model:",buf);
+      if (!tm.hooked)
+	FdeText(s,kx,sty+6*lh,"Per-task CPU: off (profiler)",0xC00000,f);
+      break;
+    case TMP_MEM:
+//Composition bar
+      y=sty-6*S;
+      FdeText(s,rx,y,"Memory composition",TM_DIM,fde.f_small);
+      y+=fde.f_small->line_h+2*S;
+      GfxFill(s,rx,y,rw,22*S,0xFFFFFF);
+      k=0;
+      if (d->mem_total) k=d->mem_used*(rw-2)/d->mem_total;
+      GfxFill(s,rx+1,y+1,k,22*S-2,0x8BD48B);
+      GfxFill(s,rx+1+k,y+1,1,22*S-2,0x2E8B2E);
+      GfxFrame(s,rx,y,rw,22*S,0x2E8B2E);
+      sty=y+34*S;
+      TmStat(s,t,rx,sty,"In use",TmBytes(d->mem_used,buf));
+      TmStat(s,t,rx+110*S,sty,"Available",
+	    TmBytes(d->mem_total-d->mem_used,buf));
+      StrPrint(buf,"%s/%s GB",TmGB(d->mem_used,a),TmGB(d->mem_total,b));
+      TmStat(s,t,rx,sty+44*S,"Committed",buf);
+      TmStat(s,t,rx+110*S,sty+44*S,"Cached",TmBytes(d->cache,buf));
+      TmKv(s,kx,sty,kw,"Installed:",TmBytes(d->mem_phys,buf));
+      StrPrint(buf,"%s/%s",TmBytes(sys_code_bp->used_u8s,a),
+	    TmBytes(sys_code_bp->alloced_u8s,b));
+      TmKv(s,kx,sty+lh,kw,"Code heap:",buf);
+      if (sys_data_bp && sys_data_bp!=sys_code_bp) {
+	StrPrint(buf,"%s/%s",TmBytes(sys_data_bp->used_u8s,a),
+	      TmBytes(sys_data_bp->alloced_u8s,b));
+	TmKv(s,kx,sty+2*lh,kw,"Data heap:",buf);
+      }
+      TmKv(s,kx,sty+3*lh,kw,"Reserved:",
+	    TmBytes(MaxI64(0,d->mem_phys-d->mem_total),buf));
+      break;
+    case TMP_DISK:
+      TmStat(s,t,rx,sty,"Read speed",TmRate(d->rd_rate,buf));
+      TmStat(s,t,rx+120*S,sty,"Write speed",TmRate(d->wr_rate,buf));
+      TmStat(s,t,rx,sty+44*S,"Total read",TmBytes(d->rd,buf));
+      TmStat(s,t,rx+120*S,sty+44*S,"Total written",TmBytes(d->wr,buf));
+      TmKv(s,kx,sty,kw,"Disk cache:",TmBytes(d->cache,buf));
+      TmKv(s,kx,sty+lh,kw,"Counted by:","ATA driver");
+      break;
+    default:
+      k=i-TMP_NET;
+      TmStat(s,t,rx,sty,"Send",TmKbps(d->tx_rate[k],buf));
+      TmStat(s,t,rx+120*S,sty,"Receive",TmKbps(d->rx_rate[k],buf));
+      if (d->ifs) {
+	nif=&d->ifs[k];
+	TmKv(s,kx,sty,kw,"Adapter name:",nif->name);
+	TmKv(s,kx,sty+lh,kw,"IPv4 address:",NetIpStr(nif->ip,buf));
+	TmKv(s,kx,sty+2*lh,kw,"MAC address:",TmMac(nif->mac,buf));
+	StrPrint(buf,"%d / %d",nif->rx_pkts,nif->tx_pkts);
+	TmKv(s,kx,sty+3*lh,kw,"Packets in/out:",buf);
+	StrPrint(buf,"%d",nif->rx_errs+nif->tx_errs+nif->rx_drops);
+	TmKv(s,kx,sty+4*lh,kw,"Errors:",buf);
+	if (nif->up)
+	  TmKv(s,kx,sty+5*lh,kw,"State:","Connected");
+	else
+	  TmKv(s,kx,sty+5*lh,kw,"State:","Down");
+      }
+  }
+}

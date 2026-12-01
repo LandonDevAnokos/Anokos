@@ -295,10 +295,10 @@ U8 *DirFile(U8 *dirname,U8 *name=NULL,U8 *_extension=NULL)
 {/*Strips file from dirname, scans for file upward until found or
 returns default.
 
-("/Kernel/KHashA.TC.Z",NULL,NULL)	returns "D:/Kernel"
-("/Kernel",NULL,"PRJ.Z")		returns "D:/Kernel/Kernel.PRJ.Z"
-("/Kernel/BlkDev",NULL,"PRJ.Z")		returns "D:/Kernel/Kernel.PRJ.Z"
-("/Anokos/Desktop","Desktop","TC.Z")	returns "D:/Anokos/Desktop/Desktop.TC.Z"
+("/System/Kernel/KHashA.TC.Z",NULL,NULL)	returns "D:/System/Kernel"
+("/System/Kernel",NULL,"PRJ.Z")		returns "D:/System/Kernel/Kernel.PRJ.Z"
+("/System/Kernel/BlkDev",NULL,"PRJ.Z")		returns "D:/System/Kernel/Kernel.PRJ.Z"
+("/System/Anokos/Desktop","Desktop","TC.Z")	returns "D:/System/Anokos/Desktop/Desktop.TC.Z"
 */
   U8 *st=DirNameAbs(dirname),*st2,*st3,*res,*dft=NULL,*ext;
   if (_extension && *_extension) {

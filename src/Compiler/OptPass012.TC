@@ -3,7 +3,7 @@
 Pass#0
 When parsing the arg expressions to a function
 call, there is a call to OptPass012 to determine
-the type of the expression. $LK,"OptPass012",A="FF:::/Compiler/PrsExp.TC,OptPass012"$
+the type of the expression. $LK,"OptPass012",A="FF:::/System/Compiler/PrsExp.TC,OptPass012"$
 
 Pass#1&2
 Constant expressions are simplified.

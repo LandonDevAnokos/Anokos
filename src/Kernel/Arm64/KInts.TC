@@ -1,12 +1,12 @@
-//ARM64 version of $LK,"KInts",A="FI:::/Kernel/KInts.TC"$: interrupt controllers and the timer IRQ.
+//ARM64 version of $LK,"KInts",A="FI:::/System/Kernel/KInts.TC"$: interrupt controllers and the timer IRQ.
 //
 //x86 points IDT entries at interrupt routines. On ARM64 every IRQ comes
-//in through one vector ($LK,"ARM64_IRQ",A="FF:::/Kernel/Arm64/KStart.TC,ARM64_IRQ"$), and $LK,"ArmIrq",A="MN:ArmIrq"$() asks the
+//in through one vector ($LK,"ARM64_IRQ",A="FF:::/System/Kernel/Arm64/KStart.TC,ARM64_IRQ"$), and $LK,"ArmIrq",A="MN:ArmIrq"$() asks the
 //interrupt controller which one it is and calls the handler set with
 //$LK,"IntEntrySet",A="MN:IntEntrySet"$(). Handlers are ordinary TerryC functions (not interrupt
 //functions); they run with IRQs masked and needn't acknowledge anything.
 //
-//Interrupt controllers ($LK,"IntCtrl",A="FI:::/Drivers/Arm64/IntCtrl.TC"$):
+//Interrupt controllers ($LK,"IntCtrl",A="FI:::/System/Drivers/Arm64/IntCtrl.TC"$):
 //  GICv2		QEMU virt, Raspberry Pi 4 and 5 (GIC-400)
 //  BCM2836 local	Raspberry Pi 3 (per-core timer interrupts)
 //IRQ numbers are GIC numbers: 0-15 SGIs, 16-31 per-core (the generic
@@ -29,7 +29,7 @@ U0 ArmIrqDispatch(I64 irq)
     arm_irq_spurious++;
 }
 
-#include "/Drivers/Arm64/IntCtrl" //ArmGicInit, ArmIrqEnable, ArmIrq
+#include "/System/Drivers/Arm64/IntCtrl" //ArmGicInit, ArmIrqEnable, ArmIrq
 
 U0 ArmTimerIrq()
 {//The generic timer at JIFFY_FREQ: what x86 IRQ_TIMER does.

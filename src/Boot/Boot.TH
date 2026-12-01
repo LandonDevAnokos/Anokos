@@ -1,5 +1,5 @@
-//Anokos boot disk layout. Shared by the BIOS disk loader $LK,"BootDisk",A="FI:::/Boot/BootDisk.TC"$,
-//the UEFI loader $LK,"BootEFI",A="FI:::/Boot/BootEFI.TC"$ and tools/build_iso.py, which writes the
+//Anokos boot disk layout. Shared by the BIOS disk loader $LK,"BootDisk",A="FI:::/System/Boot/BootDisk.TC"$,
+//the UEFI loader $LK,"BootEFI",A="FI:::/System/Boot/BootEFI.TC"$ and tools/build_iso.py, which writes the
 //image. See docs/manual/boot.md in the source repository.
 //
 //The image (Anokos.ISO and Anokos.img are the same bytes) in 512-byte blocks:

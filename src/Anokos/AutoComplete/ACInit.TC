@@ -144,7 +144,7 @@ public U0 ACInit(U8 *mask=NULL)
   }
 
   HashTableDel(ac.hash_table);
-  ac.hash_table=HashTableNew(2048,adam_task);
+  ac.hash_table=HashTableNew(2048,anokos_task);
 
   ac.num_words=0;
   Free(ac.cur_word);

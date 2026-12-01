@@ -87,7 +87,7 @@ public extern Bool WildMatch(U8 *test_str,U8 *wild_str);
 #help_index "Char/Operations;Memory"
 public extern U8 *CatPrint(U8 *dst,U8 *fmt,...);
 
-#help_index "Char/Operations;Memory/Adam Heap"
+#help_index "Char/Operations;Memory/Anokos Heap"
 public extern U8 *AStrNew(U8 *buf);
 
 #help_index "Char/Operations;Memory/Heap"
@@ -455,8 +455,8 @@ public extern U0 Fmt(U8 drv_let,Bool quick=TRUE,
 public extern I64 Scale2Mem(I64 min,I64 max,I64 limit=2*1024*1024*1024);
 
 #help_index "Job/Exe;Task/Job/Exe"
-public extern U0 AdamErr(U8 *fmt,...);
-public extern U0 AdamLog(U8 *fmt,...);
+public extern U0 AnokosErr(U8 *fmt,...);
+public extern U0 AnokosLog(U8 *fmt,...);
 public extern I64 ExeCmdLine(CCmpCtrl *cc);
 public extern U0 JobDel(CJob *tmpc);
 public extern I64 JobsHndlr(I64 run_flags,CTask *task=NULL);
@@ -467,7 +467,7 @@ public extern U0 TaskRstAwaitingMsg(CTask *task=NULL);
 public extern U0 UserTaskCont();
 
 #help_index "Job/Exe;Task/Job/Exe;Compiler"
-public extern I64 Adam(U8 *fmt,...);
+public extern I64 Anokos(U8 *fmt,...);
 public extern I64 PopUp(U8 *buf,CTask *parent=NULL,CTask **_pu_task=NULL);
 public extern I64 PopUpPrint(U8 *fmt,...);
 
@@ -552,7 +552,7 @@ public extern U64 RandU64();
 public extern I64 RoundI64(I64 num,I64 to);
 public extern I64 Seed(I64 seed=0,CTask *task=NULL);
 
-#help_index "Memory/Adam Heap"
+#help_index "Memory/Anokos Heap"
 public extern U8 *ACAlloc(I64 size);
 public extern U8 *AMAlloc(I64 size);
 public extern U8 *AMAllocIdent(U8 *src);
@@ -583,6 +583,7 @@ public extern CHeapCtrl *HeapCtrlInit(CHeapCtrl *hc=NULL,
 
 #help_index "Memory/Page Tables"
 public extern I64 *MemPageTable(U8 *a);
+public extern U0 MemWcSet(U8 *a,I64 size);
 
 #help_index "Messages"
 #help_file "::/Doc/Msgs"
@@ -627,7 +628,7 @@ public extern U0 MPIntAll(U8 num);
 public extern U0 MPNMInt();
 extern CTask *SpawnQue(U0 (*fp_addr)(U8 *data),U8 *data=NULL,
 	U8 *task_name=NULL,I64 target_cpu,
-	CTask *parent=NULL, //NULL means adam
+	CTask *parent=NULL, //NULL means the Anokos task
 	I64 stk_size=0,I64 flags=1<<JOBf_ADD_TO_QUE);
 
 #help_index "MultiCore;Boot"
@@ -684,7 +685,7 @@ public extern U0 TaskWait(CTask *task=NULL,Bool cmd_line_pmt=FALSE);
 public extern CTask *User(U8 *fmt=NULL,...);
 public extern U0 UserCmdLine();
 public _extern _YIELD U0 Yield();
-public extern CTask *adam_task;
+public extern CTask *anokos_task;
 public extern I64 sys_num_spawned_tasks;
 
 #help_index "Task/Delay;Time/CPU Cycles"
@@ -704,7 +705,7 @@ public extern U0 WinDerivedValsUpdate(CTask *task);
 #help_index "Task;Job/Exe;Task/Job/Exe;MultiCore"
 public extern CTask *Spawn(U0 (*fp_addr)(U8 *data),U8 *data=NULL,
 	U8 *task_name=NULL,I64 target_cpu=-1,	//-1 means current CPU
-	CTask *parent=NULL, //NULL means adam
+	CTask *parent=NULL, //NULL means the Anokos task
 	I64 stk_size=0,I64 flags=1<<JOBf_ADD_TO_QUE);
 
 #help_index "Time/CPU Cycles;Time/HPET;Time/Jiffies"

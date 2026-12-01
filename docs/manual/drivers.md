@@ -20,7 +20,8 @@ Chromebook 3180, which most of the new drivers are for, has [its own page](chrom
 | `Firmware/` | `ACPI.TC`, `Aml.TC` (ACPI namespace, `AcpiDevRep`), `SMBIOS.TC`, `HwDetect.TC` (CPU, `HwDetect`, `HwRep`), `FwHooks.TC` |
 | `Machines/` | machine profiles: generic PC, VirtualBox, QEMU, Dell Chromebook 3180 |
 | `Storage/` | IDE/ATA and ATAPI (`DskATA.TC`, `DskATAId.TC`), CD/DVD and ISO images (`DskCDDVD.TC`), RAM disk, disks served by drivers and partition tables (`DskDrvr.TC`), SD and eMMC (`Sdhci.TC`) |
-| `Usb/` | `Xhci.TC` (host controller), `UsbCore.TC` (devices, the USB task, `UsbRep`), `UsbHid.TC`, `UsbMsc.TC` |
+| `Usb/` | `Xhci.TC` (host controller), `UsbCore.TC` (devices, the USB task, `UsbRep`), `UsbHid.TC`, `UsbMsc.TC`, `UsbNet.TC` (Ethernet adapters) |
+| `Net/` | `Net.TC` (the network stack), `Dhcp.TC`, `BrcmFmac.TC` (BCM43602 Wi-Fi); see [Networking](networking.md) |
 | `FileSys/` | RedSea and FAT32 |
 | `Input/` | PS/2 keyboard and mouse; `Hid.TC` (HID reports to scan codes and pointer motion); `I2cHid.TC` (I2C touchpads) |
 | `Video/`, `Timer/`, `Power/` | VBE and VGA text console; PIT, HPET, CMOS clock; power off and reboot |
@@ -104,7 +105,7 @@ devices at that point of boot.
 
 `PciRep;` prints every function: location, ids, class code and name, the driver bound to it,
 vendor and device names, BARs, IRQ and capabilities. Names come from a short built-in vendor
-list (`PciVendorName`) and `::/Misc/PCIDevices.DD`, read the first time `PciRep` runs
+list (`PciVendorName`) and `::/Home/Misc/PCIDevices.DD`, read the first time `PciRep` runs
 (`PciNamesLoad`). `PCIRep`, TempleOS's name, still works.
 
 ```
@@ -223,6 +224,7 @@ then binds:
 | `pic-8259`, `lapic` | `PNP0000`, the local APIC |
 | `acpi-pm` | `ACPI-PM`, added when there is a FADT |
 | `redsea`, `fat32`, `ram-disk` | no device (`DMK_NONE`) |
+| `brcmfmac` | the BCM43602 Wi-Fi chip, PCI `14E4:43BA`; the firmware is loaded later, by `WifiUp` |
 
 Devices without a driver are listed too (the network card, serial ports, the I/O APIC), so
 `DrvrRep;` shows what is missing:
@@ -408,6 +410,40 @@ match a profile entry, `MachNeedDev` shows the one with a driver.
   empty IDT and `INT3`). Ctrl+Alt+Del calls it too.
 
 Both work in VirtualBox; there the reset register (I/O 0x4050) does the reboot.
+
+## GPU
+
+[Video/IntelGpu.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Video/IntelGpu.TC)
+drives the Intel Iris Pro 5200 (Haswell GT3, 8086:0D26) in the MacBook Pro 11,4. It is the first
+GPU acceleration in Anokos: the glass blur of the window compositor runs on the GPU's execution
+units. It is a JIT file, not part of the kernel. `StartOS.TC` loads it only when that GPU is on
+the PCI bus, then calls `IgGlassOn`.
+
+- **Rings.** The display stays the firmware's framebuffer. The driver maps BAR0 (registers and
+  the GGTT), puts its own memory in the GGTT above the firmware's 96 MiB, and starts the blitter
+  and render command rings. Every submission ends by writing a sequence number to a status page
+  that the CPU waits for.
+- **Kernels.** There is no shader compiler. `EuRRI`, `EuRRR`, `EuSendR` and the other `Eu`
+  functions encode Gen7 EU instructions directly. A GPGPU walker runs a kernel on a grid of
+  one-thread groups, with eight parameters in register r1 (the CURBE). Memory is accessed with
+  stateless OWord block reads and writes: absolute GPU addresses, no surfaces.
+- **Blur.** `IgBlur` does what `GfxBlur` does. Every pass is vertical: a thread owns 8 columns
+  and 32 rows and keeps running sums of the rows in its window in registers, so each row is read
+  once whatever the radius. Rows outside the rectangle are clamped in the kernel. The last
+  vertical pass of each direction writes its result transposed, so the horizontal blur is a
+  vertical blur of the transpose. A two-pass blur is four walks in one submission. For 803x601
+  pixels with radius 10 it takes 2.1 ms, against 17 ms for `GfxBlur`. The colors differ by at
+  most 1 because the order of rounding differs. Radii above 10 stay on the CPU.
+- **Glass.** `IgGlassOn` checks `IgBlur` against `GfxBlur` on a test image, then sets
+  `fp_gfx_blur_rgb`, which `GfxBlurRGB` (and so `WndGlassPart`) calls. Rectangles under 8192
+  pixels stay on the CPU, which is faster there: a submission costs about 120 us. After three
+  GPU failures the hook resets the GPU and turns itself off. `IgGlassRep` shows the counts.
+- **Clock.** The firmware leaves turbo asking for 200 MHz. `IgClk` asks for the maximum (1200
+  MHz) before each blur and the minimum after. At 200 MHz the kernels run about 5 times slower.
+
+The notes at the end of the file list the traps found on the way: the GPU caches interface
+descriptors by address (every walk gets new ones), message headers must not carry the thread
+group's Y, OWord block writes of 64 or 128 bytes need a SIMD16 send, and more.
 
 ## On ARM64
 

@@ -18,7 +18,7 @@ U0 PutHex(I64 num,I64 width)
 }
 
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/StrA"
+#include "/System/Kernel/Arm64/StrA"
 #else
 asm {
 // IN:	RAX=NUM TO PRINT

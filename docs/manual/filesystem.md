@@ -97,9 +97,9 @@ starting with `/`). Paths use `/` and an optional drive prefix:
 | Path | Means |
 | --- | --- |
 | `C:/Home/Foo.TC` | Absolute, on drive `C`. |
-| `/Kernel/KMain.TC` | Absolute, on the current drive. |
+| `/System/Kernel/KMain.TC` | Absolute, on the current drive. |
 | `Foo.TC`, `../x` | Relative to `Fs->cur_dir`. `.` and `..` work as usual. |
-| `::/Doc/Help.DD` | `:` as the drive letter is the boot drive, `blkdev.boot_drv_let`. |
+| `::/System/StartOS.TC` | `:` as the drive letter is the boot drive, `blkdev.boot_drv_let`. |
 | `~/Notes.DD` | `~` as a path component is the home directory, `blkdev.home_dir`. |
 | `~:/` | `~` as the drive letter is the home directory's drive. |
 
@@ -114,6 +114,37 @@ stored as an absolute path such as `C:/Home`. `Cd` with no argument goes home.
 
 `Drv(let)` changes the task's drive and resets its directory to `/`. `DskChg(let)` is for
 removable media: it re-initializes the device and drops its cached blocks.
+
+## The Anokos image layout
+
+The boot drive is `A:` when Anokos boots from a hard disk, a USB drive or the UEFI RAM disk, and
+`T:` when it boots from a CD with BIOS. On it, the system is under `/System` and the user's
+files are under `/Home`:
+
+| Path in the image | From the repository | What |
+| --- | --- | --- |
+| `/System/Kernel`, `/System/Compiler`, `/System/Drivers` | `src/Kernel`, `src/Compiler`, `src/Drivers` | kernel, compiler and driver sources, the compiler binary and the MAP files |
+| `/System/Anokos` | `src/Anokos` | the system layer, JIT-compiled at boot |
+| `/System/Boot`, `/System/0000Boot` | `src/Boot`, `src/0000Boot` | boot loader sources and the kernel binary |
+| `/System/DesktopEnvironments` | `src/DesktopEnvironments` | the desktop environments chosen with `--de`, and the `Load.TC` the build writes |
+| `/System/StartOS.TC` | `src/StartOS.TC` | runs at boot after the kernel |
+| `/System/Tmp` | made at boot | temporary files, such as the default ISO paths `::/System/Tmp/CDDVD.ISO` (`DFT_ISO_FILENAME`) |
+| `/Home` | `src/Home` | `Desktop`, `Documents`, `Music`, `Pictures`, `Videos` and `Once.TC` |
+| `/Home/Apps`, `/Home/Misc`, `/Home/Downloads` | `src/Apps`, `src/Misc`, `src/Downloads` | applications, the installer and `PCIDevices.DD`, downloads |
+
+The kernel runs `Cd("/System"); ExeFile("StartOS");` and loads the compiler from
+`/System/Compiler`. `StartOS.TC` makes `/System/Tmp` when the drive is writable. Every
+`#include` in the sources uses the image path, such as `#include "/System/Kernel/KernelA.TH"`.
+
+The table that maps one to the other is `IMAGE_DIRS` in
+[tools/terryc/vfs.py](https://github.com/LandonDevAnokos/Anokos/blob/main/tools/terryc/vfs.py). terryc uses it to find
+`/System/Kernel/KMain.TC` at `src/Kernel/KMain.TC`, and `stage_tree()` in
+[tools/anokos_build.py](https://github.com/LandonDevAnokos/Anokos/blob/main/tools/anokos_build.py) uses it to lay out the
+image. A new top-level folder in `src/` needs an entry there, or the build stops.
+
+The TempleOS help documents (`Doc/` in TempleOS) aren't in the image. They're in the
+repository's [Documentation/](https://github.com/LandonDevAnokos/Anokos/blob/main/Documentation/README.md) folder, so the
+`::/Doc/...` help links in old DolDoc files point to files that aren't there.
 
 Names are at most 37 characters (`CDIR_FILENAME_LEN` 38 with the terminator) from the set in
 `char_bmp_filename`; `FileNameChk` checks them. Two endings are special: `.Z` means compressed
@@ -170,7 +201,7 @@ kernel config expression passed to `DskCacheInit` at boot. It's protected by the
 
 RedSea
 ([FileSysRedSea.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/FileSys/FileSysRedSea.TC),
-background in `src/Doc/RedSea.DD`) is TempleOS's file system. It trades flexibility for
+background in [Documentation/RedSea.DD](https://github.com/LandonDevAnokos/Anokos/blob/main/Documentation/RedSea.DD)) is TempleOS's file system. It trades flexibility for
 simplicity: a cluster is one block, cluster numbers are absolute block numbers
 (`Clus2Blk` returns its argument), every file is one contiguous run of blocks, and the only
 allocation structure is a bitmap. There is no FAT chain to follow, so reading a file is a
@@ -260,7 +291,7 @@ and `DskCopy.TC`:
 
 `FileRead` in
 [DskFile.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/BlkDev/DskFile.TC)
-does more than its name suggests. It first looks for a resident copy (`HTT_FILE` in the Adam
+does more than its name suggests. It first looks for a resident copy (`HTT_FILE` in the Anokos task
 task's hash table). Then it tries the name and the name with `.Z` toggled (`ToggleZorNotZ`), so
 `Foo.DD` finds `Foo.DD.Z`. If that fails it searches the parent directories, up to the root.
 Last, it expands compressed data. `FileWrite` compresses when the name ends in `.Z`.

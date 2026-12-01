@@ -1,0 +1,170 @@
+//Desktop environments.
+//
+//Anokos can have more than one desktop environment, like Linux.  Each is
+//a folder in /System/DesktopEnvironments (src/DesktopEnvironments in the
+//repository) with a Load.TC that compiles it and calls $LK,"DeskEnvAdd",A="MN:DeskEnvAdd"$().
+//tools/anokos_build.py copies the ones chosen with its --de option into
+//the image and writes /System/DesktopEnvironments/Load.TC, which loads
+//them and sets the default.  They all draw with Gfx and the window
+//system (Wnd), which are part of the system layer.
+//
+//$LK,"Desktop",A="MN:Desktop"$; starts the default one, Desktop("Name"); another, and
+//$LK,"DeskEnvList",A="MN:DeskEnvList"$; lists them.
+
+#help_index "Desktop"
+
+#define DESK_ENV_MAX		8
+#define DESK_ENV_NAME_LEN	32
+#define DESK_ENV_DESC_LEN	64
+
+public class CDeskEnv
+{
+  U8	name[DESK_ENV_NAME_LEN],
+	desc[DESK_ENV_DESC_LEN];
+  U0	(*start)();	//Runs the desktop, returns when you leave it
+};
+
+public CDeskEnv desk_envs[DESK_ENV_MAX];
+public I64 desk_env_cnt;
+public U8 desk_env_dft[DESK_ENV_NAME_LEN];
+public Bool desk_env_autostart,desk_env_running;
+desk_env_cnt=0; //JIT globals are not zeroed
+desk_env_dft[0]=0;
+desk_env_autostart=FALSE;
+desk_env_running=FALSE;
+
+public U0 DeskEnvAdd(U8 *name,U8 *desc,U0 (*start)())
+{//Register a desktop environment. Its Load.TC calls this.
+  CDeskEnv *e;
+  if (desk_env_cnt>=DESK_ENV_MAX)
+    return;
+  e=&desk_envs[desk_env_cnt++];
+  MemSet(e,0,sizeof(CDeskEnv));
+  MemCpy(e->name,name,MinI64(StrLen(name),DESK_ENV_NAME_LEN-1));
+  MemCpy(e->desc,desc,MinI64(StrLen(desc),DESK_ENV_DESC_LEN-1));
+  e->start=start;
+  if (!desk_env_dft[0])
+    StrCpy(desk_env_dft,e->name);
+}
+
+public CDeskEnv *DeskEnvFind(U8 *name)
+{//The desktop environment called name (any case), or NULL.
+  I64 i;
+  for (i=0;i<desk_env_cnt;i++)
+    if (!StrICmp(desk_envs[i].name,name))
+      return &desk_envs[i];
+  return NULL;
+}
+
+public U0 DeskEnvList()
+{//List the desktop environments in this image. * marks the default.
+  I64 i;
+  CDeskEnv *e;
+  if (!desk_env_cnt) {
+    "No desktop environments. Build them in with\n"
+	  "  python tools/anokos_build.py all --de FdeFa\n";
+    return;
+  }
+  for (i=0;i<desk_env_cnt;i++) {
+    e=&desk_envs[i];
+    if (!StrICmp(e->name,desk_env_dft))
+      "* ";
+    else
+      "  ";
+    "%-12s %s\n",e->name,e->desc;
+  }
+  if (desk_env_autostart)
+    "The default one starts at boot.\n";
+}
+
+U0 DeskEnvCfgSave()
+{
+  try
+    RegWrite("Anokos/Desktop",
+	  "desk_env_autostart=%d;StrCpy(desk_env_dft,\"%Q\");\n",
+	  desk_env_autostart,desk_env_dft);
+  catch
+    Fs->catch_except=TRUE;
+}
+
+U0 DeskEnvCfgLoad()
+{//The registry, or the defaults the build chose.
+  Bool old_silent=Silent; //RegExe() would print the result
+  U8 *dft=MStrPrint("desk_env_autostart=%d;StrCpy(desk_env_dft,\"%Q\");\n",
+	desk_env_autostart,desk_env_dft);
+  try {
+    RegDft("Anokos/Desktop",dft);
+    RegExe("Anokos/Desktop");
+  } catch
+    Fs->catch_except=TRUE;
+  Free(dft);
+  Silent(old_silent);
+  Fs->new_answer=FALSE; //Or the next prompt shows RegExe()'s result
+  if (!DeskEnvFind(desk_env_dft) && desk_env_cnt)
+    StrCpy(desk_env_dft,desk_envs[0].name);
+}
+
+public U0 DeskEnvDefault(U8 *name)
+{//Make name the default desktop environment (saved in the registry).
+  CDeskEnv *e=DeskEnvFind(name);
+  if (!e) {
+    "No desktop environment called %s. DeskEnvList; lists them.\n",name;
+    return;
+  }
+  StrCpy(desk_env_dft,e->name);
+  DeskEnvCfgSave;
+}
+
+public U0 DeskAutoStart(Bool on=TRUE)
+{//Start the default desktop when Anokos boots (saved in the registry).
+  desk_env_autostart=on;
+  DeskEnvCfgSave;
+}
+
+public Bool Desktop(U8 *name=NULL)
+{//Start a desktop environment: name, or the default one. Returns to
+//the terminal when you leave it.
+  CDeskEnv *e;
+  if (desk_env_running) {
+    "A desktop is already running.\n";
+    return FALSE;
+  }
+  if (!desk_env_cnt) {
+    DeskEnvList;
+    return FALSE;
+  }
+  if (!name || !*name)
+    name=desk_env_dft;
+  if (!(e=DeskEnvFind(name))) {
+    "No desktop environment called %s. These are in this image:\n",name;
+    DeskEnvList;
+    return FALSE;
+  }
+  if (!Bt(&sys_run_level,RLf_VBE) || vbe.bpp!=32) {
+    "%s needs a 32-bit VBE or GOP framebuffer.\n",e->name;
+    return FALSE;
+  }
+  "Starting %s. If it doesn't come up, DeskAutoStart(OFF); boots to this
+"
+	"terminal next time.
+",e->name;
+  desk_env_running=TRUE;
+  try
+    (*e->start)();
+  catch {
+    PutExcept;
+    Fs->catch_except=TRUE;
+  }
+  desk_env_running=FALSE;
+  return TRUE;
+}
+
+U0 DeskEnvAutoRun()
+{//Run by the full-screen terminal before its first prompt.
+  DeskEnvCfgLoad;
+  if (desk_env_autostart && desk_env_cnt &&
+	Bt(&sys_run_level,RLf_VBE) && vbe.bpp==32)
+    Desktop;
+}
+
+fp_term_autorun=&DeskEnvAutoRun;

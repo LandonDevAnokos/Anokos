@@ -1,0 +1,411 @@
+//Gfx JPEG: decode baseline JPEG files, the kind cameras and most
+//programs write, into surfaces: Huffman coding, any sampling factors,
+//restart markers, gray or YCbCr.  Progressive JPEGs aren't supported.
+//$LK,"GfxImgRead",A="MN:GfxImgRead"$() opens a JPEG or a GFX file by its contents.
+
+#help_index "Graphics/Gfx"
+
+#define JPEG_M_SOF0	0xC0
+#define JPEG_M_SOF1	0xC1
+#define JPEG_M_SOF2	0xC2
+#define JPEG_M_DHT	0xC4
+#define JPEG_M_SOI	0xD8
+#define JPEG_M_EOI	0xD9
+#define JPEG_M_SOS	0xDA
+#define JPEG_M_DQT	0xDB
+#define JPEG_M_DRI	0xDD
+
+U8 gfx_jpeg_zz[64]={ //Zigzag order -> position in the 8x8 block
+   0, 1, 8,16, 9, 2, 3,10,17,24,32,25,18,11, 4, 5,
+  12,19,26,33,40,48,41,34,27,20,13, 6, 7,14,21,28,
+  35,42,49,56,57,50,43,36,29,22,15,23,30,37,44,51,
+  58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63};
+
+I64 gfx_jpeg_cos[64]; //IDCT basis, x4096: [u*8+x]
+Bool gfx_jpeg_cos_ok;
+gfx_jpeg_cos_ok=FALSE; //JIT globals are not zeroed
+
+class CJpegHuff
+{
+  I64	maxcode[18],valptr[17],mincode[17];
+  U8	vals[256];
+  Bool	ok;
+};
+
+class CJpegComp
+{
+  I64	id,h,v,tq,td,ta,pred,
+	stride,rows;	//Plane size in pixels (whole MCUs)
+  U8	*pix;
+};
+
+class CJpeg
+{
+  U8	*buf;
+  I64	size,pos,bits,nbits,
+	w,h,ncomp,hmax,vmax,mcux,mcuy,restart;
+  I64	q[4*64];
+  CJpegComp c[4];
+  CJpegHuff dc[4],ac[4];
+};
+
+U0 JpegCosInit()
+{
+  I64 u,x;
+  F64 cu;
+  for (u=0;u<8;u++) {
+    if (u) cu=0.5;
+    else cu=0.5/Sqrt(2.0);
+    for (x=0;x<8;x++)
+      gfx_jpeg_cos[u*8+x]=Round(4096.0*cu*Cos((2*x+1)*u*3.14159265358979/16.0));
+  }
+  gfx_jpeg_cos_ok=TRUE;
+}
+
+I64 JpegU16(CJpeg *j)
+{//Big-endian 16-bit value at the read position.
+  I64 v=0;
+  if (j->pos+1<j->size)
+    v=j->buf[j->pos]<<8|j->buf[j->pos+1];
+  j->pos+=2;
+  return v;
+}
+
+I64 JpegBit(CJpeg *j)
+{//Next bit of entropy-coded data (FF 00 is a data FF; a marker reads as 0s).
+  I64 b=0;
+  if (!j->nbits) {
+    if (j->pos<j->size) {
+      b=j->buf[j->pos];
+      if (b==0xFF) {
+	if (j->pos+1<j->size && !j->buf[j->pos+1])
+	  j->pos+=2;
+	else
+	  b=0;	//A marker: stay on it
+      } else
+	j->pos++;
+    }
+    j->bits=b;
+    j->nbits=8;
+  }
+  j->nbits--;
+  return j->bits>>j->nbits&1;
+}
+
+I64 JpegBits(CJpeg *j,I64 n)
+{
+  I64 v=0;
+  while (n-->0)
+    v=v<<1|JpegBit(j);
+  return v;
+}
+
+I64 JpegExtend(I64 v,I64 s)
+{//A magnitude category s value v to a signed coefficient.
+  if (s && v<1<<(s-1))
+    v+=1-(1<<s);
+  return v;
+}
+
+I64 JpegDecode(CJpeg *j,CJpegHuff *h)
+{//One Huffman-coded symbol.
+  I64 code=0,l;
+  for (l=1;l<=16;l++) {
+    code=code<<1|JpegBit(j);
+    if (code<=h->maxcode[l])
+      return h->vals[(h->valptr[l]+code-h->mincode[l])&255];
+  }
+  return 0;
+}
+
+U0 JpegHuffBuild(CJpegHuff *h,U8 *bits,U8 *vals,I64 n)
+{//bits[0..15]: how many codes of length 1..16; vals: the n symbols.
+  I64 l,k=0,code=0;
+  for (l=1;l<=16;l++) {
+    h->valptr[l]=k;
+    h->mincode[l]=code;
+    code+=bits[l-1];
+    k+=bits[l-1];
+    if (bits[l-1])
+      h->maxcode[l]=code-1;
+    else
+      h->maxcode[l]=-1;
+    code<<=1;
+  }
+  h->maxcode[17]=I64_MAX;
+  MemCpy(h->vals,vals,MinI64(n,256));
+  h->ok=TRUE;
+}
+
+U0 JpegIdct(I64 *blk,U8 *out,I64 stride)
+{//8x8 inverse DCT of dequantized coefficients, +128, into bytes.
+  I64 tmp[64],x,y,u,s,v,*row,*t=gfx_jpeg_cos;
+  for (y=0;y<8;y++) {
+    row=&blk[y*8];
+    if (!row[1] && !row[2] && !row[3] && !row[4] && !row[5] && !row[6] &&
+	  !row[7]) {
+      v=(row[0]*t[0])>>8;
+      for (x=0;x<8;x++)
+	tmp[y*8+x]=v;
+    } else
+      for (x=0;x<8;x++) {
+	s=0;
+	for (u=0;u<8;u++)
+	  s+=row[u]*t[u*8+x];
+	tmp[y*8+x]=s>>8;
+      }
+  }
+  for (x=0;x<8;x++)
+    for (y=0;y<8;y++) {
+      s=0;
+      for (u=0;u<8;u++)
+	s+=tmp[u*8+x]*t[u*8+y];
+      v=((s+32768)>>16)+128;
+      out[y*stride+x]=ClampI64(v,0,255);
+    }
+}
+
+Bool JpegBlock(CJpeg *j,CJpegComp *c,I64 *blk)
+{//Read one block of coefficients, dequantized, in natural order.
+  I64 t,k,rs,r,s,*q=&j->q[(c->tq&3)*64];
+  MemSet(blk,0,64*sizeof(I64));
+  t=JpegDecode(j,&j->dc[c->td&3]);
+  if (t)
+    c->pred+=JpegExtend(JpegBits(j,t),t);
+  blk[0]=c->pred*q[0];
+  k=1;
+  while (k<64) {
+    rs=JpegDecode(j,&j->ac[c->ta&3]);
+    r=rs>>4;
+    s=rs&15;
+    if (!s) {
+      if (r!=15)
+	break;		//End of block
+      k+=16;
+    } else {
+      k+=r;
+      if (k>63)
+	break;
+      blk[gfx_jpeg_zz[k]]=JpegExtend(JpegBits(j,s),s)*q[k];
+      k++;
+    }
+  }
+  return TRUE;
+}
+
+U0 JpegRestart(CJpeg *j)
+{//Skip to past the next RSTn marker and reset the predictions.
+  I64 i;
+  j->nbits=0;
+  while (j->pos+1<j->size &&
+	!(j->buf[j->pos]==0xFF && 0xD0<=j->buf[j->pos+1]<=0xD7))
+    j->pos++;
+  j->pos+=2;
+  for (i=0;i<j->ncomp;i++)
+    j->c[i].pred=0;
+}
+
+Bool JpegHeaders(CJpeg *j)
+{//Read the markers up to the start of the scan. FALSE if unsupported.
+  I64 m,len,end,i,k,n,tc,th,tq,pq,id;
+  U8 counts[16];
+  CJpegComp *c;
+  if (j->size<4 || j->buf[0]!=0xFF || j->buf[1]!=JPEG_M_SOI)
+    return FALSE;
+  j->pos=2;
+  while (j->pos+4<=j->size) {
+    if (j->buf[j->pos]!=0xFF) {
+      j->pos++;
+      goto jh_next;
+    }
+    m=j->buf[j->pos+1];
+    j->pos+=2;
+    if (m==0xFF) {//Fill byte
+      j->pos--;
+      goto jh_next;
+    }
+    if (m==JPEG_M_SOI || 0xD0<=m<=0xD7)
+      goto jh_next;
+    if (m==JPEG_M_EOI)
+      return FALSE;
+    len=JpegU16(j);
+    end=j->pos-2+len;
+    if (len<2 || end>j->size)
+      return FALSE;
+    switch (m) {
+      case JPEG_M_SOF2:
+      case 0xC3: case 0xC5...0xC7: case 0xC9...0xCB: case 0xCD...0xCF:
+	return FALSE; //Progressive, lossless or arithmetic coding
+      case JPEG_M_SOF0:
+      case JPEG_M_SOF1:
+	if (j->buf[j->pos]!=8)
+	  return FALSE;
+	j->pos++;
+	j->h=JpegU16(j);
+	j->w=JpegU16(j);
+	j->ncomp=j->buf[j->pos++];
+	if (!(1<=j->ncomp<=3) || j->w<=0 || j->h<=0 || j->w>8192 || j->h>8192)
+	  return FALSE;
+	j->hmax=j->vmax=1;
+	for (i=0;i<j->ncomp;i++) {
+	  c=&j->c[i];
+	  c->id=j->buf[j->pos];
+	  c->h=j->buf[j->pos+1]>>4;
+	  c->v=j->buf[j->pos+1]&15;
+	  c->tq=j->buf[j->pos+2]&3;
+	  j->pos+=3;
+	  if (!(1<=c->h<=4) || !(1<=c->v<=4))
+	    return FALSE;
+	  if (j->ncomp==1)
+	    c->h=c->v=1;
+	  j->hmax=MaxI64(j->hmax,c->h);
+	  j->vmax=MaxI64(j->vmax,c->v);
+	}
+	break;
+      case JPEG_M_DHT:
+	while (j->pos<end) {
+	  tc=j->buf[j->pos]>>4;
+	  th=j->buf[j->pos]&3;
+	  j->pos++;
+	  MemCpy(counts,j->buf+j->pos,16);
+	  j->pos+=16;
+	  n=0;
+	  for (i=0;i<16;i++)
+	    n+=counts[i];
+	  if (n>256 || j->pos+n>end)
+	    return FALSE;
+	  if (tc)
+	    JpegHuffBuild(&j->ac[th],counts,j->buf+j->pos,n);
+	  else
+	    JpegHuffBuild(&j->dc[th],counts,j->buf+j->pos,n);
+	  j->pos+=n;
+	}
+	break;
+      case JPEG_M_DQT:
+	while (j->pos<end) {
+	  pq=j->buf[j->pos]>>4;
+	  tq=j->buf[j->pos]&3;
+	  j->pos++;
+	  for (k=0;k<64;k++)
+	    if (pq) {
+	      j->q[tq*64+k]=JpegU16(j);
+	    } else
+	      j->q[tq*64+k]=j->buf[j->pos++];
+	}
+	break;
+      case JPEG_M_DRI:
+	j->restart=JpegU16(j);
+	break;
+      case JPEG_M_SOS:
+	if (!j->ncomp)
+	  return FALSE;
+	n=j->buf[j->pos++];
+	if (n!=j->ncomp)
+	  return FALSE; //Only one interleaved scan
+	for (i=0;i<n;i++) {
+	  id=j->buf[j->pos];
+	  for (k=0;k<j->ncomp;k++)
+	    if (j->c[k].id==id) {
+	      j->c[k].td=j->buf[j->pos+1]>>4;
+	      j->c[k].ta=j->buf[j->pos+1]&15;
+	    }
+	  j->pos+=2;
+	}
+	j->pos=end;
+	return TRUE;
+    }
+    j->pos=end;
+jh_next:
+    m=0;
+  }
+  return FALSE;
+}
+
+public CGfxSurf *GfxJpegDecode(U8 *buf,I64 size,CTask *mem_task=NULL)
+{//Decode a baseline JPEG in memory. NULL if it isn't one.
+  CJpeg *j=CAlloc(sizeof(CJpeg));
+  CJpegComp *c;
+  CGfxSurf *s=NULL;
+  I64 i,mx,my,bx,by,n=0,x,y,yy,cb,cr,*blk=MAlloc(64*sizeof(I64)),r,g,b;
+  U8 *p0,*p1,*p2;
+  U32 *dp;
+  if (!gfx_jpeg_cos_ok)
+    JpegCosInit;
+  j->buf=buf;
+  j->size=size;
+  if (!JpegHeaders(j))
+    goto jd_done;
+  for (i=0;i<j->ncomp;i++)
+    if (!j->dc[j->c[i].td&3].ok || !j->ac[j->c[i].ta&3].ok)
+      goto jd_done;
+  j->mcux=(j->w+8*j->hmax-1)/(8*j->hmax);
+  j->mcuy=(j->h+8*j->vmax-1)/(8*j->vmax);
+  for (i=0;i<j->ncomp;i++) {
+    c=&j->c[i];
+    c->stride=j->mcux*c->h*8;
+    c->rows=j->mcuy*c->v*8;
+    c->pix=MAlloc(c->stride*c->rows);
+  }
+  for (my=0;my<j->mcuy;my++)
+    for (mx=0;mx<j->mcux;mx++) {
+      if (j->restart && n && !(n%j->restart))
+	JpegRestart(j);
+      for (i=0;i<j->ncomp;i++) {
+	c=&j->c[i];
+	for (by=0;by<c->v;by++)
+	  for (bx=0;bx<c->h;bx++) {
+	    JpegBlock(j,c,blk);
+	    JpegIdct(blk,c->pix+((my*c->v+by)*8)*c->stride+(mx*c->h+bx)*8,
+		  c->stride);
+	  }
+      }
+      n++;
+    }
+  s=GfxSurfNew(j->w,j->h,mem_task);
+  for (y=0;y<j->h;y++) {
+    dp=s->px+y*s->stride;
+    c=&j->c[0];
+    p0=c->pix+(y*c->v/j->vmax)*c->stride;
+    if (j->ncomp==3) {
+      c=&j->c[1];
+      p1=c->pix+(y*c->v/j->vmax)*c->stride;
+      c=&j->c[2];
+      p2=c->pix+(y*c->v/j->vmax)*c->stride;
+      for (x=0;x<j->w;x++) {
+	yy=p0[x*j->c[0].h/j->hmax]<<16;
+	cb=p1[x*j->c[1].h/j->hmax]-128;
+	cr=p2[x*j->c[2].h/j->hmax]-128;
+	r=(yy+91881*cr+32768)>>16;
+	g=(yy-22554*cb-46802*cr+32768)>>16;
+	b=(yy+116130*cb+32768)>>16;
+	dp[x]=0xFF000000|ClampI64(r,0,255)<<16|ClampI64(g,0,255)<<8|
+	      ClampI64(b,0,255);
+      }
+    } else
+      for (x=0;x<j->w;x++) {
+	yy=p0[x];
+	dp[x]=0xFF000000|yy<<16|yy<<8|yy;
+      }
+  }
+jd_done:
+  for (i=0;i<4;i++)
+    Free(j->c[i].pix);
+  Free(blk);
+  Free(j);
+  return s;
+}
+
+public CGfxSurf *GfxImgRead(U8 *filename,CTask *mem_task=NULL)
+{//Read an image file: JPEG or GFX, told apart by the first bytes.
+  I64 size;
+  U8 *buf;
+  CGfxSurf *s=NULL;
+  if (!FileFind(filename) || !(buf=FileRead(filename,&size)))
+    return NULL;
+  if (size>=2 && buf[0]==0xFF && buf[1]==JPEG_M_SOI)
+    s=GfxJpegDecode(buf,size,mem_task);
+  Free(buf);
+  if (!s)
+    s=GfxImgLoad(filename,mem_task);
+  return s;
+}

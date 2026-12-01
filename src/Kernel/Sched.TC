@@ -39,7 +39,7 @@ U0 TaskFocusNext()
 {
   CTask *task,*_task=sys_focus_task;
   sys_focus_task=NULL;
-  if (!_task) _task=adam_task;
+  if (!_task) _task=anokos_task;
   task=_task->next_task;
   do {
     if (!Bt(&task->win_inhibit,WIf_SELF_FOCUS)) {
@@ -51,7 +51,7 @@ U0 TaskFocusNext()
 }
 
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/Sched"
+#include "/System/Kernel/Arm64/Sched"
 #else
 asm {
 TASK_CONTEXT_SAVE::

@@ -27,10 +27,11 @@ machinery between a program and the hardware, and the whole system fits in one p
 
 ```
   +--------------------------------------------------------------+
-  |  Home (~/)       start-up files: HomeSys, HomeKeyPlugIns     |  JIT at boot
+  |  Desktop         src/DesktopEnvironments: FdeFa (default)    |  JIT at boot
+  |  environments    and AnoDesk, chosen at build time (--de)    |
   +--------------------------------------------------------------+
   |  Anokos layer    src/Anokos: DolDoc, the Anokos terminal,    |  JIT at boot
-  |  ("Adam")        the desktop, utilities, debugger tools ...  |  (StartOS.TC)
+  |                  Gfx, Wnd, utilities, debugger tools ...     |  (StartOS.TC)
   +--------------------------------------------------------------+
   |  Compiler        src/Compiler -> Compiler.BIN                |  AOT, loaded by
   |                  lexer, parser, optimizer, x86-64/ARM64 code |  the kernel
@@ -59,29 +60,41 @@ machinery between a program and the hardware, and the whole system fits in one p
 - **Compiler** (`src/Compiler`). The TerryC compiler and assembler. The kernel loads
   `Compiler.BIN` during boot, after which source code can be compiled and run. See
   [The compiler](compiler.md).
-- **Anokos layer** (`src/Anokos`, called "Adam" in TempleOS). Everything else a user sees:
+- **Anokos layer** (`src/Anokos`, called `Adam` in TempleOS). Everything else a user sees:
   DolDoc (the document format used for text, help and source files), file and disk utilities,
-  the registry, autocomplete word lists, debugger reports, the Anokos terminal and the desktop
-  (`src/Anokos/Gfx`, `Wnd`, `Desktop`; started with `Desktop;`, see [The desktop](desktop.md)).
+  the registry, autocomplete word lists, debugger reports, the Anokos terminal, the 2D graphics
+  library and window system that every desktop draws with (`src/Anokos/Gfx`, `Wnd`), and the
+  desktop environment framework (`DeskEnv.TC`).
   TempleOS's graphics library, window manager, editor and sound engine were removed in Starved
   Rock 1.0.0. There is no sound and no text editor yet. `src/StartOS.TC` runs
-  at boot in the Adam task and compiles this layer from source with `#include
-  "/Anokos/MakeAnokos"`.
-- **Home** (`~` in paths, `/Home` on the boot drive). Start-up files included by
-  `src/MakeHome.TC`: localization, key plug-ins, wrappers and `HomeSys`. A copy in `/Home`
-  overrides the default in the root directory (`src/HomeSys.TC` and friends).
-- **Apps** (`src/Apps`). Compiled when you run them. Programming examples that used to ship as
-  `/Demo` are now in the repository's `Examples/` folder and aren't part of the OS.
+  at boot in the Anokos task and compiles this layer from source with `#include
+  "/System/Anokos/MakeAnokos"`.
+- **Desktop environments** (`src/DesktopEnvironments`). Each one is a folder with a `Load.TC`
+  that compiles it and registers it. FdeFa (Fancy Desktop Environment For Anokos, Windows 7 style)
+  is the default and starts at boot when there is a 32-bit framebuffer; AnoDesk is the Xfce-like
+  desktop from 1.0.0. `Desktop;` starts the default one. The build chooses which ones go in the
+  image. See [The desktop](desktop.md).
+- **Home** (`~` in paths, `/Home` on the boot drive). The user's files: `Apps`, `Misc`,
+  `Downloads`, `Desktop`, `Documents`, `Music`, `Pictures`, `Videos` and `Once.TC`. TempleOS's
+  start-up files in Home are gone; the settings they made are now in `src/StartOS.TC`, and the
+  old files are kept as examples in `Examples/AcctExample`.
+- **Apps** (`src/Apps`, `/Home/Apps` in the image). Compiled when you run them. Programming
+  examples that used to ship as `/Demo` are now in the repository's `Examples/` folder and
+  aren't part of the OS.
 
-## Tasks, Adam and the symbol tables
+In the image the system is under `/System` and the user's files are under `/Home`, while the
+repository keeps the folders directly in `src/`. See
+[The Anokos image layout](filesystem.md#the-anokos-image-layout).
 
-The first task is **Adam** (`adam_task`). The kernel builds it during boot, and everything compiled
-at boot (StartOS, the Anokos layer, Home) is compiled into Adam's symbol table. Every other task is
-a descendant of Adam. When code in a task looks up a name, the search goes from the task's own
-hash table to its parent's and up to Adam's, so every task sees the whole system and can add its
+## Tasks, the Anokos task and the symbol tables
+
+The first task is **the Anokos task** (`anokos_task`). The kernel builds it during boot, and everything compiled
+at boot (StartOS, the Anokos layer, the desktop environments) is compiled into the Anokos task's symbol table. Every other task is
+a descendant of the Anokos task. When code in a task looks up a name, the search goes from the task's own
+hash table to its parent's and up to the Anokos task's, so every task sees the whole system and can add its
 own definitions without affecting others. See [Symbols, hash tables and loading](symbols.md).
 
-Each CPU core has a **Seth** task (`Gs->seth_task`; on core 0 it's Adam), which serves jobs
+Each CPU core has a **Seth** task (`Gs->seth_task`; on core 0 it's the Anokos task), which serves jobs
 sent to that core and is the default parent for tasks spawned there, and an **idle task**
 (`Gs->idle_task`) that runs when nothing else can. See [Tasks and scheduling](tasks.md) and [Multicore](multicore.md).
 
@@ -95,7 +108,7 @@ safe to use; for example, output goes to the raw console until a document system
 
 | Flag | Set when |
 | --- | --- |
-| `RLf_16MEG_ADAM_HEAP_CTRL` | Adam's heap works (very early) |
+| `RLf_16MEG_ANOKOS_HEAP_CTRL` | The Anokos task's heap works (very early) |
 | `RLf_VBE` | a VBE framebuffer was set up (without it the screen is in 80x25 VGA text mode) |
 | `RLf_RAW` | the raw console can print |
 | `RLf_INTERRUPTS` | interrupts are on |
@@ -104,8 +117,8 @@ safe to use; for example, output goes to the raw console until a document system
 | `RLf_COMPILER` | the compiler is loaded |
 | `RLf_DOC` | DolDoc is loaded (from `MakeAnokos`) |
 | `RLf_REGISTRY` | the registry is read |
-| `RLf_HOME` | Home files are next |
-| `RLf_ADAM_SERVER` | boot is finished; Adam serves jobs |
+| `RLf_HOME` | `StartOS.TC` made its settings; the utilities and desktop environments are next |
+| `RLf_ANOKOS_SERVER` | boot is finished; the Anokos task serves jobs |
 
 The full list is in `src/Kernel/KernelA.TH` (search for `RLf_`).
 
@@ -131,9 +144,13 @@ The full list is in `src/Kernel/KernelA.TH` (search for `RLf_`).
 | `src/Kernel/Arm64/` | ARM64 versions of the x86-specific parts, see [ARM64](arm64.md) |
 | `src/Compiler/` | the compiler, see [The compiler](compiler.md) |
 | `src/Anokos/` | the Anokos layer; `Term.TC` is [the terminal](terminal.md) |
-| `src/Anokos/Gfx/`, `Wnd/`, `Desktop/` | 2D graphics, windows and [the desktop](desktop.md) |
-| `src/StartOS.TC` | runs at boot after the kernel |
-| `src/Doc/` | the help documents, in DolDoc (inherited from TempleOS, updated for Anokos) |
+| `src/Anokos/Gfx/`, `Wnd/` | 2D graphics and the window system, see [the desktop](desktop.md) |
+| `src/Anokos/DeskEnv.TC` | the desktop environment framework: `Desktop`, `DeskEnvList`, `DeskEnvAdd` |
+| `src/Anokos/Fonts/` | anti-aliased fonts made from DejaVu Sans by `tools/mkfont.py` |
+| `src/DesktopEnvironments/` | the desktop environments: `FdeFa/` (the default) and `AnoDesk/` |
+| `src/StartOS.TC` | runs at boot after the kernel (`/System/StartOS.TC` in the image) |
+| `src/Home/`, `src/Apps/`, `src/Misc/`, `src/Downloads/` | the user's files, under `/Home` in the image |
+| `Documentation/` | the TempleOS help documents in DolDoc, updated for Anokos names; not in the image |
 | `tools/` | host-side build tools (Python), see [Building](build.md) |
 | `tools/terryc/` | terryc, the TerryC compiler in Python |
 

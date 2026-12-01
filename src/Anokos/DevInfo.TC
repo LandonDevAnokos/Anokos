@@ -3,7 +3,7 @@
 public U0 PCIRep()
 {//Report the PCI devices: the old name of $LK,"PciRep",A="MN:PciRep"$.
 //The kernel enumerates PCI at boot now ($LK,"PciInit",A="MN:PciInit"$) and names the
-//devices from ::/Misc/PCIDevices.DD ($LK,"PciNamesLoad",A="MN:PciNamesLoad"$).
+//devices from ::/Home/Misc/PCIDevices.DD ($LK,"PciNamesLoad",A="MN:PciNamesLoad"$).
   PciRep;
 }
 

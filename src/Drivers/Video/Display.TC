@@ -1,6 +1,6 @@
 //Anokos raw console: the VBE linear framebuffer, or 80x25 VGA text
 //mode when there is no framebuffer.  The kernel uses it for boot and
-//debugger output.  The Anokos terminal ($LK,"::/Anokos/Term.TC"$) draws
+//debugger output.  The Anokos terminal ($LK,"::/System/Anokos/Term.TC"$) draws
 //its own text on top.  text.raw_col is the cursor in cells from the top
 //left of a text.cols by text.rows grid.
 

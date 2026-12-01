@@ -5,7 +5,7 @@ U0 Exit()
     G;
   } else {
     if (sys_staff_mode_flag)
-      AdamLog("%p:%p:%p:%p:%p:%p\n",Caller(0),Caller(1),Caller(2),Caller(3),
+      AnokosLog("%p:%p:%p:%p:%p:%p\n",Caller(0),Caller(1),Caller(2),Caller(3),
 	    Caller(4),Caller(5),Caller(6),Caller(7));
     if (!Gs->num && !IsDbgMode)
       SingleUser(OFF);
@@ -122,7 +122,7 @@ CTaskStk *TaskStkNew(I64 stk_size,CTask *task)
 }
 
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/KTask"
+#include "/System/Kernel/Arm64/KTask"
 argpop _extern _ARM_CALL_STK_GROW I64 CallStkGrow(I64 stk_size_threshold,
 	I64 stk_size,/*argpop*/I64 (*fp_addr)(...),...);
 #else
@@ -246,7 +246,7 @@ I64 TaskInit(CTask *task,I64 stk_size)
   task->win_top		=13;
   task->win_bottom	=text.rows-2;
 
-  if (blkdev.home_dir) {//Beware Adam $LK,"TaskInit",A="FF:::/Kernel/KStart64.TC,TaskInit"$. I guess ok until $LK,"DskChg",A="FF:::/Kernel/KMain.TC,DskChg"$().
+  if (blkdev.home_dir) {//Beware the Anokos task $LK,"TaskInit",A="FF:::/System/Kernel/KStart64.TC,TaskInit"$. I guess ok until $LK,"DskChg",A="FF:::/System/Kernel/KMain.TC,DskChg"$().
     task->cur_dv=blkdev.let_to_drv[*blkdev.home_dir-'A'];
     task->cur_dir=StrNew(blkdev.home_dir+2,task);
   } else
@@ -259,7 +259,7 @@ I64 TaskInit(CTask *task,I64 stk_size)
 
 CTask *Spawn(U0 (*fp_start_addr)(U8 *data),U8 *data=NULL,U8 *task_name=NULL,
 	I64 target_cpu=-1,	//-1 for current CPU. See multi-core (Examples/MultiCore/LoadTest.TC).
-	CTask *parent=NULL,	//NULL means adam
+	CTask *parent=NULL,	//NULL means the Anokos task
 	I64 stk_size=0,		//0=default
 	I64 flags=1<<JOBf_ADD_TO_QUE)
 {//Create task on core running at address.
@@ -270,8 +270,8 @@ CTask *Spawn(U0 (*fp_start_addr)(U8 *data),U8 *data=NULL,U8 *task_name=NULL,
     return SpawnQue(fp_start_addr,data,task_name,target_cpu,
 	  parent,stk_size,flags);
 //A task for this core is made here, not queued: $LK,"SpawnQue",A="MN:SpawnQue"$ waits for
-  //this core's Seth task, which never answers when it is the caller (Adam at boot).
-  task=CAlloc(sizeof(CTask),adam_task->code_heap);
+  //this core's Seth task, which never answers when it is the caller (the Anokos task at boot).
+  task=CAlloc(sizeof(CTask),anokos_task->code_heap);
   task->task_signature=TASK_SIGNATURE_VAL;
   if (!task_name) task_name="Unnamed Task";
   if (!parent) parent=Gs->seth_task;

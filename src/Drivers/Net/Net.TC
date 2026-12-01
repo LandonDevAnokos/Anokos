@@ -1,0 +1,511 @@
+//Networking: network interfaces, Ethernet, ARP, IPv4, ICMP echo and UDP.
+//
+//A network driver ($LK,"UsbNet",A="FI:::/System/Drivers/Usb/UsbNet.TC"$) registers an interface with
+//$LK,"NetIfAdd",A="MN:NetIfAdd"$(), gives it its frames with $LK,"NetRx",A="MN:NetRx"$() and sends what the
+//interface's send() gets.  ARP requests and pings for our address are
+//answered right away; UDP datagrams go to the handler that listens on
+//their port ($LK,"NetUdpListen",A="MN:NetUdpListen"$).  There is no TCP and no DHCP yet: the address
+//is fixed, 192.168.77.2/24 unless $LK,"NetIp",A="MN:NetIp"$() changes it.
+//Addresses are U32s in host order: 192.168.77.2 is 0xC0A84D02.
+
+#help_index "Networking"
+
+class CNetArp
+{
+  U32	ip,pad;
+  U8	mac[6],pad2[2];
+  F64	t;
+};
+
+class CNetUdp
+{
+  I64	port;
+  U0	(*fn)(CNetIf *nif,U8 *src_mac,U32 src_ip,I64 src_port,I64 dst_port,
+	U8 *data,I64 len);
+};
+
+public class CNetGlbls
+{
+  CNetIf ifs[NET_IFS_MAX];
+  I64	if_cnt;
+  CNetArp arp[NET_ARP_MAX];
+  CNetUdp udp[NET_UDP_MAX];
+  I64	udp_cnt,ping_id,ping_seq;
+  F64	ping_t;
+  Bool	ping_got,verbose,pad[6];
+};
+
+public CNetGlbls net;	//Kernel globals start zeroed
+
+U0 NetGlblsInit()
+{
+  MemSet(&net,0,sizeof(CNetGlbls));
+}
+
+//***** Byte order *****
+
+I64 NetGet16(U8 *p)
+{//Big-endian (network order) U16.
+  return p[0]<<8|p[1];
+}
+
+I64 NetGet32(U8 *p)
+{
+  return p[0]<<24|p[1]<<16|p[2]<<8|p[3];
+}
+
+U0 NetPut16(U8 *p,I64 v)
+{
+  p[0]=v>>8;
+  p[1]=v;
+}
+
+U0 NetPut32(U8 *p,I64 v)
+{
+  p[0]=v>>24;
+  p[1]=v>>16;
+  p[2]=v>>8;
+  p[3]=v;
+}
+
+I64 NetCsum(U8 *p,I64 len,I64 sum=0)
+{//The Internet checksum (ones' complement sum of 16-bit words).
+  I64 i;
+  for (i=0;i+1<len;i+=2)
+    sum+=p[i]<<8|p[i+1];
+  if (len&1)
+    sum+=p[len-1]<<8;
+  while (sum>>16)
+    sum=sum&0xFFFF+sum>>16;
+  return ~sum&0xFFFF;
+}
+
+public U32 NetIpParse(U8 *st)
+{//"192.168.77.2" to 0xC0A84D02. 0 if it isn't one.
+  I64 i,v,res=0;
+  for (i=0;i<4;i++) {
+    if (!('0'<=*st<='9'))
+      return 0;
+    v=0;
+    while ('0'<=*st<='9')
+      v=v*10+*st++-'0';
+    if (v>255)
+      return 0;
+    res=res<<8|v;
+    if (i<3) {
+      if (*st!='.')
+	return 0;
+      st++;
+    }
+  }
+  return res;
+}
+
+public U8 *NetIpStr(U32 ip,U8 *buf)
+{//0xC0A84D02 to "192.168.77.2". buf: 16 bytes.
+  StrPrint(buf,"%d.%d.%d.%d",ip>>24&255,ip>>16&255,ip>>8&255,ip&255);
+  return buf;
+}
+
+U8 *NetMacStr(U8 *mac,U8 *buf)
+{//buf: 18 bytes.
+  StrPrint(buf,"%02X:%02X:%02X:%02X:%02X:%02X",mac[0],mac[1],mac[2],mac[3],
+	mac[4],mac[5]);
+  return buf;
+}
+
+//***** Interfaces *****
+
+public CNetIf *NetIfAdd(U8 *name,U8 *mac,U8 *drv,
+	I64 (*send)(CNetIf *nif,U8 *frame,I64 len))
+{//A driver registers its interface. The first one gets 192.168.77.2/24.
+  CNetIf *nif;
+  U8 buf[18];
+  if (net.if_cnt>=NET_IFS_MAX)
+    return NULL;
+  nif=&net.ifs[net.if_cnt];
+  MemSet(nif,0,sizeof(CNetIf));
+  StrPrint(nif->name,"%s%d",name,net.if_cnt);
+  MemCpy(nif->mac,mac,6);
+  nif->drv=drv;
+  nif->send=send;
+  nif->tx=CAlloc(NET_FRAME_MAX+64,anokos_task);
+  if (!net.if_cnt) {
+    nif->ip=NET_IP_DFT;
+    nif->mask=NET_MASK_DFT;
+  }
+  nif->up=TRUE;
+  net.if_cnt++;
+  DrvrLog("Net: %s, MAC %s\n",nif->name,NetMacStr(mac,buf));
+  return nif;
+}
+
+public CNetIf *NetIfFor(U32 ip)
+{//The interface whose network has ip, or the first one that is up.
+  I64 i;
+  CNetIf *nif;
+  for (i=0;i<net.if_cnt;i++) {
+    nif=&net.ifs[i];
+    if (nif->up && nif->ip && ip&nif->mask==nif->ip&nif->mask)
+      return nif;
+  }
+  for (i=0;i<net.if_cnt;i++)
+    if (net.ifs[i].up)
+      return &net.ifs[i];
+  return NULL;
+}
+
+public Bool NetIp(U8 *ip,U8 *mask="255.255.255.0",I64 if_num=0)
+{//Set an interface's address, like NetIp("192.168.77.2");
+  U32 a=NetIpParse(ip),m=NetIpParse(mask);
+  if (!(0<=if_num<net.if_cnt) || !a) {
+    "No such interface or address.\n";
+    return FALSE;
+  }
+  net.ifs[if_num].ip=a;
+  net.ifs[if_num].mask=m;
+  return TRUE;
+}
+
+I64 NetSend(CNetIf *nif,U8 *frame,I64 len)
+{
+  I64 r;
+  if (!nif || !nif->up || !nif->send)
+    return -1;
+  if (len<60) {//Ethernet minimum, without the checksum
+    MemSet(frame+len,0,60-len);
+    len=60;
+  }
+  r=(*nif->send)(nif,frame,len);
+  if (r<0)
+    nif->tx_errs++;
+  else {
+    nif->tx_pkts++;
+    nif->tx_bytes+=len;
+  }
+  return r;
+}
+
+U0 NetLock(CNetIf *nif)
+{
+  while (LBts(&nif->lock,0))
+    Yield;
+}
+
+U0 NetUnlock(CNetIf *nif)
+{
+  LBtr(&nif->lock,0);
+}
+
+//***** ARP *****
+
+U0 NetArpSet(U32 ip,U8 *mac)
+{//Remember where ip is.
+  I64 i,old=0;
+  for (i=0;i<NET_ARP_MAX;i++)
+    if (net.arp[i].ip==ip) {
+      MemCpy(net.arp[i].mac,mac,6);
+      net.arp[i].t=tS;
+      return;
+    }
+  for (i=1;i<NET_ARP_MAX;i++)
+    if (net.arp[i].t<net.arp[old].t)
+      old=i;
+  net.arp[old].ip=ip;
+  MemCpy(net.arp[old].mac,mac,6);
+  net.arp[old].t=tS;
+}
+
+Bool NetArpGet(U32 ip,U8 *mac)
+{
+  I64 i;
+  for (i=0;i<NET_ARP_MAX;i++)
+    if (net.arp[i].ip==ip && net.arp[i].t) {
+      MemCpy(mac,net.arp[i].mac,6);
+      return TRUE;
+    }
+  return FALSE;
+}
+
+U0 NetArpSend(CNetIf *nif,I64 op,U8 *dst_mac,U32 dst_ip)
+{//An ARP request (op 1, dst_mac NULL: broadcast) or reply (op 2).
+  U8 *f=nif->tx,*a=f+14;
+  NetLock(nif);
+  if (dst_mac)
+    MemCpy(f,dst_mac,6);
+  else
+    MemSet(f,0xFF,6);
+  MemCpy(f+6,nif->mac,6);
+  NetPut16(f+12,ETH_TYPE_ARP);
+  NetPut16(a,1);		//Ethernet
+  NetPut16(a+2,ETH_TYPE_IP);
+  a[4]=6;
+  a[5]=4;
+  NetPut16(a+6,op);
+  MemCpy(a+8,nif->mac,6);
+  NetPut32(a+14,nif->ip);
+  if (dst_mac)
+    MemCpy(a+18,dst_mac,6);
+  else
+    MemSet(a+18,0,6);
+  NetPut32(a+24,dst_ip);
+  NetSend(nif,f,42);
+  NetUnlock(nif);
+}
+
+U0 NetArpRx(CNetIf *nif,U8 *a,I64 len)
+{
+  U32 sip,tip;
+  if (len<28 || NetGet16(a)!=1 || NetGet16(a+2)!=ETH_TYPE_IP)
+    return;
+  sip=NetGet32(a+14);
+  tip=NetGet32(a+24);
+  if (sip)
+    NetArpSet(sip,a+8);
+  if (NetGet16(a+6)==1 && nif->ip && tip==nif->ip)
+    NetArpSend(nif,2,a+8,sip);
+}
+
+public Bool NetArpResolve(CNetIf *nif,U32 ip,U8 *mac,F64 timeout=1.0)
+{//The MAC address for ip (or the gateway's, off the local network).
+  F64 t0=tS,t1=0;
+  if (ip==0xFFFFFFFF || ip|nif->mask==0xFFFFFFFF) {
+    MemSet(mac,0xFF,6);
+    return TRUE;
+  }
+  if (ip&nif->mask!=nif->ip&nif->mask && nif->gw)
+    ip=nif->gw;
+  while (!NetArpGet(ip,mac)) {
+    if (tS-t0>timeout)
+      return FALSE;
+    if (tS-t1>0.25) {
+      NetArpSend(nif,1,NULL,ip);
+      t1=tS;
+    }
+    Sleep(5);
+  }
+  return TRUE;
+}
+
+//***** IPv4 *****
+
+U8 *NetIpHdr(CNetIf *nif,U8 *dst_mac,U32 dst_ip,I64 proto,I64 len)
+{//Write Ethernet and IP headers into nif->tx (locked) for len bytes of
+//payload. Returns where the payload goes.
+  U8 *f=nif->tx,*ip=f+14;
+  MemCpy(f,dst_mac,6);
+  MemCpy(f+6,nif->mac,6);
+  NetPut16(f+12,ETH_TYPE_IP);
+  ip[0]=0x45;
+  ip[1]=0;
+  NetPut16(ip+2,20+len);
+  NetPut16(ip+4,++nif->ip_id);
+  NetPut16(ip+6,0x4000);	//Don't fragment
+  ip[8]=64;
+  ip[9]=proto;
+  NetPut16(ip+10,0);
+  NetPut32(ip+12,nif->ip);
+  NetPut32(ip+16,dst_ip);
+  NetPut16(ip+10,NetCsum(ip,20));
+  return ip+20;
+}
+
+U0 NetIcmpRx(CNetIf *nif,U8 *src_mac,U32 src_ip,U8 *p,I64 len)
+{
+  U8 *o;
+  if (len<8)
+    return;
+  if (p[0]==8) {//Echo request: reply with the same data
+    if (len>NET_MTU-20) return;
+    NetLock(nif);
+    o=NetIpHdr(nif,src_mac,src_ip,IP_PROTO_ICMP,len);
+    MemCpy(o,p,len);
+    o[0]=0;
+    o[1]=0;
+    NetPut16(o+2,0);
+    NetPut16(o+2,NetCsum(o,len));
+    NetSend(nif,nif->tx,14+20+len);
+    NetUnlock(nif);
+  } else if (p[0]==0 && NetGet16(p+4)==net.ping_id &&
+	NetGet16(p+6)==net.ping_seq)
+    net.ping_got=TRUE;
+}
+
+U0 NetUdpRx(CNetIf *nif,U8 *src_mac,U32 src_ip,U8 *u,I64 len)
+{
+  I64 i,sport,dport,ulen;
+  if (len<8)
+    return;
+  sport=NetGet16(u);
+  dport=NetGet16(u+2);
+  ulen=NetGet16(u+4);
+  if (ulen<8 || ulen>len)
+    return;
+  for (i=0;i<net.udp_cnt;i++)
+    if (net.udp[i].port==dport) {
+      (*net.udp[i].fn)(nif,src_mac,src_ip,sport,dport,u+8,ulen-8);
+      return;
+    }
+}
+
+U0 NetIpRx(CNetIf *nif,U8 *src_mac,U8 *ip,I64 len)
+{
+  I64 hl,tl,flags;
+  U32 src,dst;
+  if (len<20 || ip[0]>>4!=4)
+    return;
+  hl=(ip[0]&15)*4;
+  tl=NetGet16(ip+2);
+  if (hl<20 || tl<hl || tl>len || NetCsum(ip,hl))
+    return;
+  flags=NetGet16(ip+6);
+  if (flags&0x3FFF) //A fragment: not supported
+    return;
+  src=NetGet32(ip+12);
+  dst=NetGet32(ip+16);
+  if (dst!=nif->ip && dst!=0xFFFFFFFF && dst|nif->mask!=0xFFFFFFFF)
+    return;
+  if (src && src&nif->mask==nif->ip&nif->mask)
+    NetArpSet(src,src_mac);
+  switch (ip[9]) {
+    case IP_PROTO_ICMP:
+      if (dst==nif->ip)
+	NetIcmpRx(nif,src_mac,src,ip+hl,tl-hl);
+      break;
+    case IP_PROTO_UDP:
+      NetUdpRx(nif,src_mac,src,ip+hl,tl-hl);
+      break;
+  }
+}
+
+public U0 NetRx(CNetIf *nif,U8 *f,I64 len)
+{//A driver got Ethernet frame f (without its checksum).
+  if (!nif || len<14) {
+    if (nif) nif->rx_errs++;
+    return;
+  }
+  nif->rx_pkts++;
+  nif->rx_bytes+=len;
+  if (net.verbose)
+    "Net rx %d bytes type %04X\n",len,NetGet16(f+12);
+  switch (NetGet16(f+12)) {
+    case ETH_TYPE_ARP:
+      NetArpRx(nif,f+14,len-14);
+      break;
+    case ETH_TYPE_IP:
+      NetIpRx(nif,f+6,f+14,len-14);
+      break;
+    default:
+      nif->rx_drops++;
+  }
+}
+
+//***** UDP *****
+
+public Bool NetUdpListen(I64 port,
+	U0 (*fn)(CNetIf *nif,U8 *src_mac,U32 src_ip,I64 src_port,I64 dst_port,
+	U8 *data,I64 len))
+{//Have fn get the datagrams sent to UDP port. It runs in the driver's
+//task, so it should be quick.
+  I64 i;
+  for (i=0;i<net.udp_cnt;i++)
+    if (net.udp[i].port==port) {
+      net.udp[i].fn=fn;
+      return TRUE;
+    }
+  if (net.udp_cnt>=NET_UDP_MAX)
+    return FALSE;
+  net.udp[net.udp_cnt].port=port;
+  net.udp[net.udp_cnt].fn=fn;
+  net.udp_cnt++;
+  return TRUE;
+}
+
+public I64 NetUdpSendTo(CNetIf *nif,U8 *dst_mac,U32 dst_ip,I64 src_port,
+	I64 dst_port,U8 *data,I64 len)
+{//Send a UDP datagram (len up to 1472 bytes). dst_mac NULL: look it up.
+  U8 mac[6],*u;
+  I64 r;
+  if (!nif) nif=NetIfFor(dst_ip);
+  if (!nif || len>NET_MTU-28)
+    return -1;
+  if (!dst_mac) {
+    if (!NetArpResolve(nif,dst_ip,mac))
+      return -1;
+    dst_mac=mac;
+  }
+  NetLock(nif);
+  u=NetIpHdr(nif,dst_mac,dst_ip,IP_PROTO_UDP,8+len);
+  NetPut16(u,src_port);
+  NetPut16(u+2,dst_port);
+  NetPut16(u+4,8+len);
+  NetPut16(u+6,0);	//No checksum (allowed for IPv4)
+  MemCpy(u+8,data,len);
+  r=NetSend(nif,nif->tx,14+20+8+len);
+  NetUnlock(nif);
+  return r;
+}
+
+//***** Commands *****
+
+public Bool Ping(U8 *host,I64 cnt=4)
+{//Ping an address, like Ping("192.168.77.1");
+  U32 ip=NetIpParse(host);
+  CNetIf *nif=NetIfFor(ip);
+  U8 mac[6],*o,buf[16];
+  I64 i,ok=0;
+  F64 t0;
+  if (!ip || !nif) {
+    "No address or no network interface.\n";
+    return FALSE;
+  }
+  if (!NetArpResolve(nif,ip,mac)) {
+    "%s doesn't answer ARP.\n",NetIpStr(ip,buf);
+    return FALSE;
+  }
+  net.ping_id=0x414E;
+  for (i=0;i<cnt;i++) {
+    net.ping_seq=i+1;
+    net.ping_got=FALSE;
+    NetLock(nif);
+    o=NetIpHdr(nif,mac,ip,IP_PROTO_ICMP,40);
+    MemSet(o,0,40);
+    o[0]=8;
+    NetPut16(o+4,net.ping_id);
+    NetPut16(o+6,net.ping_seq);
+    StrCpy(o+8,"Anokos ping");
+    NetPut16(o+2,NetCsum(o,40));
+    t0=tS;
+    NetSend(nif,nif->tx,14+20+40);
+    NetUnlock(nif);
+    while (!net.ping_got && tS-t0<1.0)
+      Sleep(1);
+    if (net.ping_got) {
+      "Reply from %s: %d ms\n",NetIpStr(ip,buf),ToI64((tS-t0)*1000);
+      ok++;
+    } else
+      "Timeout\n";
+    Sleep(200);
+  }
+  return ok>0;
+}
+
+public U0 NetRep()
+{//Network interfaces, addresses and counters.
+  I64 i;
+  CNetIf *nif;
+  U8 a[18],b[16],c[16];
+  if (!net.if_cnt) {
+    "No network interfaces. Anokos has drivers for USB Ethernet adapters\n"
+	  "(CDC-ECM).\n";
+    return;
+  }
+  for (i=0;i<net.if_cnt;i++) {
+    nif=&net.ifs[i];
+    "%s: MAC %s, IP %s/%s\n",nif->name,NetMacStr(nif->mac,a),
+	  NetIpStr(nif->ip,b),NetIpStr(nif->mask,c);
+    "  rx %d packets %d bytes %d errors %d dropped, tx %d packets %d bytes "
+	  "%d errors\n",nif->rx_pkts,nif->rx_bytes,nif->rx_errs,nif->rx_drops,
+	  nif->tx_pkts,nif->tx_bytes,nif->tx_errs;
+  }
+}

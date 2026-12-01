@@ -2,10 +2,10 @@
 //
 //Built inside Anokos by the Anokos compiler with $LK,"OPTf_ARM64",A="MN:OPTf_ARM64"$ on, which
 //makes Cmp() write a boot image (Kernel8.IMG) instead of a BIN file:
-//  Cmp("/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8");
+//  Cmp("/System/Kernel/KernelArm64","B:/KernelArm64","B:/Kernel8");
 //On the build machine: python tools/anokos_build.py arm64
 //
-//Same files in the same order as $LK,"Kernel.PRJ",A="FI:::/Kernel/Kernel.PRJ"$. Shared files use
+//Same files in the same order as $LK,"Kernel.PRJ",A="FI:::/System/Kernel/Kernel.PRJ"$. Shared files use
 //#ifdef ARCH_ARM64 for their x86-only parts, with the ARM64 versions in
 ///Kernel/Arm64. See docs/ARM64-PORT.md in the repository for the status.
 
@@ -34,19 +34,19 @@
 #include "Arm64/KMathA"		//x86: KMathA (x87)
 #include "Arm64/KUtils"		//x86: KUtils
 #exe {Option(OPTf_KEEP_PRIVATE,ON);};
-#include "/Compiler/CompilerA.TH"
+#include "/System/Compiler/CompilerA.TH"
 #exe {Option(OPTf_EXTERNS_TO_IMPORTS,ON);};
-#include "/Compiler/CompilerB.TH"
+#include "/System/Compiler/CompilerB.TH"
 #exe {Option(OPTf_EXTERNS_TO_IMPORTS,OFF);};
 #exe {Option(OPTf_KEEP_PRIVATE,OFF);};
 #include "KernelB.TH"
-#include "/Drivers/DrvA.TH"
+#include "/System/Drivers/DrvA.TH"
 #include "Arm64/KMathSoft"	//TerryC for what x87 did in KMathA
-#include "/Drivers/Arm64/Board"
-#include "/Drivers/Arm64/Serial"
+#include "/System/Drivers/Arm64/Board"
+#include "/System/Drivers/Arm64/Serial"
 #include "Arm64/Fault"
 #include "KExts"
-#include "/Drivers/DrvExts"
+#include "/System/Drivers/DrvExts"
 #include "StrA"
 #include "KGlbls"
 #include "KMathB"
@@ -65,12 +65,12 @@
 #include "StrPrint"
 #include "StrScan"
 #include "KDefine"
-#include "/Drivers/Video/Display"
+#include "/System/Drivers/Video/Display"
 #include "KMisc"
 #include "KDbg"
 #include "KeyDev"
 #include "KExcept"
-#include "SerialDev/MakeSerialDev" //Keyboard: the serial console, see /Drivers/Arm64/Keyboard
+#include "SerialDev/MakeSerialDev" //Keyboard: the serial console, see /System/Drivers/Arm64/Keyboard
 #include "QSort"
 #include "KTask"
 #include "Job"
@@ -78,10 +78,10 @@
 #include "MultiProc"
 #include "EdLite"
 #include "BlkDev/MakeBlkDev"
-#include "/Drivers/MakeDrivers"
+#include "/System/Drivers/MakeDrivers"
 #include "FunSeg"
-#include "/Drivers/Arm64/Video"		//x86: VBE in KStart16, SysGrInit
-#include "/Anokos/Term"		//x86: loaded by StartOS
+#include "/System/Drivers/Arm64/Video"		//x86: VBE in KStart16, SysGrInit
+#include "/System/Anokos/Term"		//x86: loaded by StartOS
 #include "Arm64/KMain"		//x86: KMain
 
 #exe {KCfgDel(kernel_cfg);};

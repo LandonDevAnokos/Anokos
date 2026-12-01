@@ -14,7 +14,7 @@ shared file, an x86-only part is wrapped like this:
 
 ```c
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/Sched"
+#include "/System/Kernel/Arm64/Sched"
 #else
   ...x86 asm, port I/O or x86 registers...
 #endif
@@ -22,7 +22,7 @@ shared file, an x86-only part is wrapped like this:
 
 The ARM64 version keeps the x86 labels and function names, so callers and `_extern`
 declarations don't change. ARM64 versions of drivers are in `src/Drivers/Arm64/` and are
-included the same way (`#include "/Drivers/Arm64/Keyboard"`). Small differences are inline `#ifdef` blocks instead (for example
+included the same way (`#include "/System/Drivers/Arm64/Keyboard"`). Small differences are inline `#ifdef` blocks instead (for example
 `RawPutChar` in `src/Drivers/Video/Display.TC` also writes to the serial port). Files with nothing
 x86-specific are compiled unchanged; that's most of the kernel.
 
@@ -69,7 +69,7 @@ The output is a Linux arm64 `Image` (`kernel8.img`): firmware and QEMU's `-kerne
    `KMainArm64`.
 
 `KMainArm64` and `KMainArm64B` (`src/Kernel/Arm64/KMain.TC`) do what `KStart64` and `KMain` do on
-x86: CPU struct, Adam's heap and task, block pools, interrupts, the timer, keyboard, then
+x86: CPU struct, the Anokos task's heap and task, block pools, interrupts, the timer, keyboard, then
 self tests and the terminal. See [Booting](boot.md#on-arm64).
 
 The image keeps no symbol table and there's no compiler on ARM64 yet, so calls to code that

@@ -1,5 +1,5 @@
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/KInts"
+#include "/System/Kernel/Arm64/KInts"
 #else
 asm {
 INT_MP_CRASH_ADDR:: //Forward reference to work around compiler
@@ -8,10 +8,9 @@ INT_MP_CRASH_ADDR:: //Forward reference to work around compiler
 INT_WAKE::
 	PUSH	RDX
 	PUSH	RAX
-	MOV	EAX,&dev
-	MOV	EDX,U32 LAPIC_EOI
-	MOV	RAX,U64 CDevGlbls.uncached_alias[RAX]
-	MOV	U32 [RAX+RDX],0
+	MOV	RAX,U64 [&dev.uncached_alias] //RIP-relative. MOV EAX,&dev got no
+	MOV	EDX,U32 LAPIC_EOI		//load-time patch, so it read address
+	MOV	U32 [RAX+RDX],0			//0x44A0, which UEFI Macs don't zero
 	POP	RAX
 	POP	RDX
 	IRET
@@ -49,10 +48,9 @@ IRQ_TIMER::  //I_TIMER
 	TEST	RAX,RAX
 	JZ	@@20
 
-	MOV	EAX,&dev
-	MOV	EDX,U32 LAPIC_EOI
-	MOV	RAX,U64 CDevGlbls.uncached_alias[RAX]
-	MOV	U32 [RAX+RDX],0
+	MOV	RAX,U64 [&dev.uncached_alias] //RIP-relative. MOV EAX,&dev got no
+	MOV	EDX,U32 LAPIC_EOI		//load-time patch, so it read address
+	MOV	U32 [RAX+RDX],0			//0x44A0, which UEFI Macs don't zero
 	JMP	@@25
 
 @@20:	CALL	&IntCore0TimerHndlr	//Only Core 0 calls this.
@@ -90,7 +88,7 @@ INT_FAULT::
 	PUSH	U64 CTask.fault_err_code[RSI]
 	PUSH	U64 CTask.fault_num[RSI]
 	MOV	RSI,CTask.rsi[RSI]
-	CALL	&Fault2 	//See $LK,"Fault2",A="FF:::/Kernel/KDbg.TC,Fault2"$
+	CALL	&Fault2 	//See $LK,"Fault2",A="FF:::/System/Kernel/KDbg.TC,Fault2"$
 	JMP	I32 RESTORE_FS_TASK
 
 INT_FAULT_ERR_CODE_BITMAP::

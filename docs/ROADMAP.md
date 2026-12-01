@@ -27,6 +27,8 @@ These are next, alongside the milestones above. They come from the
 [known limitations](releases/starved-rock-1.0.0-notes.md#known-limitations) of 1.0.0.
 
 - Test the Dell Chromebook 3180 drivers (eMMC, touchpad) on the device, then audio and Wi-Fi.
+- Networking: Wi-Fi works on the 2015 MacBook Pro (BCM43602) with WPA2 and DHCP. Next: routing
+  through the gateway, DNS, TCP, and Wi-Fi interrupts instead of polling.
 - Interrupt-driven USB, eMMC and I2C instead of polling (needs MSI/MSI-X), and USB hubs.
 - SATA (AHCI) and NVMe drivers, so a disk boot can write back to the disk it booted from instead
   of a RAM disk.
@@ -138,8 +140,13 @@ returns to ring 0 through a general protection fault handler.
 
 **Status: Started.** Starved Rock 1.0.0 removed the 16-color TempleOS graphics and added a 2D
 library on the boot framebuffer (`src/Anokos/Gfx`) with a backend boundary for a GPU driver, a
-window system and a desktop modeled on Xfce's xfdesktop (`Desktop;`). See the
-[desktop manual page](manual/desktop.md).
+window system and a desktop modeled on Xfce's xfdesktop (`Desktop;`). Since then Anokos supports
+more than one desktop environment (`src/DesktopEnvironments`, chosen at build time with `--de`):
+that desktop is now AnoDesk, and the default is FdeFa, a Windows 7 style desktop with glass
+windows, anti-aliased fonts and JPEG wallpapers, which starts at boot. See the
+[desktop manual page](manual/desktop.md). The first GPU acceleration: on the MacBook Pro 11,4,
+the compositor's glass blur runs on the Intel Iris Pro's execution units (about 8x faster than
+the CPU; see [GPU](manual/drivers.md#gpu)).
 
 Move beyond the boot-time framebuffer to real graphics hardware.
 
@@ -150,7 +157,8 @@ Move beyond the boot-time framebuffer to real graphics hardware.
 - [ ] Drivers for common virtual GPUs first (for example VirtIO GPU and the QEMU/Bochs display),
       then selected real hardware
 - [ ] Mode setting at runtime, multiple resolutions and display detection
-- [ ] Hardware-accelerated drawing where available
+- [ ] Hardware-accelerated drawing where available (started: the glass blur on the Iris Pro
+      5200)
 - [x] A modern graphics library replacing the 16-color TempleOS graphics (`Gfx`, on the
       framebuffer for now)
 

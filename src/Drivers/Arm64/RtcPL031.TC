@@ -1,5 +1,5 @@
 //ARM64 real-time clock: the PL031 on QEMU virt. Moved from KDate.TC.
-//Address from $LK,"arm_board",A="MN:arm_board"$.rtc_base ($LK,"Board",A="FI:::/Drivers/Arm64/Board.TC"$).
+//Address from $LK,"arm_board",A="MN:arm_board"$.rtc_base ($LK,"Board",A="FI:::/System/Drivers/Arm64/Board.TC"$).
 
 U0 NowDateTimeStruct(CDateStruct *_ds)
 {//ARM64: the PL031 real-time clock (QEMU virt) counts seconds since

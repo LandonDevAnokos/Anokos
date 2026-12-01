@@ -1,6 +1,6 @@
 //Anokos UEFI loader, /EFI/BOOT/BOOTX64.EFI on the EFI system partition.
-//tools/build_iso.py compiles $LK,"BootEFI.PRJ",A="FI:::/Boot/BootEFI.PRJ"$ with terryc and tools/mkefi.py
-//wraps the BIN file in a PE32+ EFI application. See $LK,"Boot.TH",A="FI:::/Boot/Boot.TH"$.
+//tools/build_iso.py compiles $LK,"BootEFI.PRJ",A="FI:::/System/Boot/BootEFI.PRJ"$ with terryc and tools/mkefi.py
+//wraps the BIN file in a PE32+ EFI application. See $LK,"Boot.TH",A="FI:::/System/Boot/Boot.TH"$.
 //
 //1. $LK,"EFI_ENTRY",A="MN:EFI_ENTRY"$: TerryC code uses 32-bit absolute addresses, so the module
 //   copies itself below 2 GiB, applies its patch table and calls $LK,"EfiMain",A="MN:EfiMain"$.
@@ -686,7 +686,7 @@ USE64
 //maybe above 4 GiB, but TerryC code uses 32-bit absolute addresses. So
 //copy the BIN file (CBinFile header, code, patch table) to pages below
 //2 GiB, add the new base to each address in the patch table, like
-//$LK,"KStart32",A="FF:::/Kernel/KStart32.TC,Patch abs addresses"$ does for the kernel, and call EfiMain there. Until then
+//$LK,"KStart32",A="FF:::/System/Kernel/KStart32.TC,Patch abs addresses"$ does for the kernel, and call EfiMain there. Until then
 //nothing here may use an absolute address: a label's value is still its
 //offset in the module.
 EFI_ENTRY::

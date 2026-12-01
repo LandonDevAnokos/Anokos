@@ -1,5 +1,5 @@
-//ARM64: TerryC versions of the $LK,"KMathA",A="FI:::/Kernel/KMathA.TC"$ routines x86 does with x87
-//instructions. $LK,"Arm64/KMathA",A="FI:::/Kernel/Arm64/KMathA.TC"$ branches here from the original labels,
+//ARM64: TerryC versions of the $LK,"KMathA",A="FI:::/System/Kernel/KMathA.TC"$ routines x86 does with x87
+//instructions. $LK,"Arm64/KMathA",A="FI:::/System/Kernel/Arm64/KMathA.TC"$ branches here from the original labels,
 //so callers use the usual names (Exp, Ln, Pow, D3Add...).
 
 F64 ArmLdExp(F64 x,I64 e)

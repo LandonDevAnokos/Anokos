@@ -79,7 +79,7 @@ write those registers.
 
 Each core has a circular, doubly linked list of its runnable tasks, through `next_task` and
 `last_task`. The head is the core's Seth task (`Gs->seth_task`). On core 0 the Seth task is the
-Adam task, `adam_task`, the first task, created at boot. The comment at the top of
+Anokos task, `anokos_task`, the first task, created at boot. The comment at the top of
 [Sched.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Sched.TC) adds that on
 core 0 the ring order was also the window stacking order in TempleOS. A ring on core 0 might look
 like this:
@@ -88,7 +88,7 @@ like this:
         Gs->seth_task
              |
              v
-   +----> [ Adam ] --> [ Term Pump ] --> [ Terminal ] --> [ task X ] -+
+   +----> [ the Anokos task ] --> [ Term Pump ] --> [ Terminal ] --> [ task X ] -+
    |                                                                |
    +---------------------------- next_task -------------------------+
 ```
@@ -192,7 +192,7 @@ What it does:
 
 1. If `target_cpu>=0` and it is another core, hand the job to that core with `SpawnQue` (see
    [Multicore](multicore.md)) and return what it made. The caller's own core is done directly.
-2. `CAlloc` the `CTask` from Adam's code heap and set `task_signature`.
+2. `CAlloc` the `CTask` from the Anokos task's code heap and set `task_signature`.
 3. Default the parent to `Gs->seth_task`. Copy `gs` from the parent.
 4. Make the task's own heaps with `HeapCtrlInit` on the system block pools.
 5. `TaskInit`: self-links (`addr`, ring and filter links), `task_num`, `rflags=RFLAGG_NORMAL`
@@ -214,7 +214,7 @@ and branches to X1. See
 
 ## Parents, children and Seth
 
-Every task has a parent. Tasks spawned without one get the core's Seth task, so on core 0 Adam is
+Every task has a parent. Tasks spawned without one get the core's Seth task, so on core 0 the Anokos task is
 the ancestor of everything. The child list matters in two places: a child inherits the parent's
 symbols (through `hash_table->next`), and when a parent ends, its children are killed first.
 
@@ -248,7 +248,7 @@ rather than memory already reused. The terminal's pump task calls `TaskKillDying
 Before Starved Rock 1.0.0 nothing did under the Anokos terminal, so dead tasks on core 0 were
 never freed.)
 
-## Adam, servant tasks and jobs
+## the Anokos task, servant tasks and jobs
 
 A task's `srv_ctrl` (`CJobCtrl`) holds two queues of `CJob` records: `next_waiting` and
 `next_done`. Jobs are how one task asks another to do something. They're in
@@ -269,8 +269,8 @@ the master's `next_done` queue; `JobResScan` and `JobResGet` collect it.
 
 A servant task loops in `SrvTaskCont` (in `KTask.TC`): run all waiting jobs (`JobsHndlr`), set
 `TASKf_IDLE` and `TASKf_AWAITING_MSG`, `Yield`. Because of `TASKf_AWAITING_MSG`, an idle servant
-costs nothing until a job arrives. Adam ends its boot in `KMain` by calling `SrvTaskCont`, so
-Adam is a servant: `Adam("...")` makes it run code, and `AdamLog`/`AdamErr` print for it.
+costs nothing until a job arrives. The Anokos task ends its boot in `KMain` by calling `SrvTaskCont`, so
+The Anokos task is a servant: `Anokos("...")` makes it run code, and `AnokosLog`/`AnokosErr` print for it.
 `PopUp` spawns a temporary servant (`SrvCmdLine`), runs code in it and kills it.
 
 A user task (`User()`, which spawns `UserCmdLine`) runs `UserTaskCont` instead: read a line,
@@ -333,8 +333,8 @@ The scheduler is the same algorithm, rewritten in
   later `_TASK_CONTEXT_RESTORE` lands in code that unwinds the frame with `ERET`. See
   [Interrupts and timers](interrupts.md#on-arm64).
 - Not done yet: the Ctrl+Alt key events, breakpoints and FP state.
-- Adam doesn't run `SrvTaskCont` (that needs the compiler); `KMainArm64B` ends in a `Sleep`
-  loop. So jobs sent to Adam aren't handled on ARM64 yet, and nothing calls `TaskKillDying`, so
+- The Anokos task doesn't run `SrvTaskCont` (that needs the compiler); `KMainArm64B` ends in a `Sleep`
+  loop. So jobs sent to the Anokos task aren't handled on ARM64 yet, and nothing calls `TaskKillDying`, so
   dead tasks stay on the dying queue.
 
 ## Where to look
@@ -344,7 +344,7 @@ The scheduler is the same algorithm, rewritten in
 - [KTask.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KTask.TC): `Spawn`,
   `TaskInit`, `Exit`, `Kill`, `TaskEnd`, `SrvTaskCont`, `UserTaskCont`.
 - [Job.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/Job.TC): jobs,
-  `TaskMsg`, `TaskWait`, `Adam`, `PopUp`, `XTalk`.
+  `TaskMsg`, `TaskWait`, `the Anokos task`, `PopUp`, `XTalk`.
 - [SerialDev/Message.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/SerialDev/Message.TC):
   `ScanMsg`, `GetMsg`, input filters.
 - [MultiProc.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/MultiProc.TC):

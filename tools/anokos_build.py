@@ -58,6 +58,16 @@ Options:
                  --wait2 seconds and take the screenshot
   --board NAME   `run-arm64` machine: virt (default), rpi3 or rpi4
   --timeout SEC  stage-1 time limit (default 900)
+  --de LIST      `iso`/`image`/`all`: desktop environments to build in, from
+                 src/DesktopEnvironments: names separated by commas, all
+                 (default) or none
+  --de-default NAME   the one Desktop; starts (default FdeFa, else the first)
+  --no-de-autostart   boot to the terminal; Desktop; starts the desktop
+
+The image (drive A:) is laid out as /System (Kernel, Compiler, Anokos,
+Drivers, Boot, 0000Boot, DesktopEnvironments, StartOS.TC) and /Home (Apps,
+Misc, Downloads, Desktop); vfs.IMAGE_DIRS in tools/terryc/vfs.py maps the
+src/ folders there.
 """
 import argparse
 import os
@@ -73,11 +83,14 @@ ROOT = os.path.dirname(HERE)
 SRC = os.path.join(ROOT, "src")
 BUILD = os.path.join(ROOT, "build")
 REF_ISO = os.path.join(ROOT, "TempleOS", "TempleOS.ISO")
-KERNEL_REL = os.path.join("0000Boot", "0000Kernel.BIN.C")
+KERNEL_REL = os.path.join("0000Boot", "0000Kernel.BIN.C")            # in src/ and stock TempleOS
+KERNEL_IMG_REL = os.path.join("System", "0000Boot", "0000Kernel.BIN.C")  # in the Anokos image
 BOOT_DIR = os.path.join(BUILD, "boot")
 RAMDSK_SLACK_BLKS = 8192   # 4 MiB free in the RedSea file system, for RAM disk boots
 
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "terryc"))
+import vfs                # noqa: E402  IMAGE_DIRS: where each src/ folder goes in the image
 import build_iso          # noqa: E402
 import mkefi              # noqa: E402
 import redsea_extract     # noqa: E402
@@ -220,6 +233,96 @@ def stock_tree():
 
 def copytree(src, dst):
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns(".gitkeep"), dirs_exist_ok=True)
+
+
+# ---------------------------------------------------------------------------
+# The image layout and desktop environments
+#
+# src/ is laid out for people working on Anokos; the image (drive A:) keeps
+# the system under /System and the user's files under /Home.  vfs.IMAGE_DIRS
+# (tools/terryc/vfs.py, which terryc uses too) says where each src/ folder
+# goes.  Desktop environments are folders in src/DesktopEnvironments; only
+# the ones chosen with --de go in the image.
+
+DESKTOPS_SRC = os.path.join(SRC, "DesktopEnvironments")
+DESKTOPS = {"names": None, "default": None, "autostart": True}  # set by main()
+
+
+def desktop_envs():
+    """The desktop environments in src/DesktopEnvironments (folders with a Load.TC)."""
+    if not os.path.isdir(DESKTOPS_SRC):
+        return []
+    return sorted(d for d in os.listdir(DESKTOPS_SRC)
+                  if os.path.isfile(os.path.join(DESKTOPS_SRC, d, "Load.TC")))
+
+
+def desktops_chosen(spec):
+    """--de value -> list of desktop environment names (case as on disk)."""
+    have = desktop_envs()
+    if spec is None or spec.lower() == "all":
+        return have
+    if spec.lower() == "none":
+        return []
+    out = []
+    for name in [s.strip() for s in spec.split(",") if s.strip()]:
+        match = [d for d in have if d.lower() == name.lower()]
+        if not match:
+            raise SystemExit(f"--de: no desktop environment {name!r} in src/DesktopEnvironments "
+                             f"(there are: {', '.join(have) or 'none'})")
+        if match[0] not in out:
+            out.append(match[0])
+    return out
+
+
+def write_desktops(tree, names, default, autostart):
+    """Copy the chosen desktop environments into the image and write the
+    /System/DesktopEnvironments/Load.TC that StartOS.TC includes."""
+    dst = os.path.join(tree, "System", "DesktopEnvironments")
+    os.makedirs(dst, exist_ok=True)
+    for n in names:
+        copytree(os.path.join(DESKTOPS_SRC, n), os.path.join(dst, n))
+    if names and default not in names:
+        default = names[0]
+    lines = ["//Written by tools/anokos_build.py (--de): the desktop environments",
+             "//in this image. Each one's Load.TC registers it with DeskEnvAdd().",
+             "Cd(__DIR__);;"]
+    lines += [f'#include "{n}/Load"' for n in names]
+    lines.append('Cd("..");;')
+    if names:
+        lines.append(f'StrCpy(desk_env_dft,"{default}");')
+    lines.append(f"desk_env_autostart={'TRUE' if autostart and names else 'FALSE'};")
+    with open(os.path.join(dst, "Load.TC"), "w", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    return default if names else None
+
+
+def stage_tree(tree, desktops=None):
+    """Lay out src/ as the Anokos image in `tree`: /System and /Home.
+    desktops: desktop environment names (default: the --de choice)."""
+    shutil.rmtree(tree, ignore_errors=True)
+    os.makedirs(tree)
+    for name in sorted(os.listdir(SRC)):
+        if name in (".gitkeep", "DesktopEnvironments"):
+            continue
+        rel = vfs.IMAGE_DIRS.get(name)
+        if rel is None:
+            raise SystemExit(f"src/{name} has no place in the image: add it to IMAGE_DIRS "
+                             "in tools/terryc/vfs.py")
+        src, dst = os.path.join(SRC, name), os.path.join(tree, *rel.split("/"))
+        if os.path.isdir(src):
+            copytree(src, dst)
+        else:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy(src, dst)
+    if desktops is None:
+        desktops = DESKTOPS["names"] if DESKTOPS["names"] is not None else desktops_chosen(None)
+    default = write_desktops(tree, desktops, DESKTOPS["default"] or "FdeFa", DESKTOPS["autostart"])
+    return desktops, default
+
+
+def tree_file(tree, src_rel):
+    """Where src/<src_rel> is in a staged tree."""
+    return os.path.join(tree, *vfs.image_rel(src_rel.replace(os.sep, "/")).split("/"))
 
 
 # Stock TempleOS (stage 1) only knows .HC/.HH source files.
@@ -440,34 +543,48 @@ def boot_loaders():
     return out["BootDisk"], efi
 
 
-def stage2(out_iso, tree=None, extra=None, img=None):
+def stage2(out_iso, tree=None, extra=None, img=None, desktops=None):
     tree = tree or os.path.join(BUILD, "stage2_tree")
-    shutil.rmtree(tree, ignore_errors=True)
-    copytree(SRC, tree)
+    names, default = stage_tree(tree, desktops)
+    if extra is None:
+        auto = ", starts at boot" if DESKTOPS["autostart"] else ""
+        print("desktop environments: " +
+              (", ".join(names) + f" (default {default}{auto})" if names else "none"))
     built = os.path.join(BUILD, "kernel")
-    for name, rel in (("Kernel.BIN.C", KERNEL_REL), ("Kernel.MAP", os.path.join("Kernel", "Kernel.MAP")),
-                      ("Compiler.BIN", os.path.join("Compiler", "Compiler.BIN")),
-                      ("Compiler.MAP", os.path.join("Compiler", "Compiler.MAP"))):
+    for name, rel in (("Kernel.BIN.C", "0000Boot/0000Kernel.BIN.C"), ("Kernel.MAP", "Kernel/Kernel.MAP"),
+                      ("Compiler.BIN", "Compiler/Compiler.BIN"),
+                      ("Compiler.MAP", "Compiler/Compiler.MAP")):
         if os.path.exists(os.path.join(built, name)):
-            shutil.copy(os.path.join(built, name), os.path.join(tree, rel))
+            shutil.copy(os.path.join(built, name), tree_file(tree, rel))
         else:
             print(f"note: no build/kernel/{name}, using src/{rel}")
     if extra:
         extra(tree)
     boot_disk, efi = boot_loaders()
-    build_iso.build(tree, out_iso, REF_ISO, KERNEL_REL.replace(os.sep, "/"),
+    build_iso.build(tree, out_iso, REF_ISO, KERNEL_IMG_REL.replace(os.sep, "/"),
                     boot_disk=boot_disk, efi=efi, slack_blks=RAMDSK_SLACK_BLKS, img_out=img)
 
 
 ARM64_DIR = os.path.join(BUILD, "arm64")
 
 
+def startos_hook(tree, script):
+    """Copy a TerryC file to the image's root and make the end of start-up
+    (System/StartOS.TC, before the terminal starts) include it."""
+    shutil.copy(script, tree)
+    name = os.path.splitext(os.path.basename(script))[0]
+    start_os = tree_file(tree, "StartOS.TC")
+    data = open(start_os, "rb").read()
+    anchor = b"\nAnoTermStart;"
+    if data.count(anchor) != 1:
+        raise SystemExit("StartOS.TC: can't find where the terminal starts")
+    data = data.replace(anchor, b"\n#include \"::/" + name.encode() + b"\"" + anchor)
+    open(start_os, "wb").write(data)
+
+
 def arm64_hook(tree):
     """Make the ISO run the ARM64 cross build at the end of start-up."""
-    shutil.copy(os.path.join(HERE, "stage3", "Arm64Build.TC"), tree)
-    home_sys = os.path.join(tree, "HomeSys.TC")
-    data = open(home_sys, "rb").read()
-    open(home_sys, "wb").write(data + b"\n#include \"::/Arm64Build\"\n")
+    startos_hook(tree, os.path.join(HERE, "stage3", "Arm64Build.TC"))
 
 
 def serial_files(data):
@@ -497,7 +614,7 @@ def arm64(timeout):
     """Stage 3: compile the ARM64 kernel inside x86-64 Anokos."""
     os.makedirs(ARM64_DIR, exist_ok=True)
     iso = os.path.join(BUILD, "arm64build.ISO")
-    stage2(iso, os.path.join(BUILD, "stage3_tree"), arm64_hook)
+    stage2(iso, os.path.join(BUILD, "stage3_tree"), arm64_hook, desktops=[])
     serial_log = os.path.join(BUILD, "arm64_serial.log")
     if os.path.exists(serial_log):
         os.remove(serial_log)
@@ -716,10 +833,7 @@ def run(vm, iso, wait, backend, headless, firmware="bios", medium="iso", disk_ct
 
 def selfcheck_hook(tree):
     """Make the ISO run the self-hosted build at the end of start-up."""
-    shutil.copy(os.path.join(HERE, "stage1", "SelfCheck.TC"), tree)
-    home_sys = os.path.join(tree, "HomeSys.TC")
-    data = open(home_sys, "rb").read()
-    open(home_sys, "wb").write(data + b"\n#include \"::/SelfCheck\"\n")
+    startos_hook(tree, os.path.join(HERE, "stage1", "SelfCheck.TC"))
 
 
 def selfcheck(vm, timeout, backend):
@@ -736,7 +850,7 @@ def selfcheck(vm, timeout, backend):
                                      "--arch", "arm64", "-o", arm_img,
                                      "--compile-time", hex(arm_time))] + boot_loader_jobs())
     iso = os.path.join(BUILD, "selfcheck.ISO")
-    stage2(iso, os.path.join(BUILD, "selfcheck_tree"), selfcheck_hook)
+    stage2(iso, os.path.join(BUILD, "selfcheck_tree"), selfcheck_hook, desktops=[])
     serial_log = os.path.join(BUILD, "selfcheck_serial.log")
     if os.path.exists(serial_log):
         os.remove(serial_log)
@@ -859,6 +973,13 @@ def main():
                     help=f"terryc compiles to run at once (default: the CPU count, {JOBS}); "
                     "1 compiles one project at a time")
     ap.add_argument("--headless", action="store_true")
+    ap.add_argument("--de", metavar="LIST",
+                    help="desktop environments to put in the image, from src/DesktopEnvironments: "
+                    "comma-separated names, 'all' (default) or 'none'")
+    ap.add_argument("--de-default", metavar="NAME",
+                    help="the desktop environment Desktop; starts (default: FdeFa, else the first)")
+    ap.add_argument("--no-de-autostart", action="store_true",
+                    help="boot to the terminal instead of starting the default desktop")
     ap.add_argument("--board", choices=sorted(ARM64_MACHINES), default="virt")
     ap.add_argument("--firmware", choices=["bios", "efi"], default="bios",
                     help="run: the VM's firmware")
@@ -876,6 +997,12 @@ def main():
                     "e.g. 'Dir;\\r'. Then take the screenshot")
     a = ap.parse_args()
     JOBS = max(1, a.jobs)
+    DESKTOPS["names"] = desktops_chosen(a.de)
+    if a.de_default:
+        DESKTOPS["default"] = (desktops_chosen(a.de_default) or [None])[0]
+        if DESKTOPS["default"] not in DESKTOPS["names"]:
+            raise SystemExit(f"--de-default {a.de_default}: not in the --de list")
+    DESKTOPS["autostart"] = not a.no_de_autostart
     os.makedirs(BUILD, exist_ok=True)
     uses_vm = a.cmd in ("run", "selfcheck") or (a.cmd in ("kernel", "all") and a.compiler == "vm")
     backend = pick_backend(a.vm_backend) if uses_vm else None

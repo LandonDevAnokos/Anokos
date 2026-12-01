@@ -1,6 +1,6 @@
 //The x86 kernel's drivers and devices, put together at boot by
 //$LK,"DrvrsInit",A="MN:DrvrsInit"$(). A new driver adds its registration call to
-//$LK,"DrvrsRegister",A="MN:DrvrsRegister"$(). See ::/Drivers/README.md.
+//$LK,"DrvrsRegister",A="MN:DrvrsRegister"$(). See ::/System/Drivers/README.md.
 
 Bool DrvrBootInit(CHwDev *hd)
 {//For drivers whose device the kernel's own boot code starts.
@@ -26,6 +26,7 @@ U0 DrvrsRegister()
   SdhciDrvrReg;		//Storage/Sdhci
   I2cDwDrvrReg;		//Bus/I2cDw
   I2cInDrvrReg;		//Input/I2cHid
+  BrcmDrvrReg;		//Net/BrcmFmac
 //Interrupt controllers the kernel drives itself (KInts.TC, MultiProc.TC).
   d=DrvrNew("pic-8259","8259 PICs: IRQs 0-15",DRVT_INTCTRL,&DrvrBootInit,
 	DRVRF_BOOT);

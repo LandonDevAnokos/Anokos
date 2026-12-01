@@ -182,7 +182,7 @@ BDVD_MAIN::
 //My assembler doesn't support 16-bit very well.
 	DU8	0xEA;	//JMP BOOT_RAM_BASE:0000
 	DU16	0,BOOT_RAM_BASE/16;
-//Continues here $LK,"::/Kernel/KStart16.TC",A="FL:::/Kernel/KStart16.TC,1"$
+//Continues here $LK,"::/System/Kernel/KStart16.TC",A="FL:::/System/Kernel/KStart16.TC,1"$
 BDVD_END::
 #assert BDVD_END-BDVD_START<DVD_BOOT_LOADER_SIZE
 }

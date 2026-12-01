@@ -17,7 +17,7 @@ U0 RandDemo()
   I64 i;
 
   "Seed(0) will do timer XORed random numbers."
-	"A task starts with $LK,"Seed(0)",A="FF:::/Kernel/KTask.TC,Seed("$ by dft.\n";
+	"A task starts with $LK,"Seed(0)",A="FF:::/System/Kernel/KTask.TC,Seed("$ by dft.\n";
   PressAKey;
   Seed;
   RandPts;

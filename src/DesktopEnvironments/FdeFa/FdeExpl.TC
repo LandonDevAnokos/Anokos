@@ -1,0 +1,1026 @@
+//FdeFa File Explorer.
+//
+//On the glass at the top: back and forward, the address bar (click a
+//folder in it to go there) and a search box that filters the folder.
+//Below: a command bar, the navigation pane, the details list and the
+//details pane.  Delete moves things to the Recycle Bin (~/.RecycleBin).
+
+#help_index "Desktop/FdeFa"
+
+#define FEX_MAX		1024
+#define FEX_HIST	32
+#define FEX_SEGS	12
+#define FEX_NAV		14
+
+//Controls, for hot tracking (ui_hot)
+#define FEXU_BACK	1
+#define FEXU_FWD	2
+#define FEXU_ORG	3
+#define FEXU_NEW	4
+#define FEXU_TERM	5
+#define FEXU_SEARCH	6
+#define FEXU_SEG	10	//+ segment number
+
+#define FEXM_OPEN	1
+#define FEXM_RUN	2
+#define FEXM_DEL	3
+#define FEXM_NEWDIR	4
+#define FEXM_REFRESH	5
+#define FEXM_TERM	6
+#define FEXM_EMPTY	7
+#define FEXM_CLOSE	8
+#define FEXM_EDIT	9
+
+U8 fex_drv_label[24]; //"Anokos (A:)"
+fex_drv_label[0]=0;
+
+class CFdeExpl
+{
+  CWnd	*w;
+  U8	dir[512],search[64],home[256],bin[256];
+  CDirEntry *lst;
+  CDirEntry *items[FEX_MAX];
+  U8	*hist[FEX_HIST];
+  I64	n,sel,hot,top,hist_n,hist_i,ui_hot,nav_hot,seg_n,
+	seg_x0[FEX_SEGS],seg_x1[FEX_SEGS];
+  U8	seg_path[FEX_SEGS][256];
+  Bool	search_focus,in_bin;
+};
+
+//***** Layout (client coordinates; the glass bar has y<0) *****
+
+I64 FexTbH() {return 32*fde.s;}	//Command bar
+I64 FexNavW(CFdeExpl *fx) {return MinI64(190*fde.s,fx->w->client.w/3);}
+I64 FexStatH() {return 54*fde.s;}	//Details pane
+I64 FexHeadH() {return 24*fde.s;}	//Column headers
+I64 FexRowH() {return 22*fde.s;}
+I64 FexListX(CFdeExpl *fx) {return FexNavW(fx)+1;}
+I64 FexListY() {return FexTbH()+FexHeadH();}
+I64 FexListH(CFdeExpl *fx)
+{
+  return MaxI64(0,fx->w->client.h-FexListY-FexStatH);
+}
+I64 FexRows(CFdeExpl *fx) {return MaxI64(1,FexListH(fx)/FexRowH);}
+
+U0 FexCols(CFdeExpl *fx,I64 *_name,I64 *_date,I64 *_type,I64 *_size,I64 *_end)
+{//Column x positions.
+  I64 S=fde.s,x=FexListX(fx),end=fx->w->client.w-14*S,rest;
+  rest=end-x;
+  *_name=x;
+  *_size=end-80*S;
+  *_type=*_size-130*S;
+  *_date=*_type-170*S;
+  if (*_date-x<150*S) {//Narrow window: drop the date and type columns
+    *_date=*_type=*_size;
+  }
+  *_end=end;
+  if (rest<200*S)
+    *_size=*_date=*_type=end;
+}
+
+//Glass bar (in the window's ext_top): positions in its own coordinates
+I64 FexSearchW(CFdeExpl *fx) {return MinI64(210*fde.s,fx->w->client.w/4);}
+U0 FexAddrBox(CFdeExpl *fx,I64 *_x,I64 *_y,I64 *_w,I64 *_h)
+{
+  I64 S=fde.s;
+  *_x=66*S;
+  *_h=24*S;
+  *_y=(fx->w->ext_top-*_h)/2;
+  *_w=MaxI64(40*S,fx->w->client.w-*_x-FexSearchW(fx)-18*S);
+}
+
+U0 FexSearchBox(CFdeExpl *fx,I64 *_x,I64 *_y,I64 *_w,I64 *_h)
+{
+  I64 S=fde.s;
+  *_w=FexSearchW(fx);
+  *_h=24*S;
+  *_x=fx->w->client.w-*_w-8*S;
+  *_y=(fx->w->ext_top-*_h)/2;
+}
+
+//***** Folders *****
+
+U0 FexNav(I64 i,U8 **_label,U8 **_icon,U8 **_path,Bool *_hdr)
+{//Navigation pane entry i. An empty label is a gap.
+  *_hdr=FALSE;
+  *_path=NULL;
+  *_icon=NULL;
+  switch (i) {
+    case 0:  *_label="Favorites"; *_icon="Favorites"; *_hdr=TRUE; break;
+    case 1:  *_label="Desktop"; *_icon="Folder"; *_path="~/Desktop"; break;
+    case 2:  *_label="Downloads"; *_icon="Downloads"; *_path="~/Downloads"; break;
+    case 3:  *_label=""; break;
+    case 4:  *_label="Libraries"; *_icon="Libraries"; *_hdr=TRUE; break;
+    case 5:  *_label="Documents"; *_icon="Documents"; *_path="~/Documents"; break;
+    case 6:  *_label="Music"; *_icon="Music"; *_path="~/Music"; break;
+    case 7:  *_label="Pictures"; *_icon="Pictures"; *_path="~/Pictures"; break;
+    case 8:  *_label="Videos"; *_icon="Videos"; *_path="~/Videos"; break;
+    case 9:  *_label=""; break;
+    case 10: *_label="Anokos User"; *_icon="UserFolder"; *_path="~"; *_hdr=TRUE; break;
+    case 11: *_label=""; break;
+    case 12: *_label="Computer"; *_icon="Computer"; *_path="/"; *_hdr=TRUE; break;
+    default: *_label=fex_drv_label; *_icon="Drive"; *_path="/";
+  }
+}
+
+I64 FexNavY(I64 i)
+{
+  I64 j,y=FexTbH()+6*fde.s;
+  U8 *l,*ic,*p;
+  Bool h;
+  for (j=0;j<i;j++) {
+    FexNav(j,&l,&ic,&p,&h);
+    if (*l) y+=FexRowH;
+    else y+=FexRowH/2;
+  }
+  return y;
+}
+
+I64 FexNavAt(CFdeExpl *fx,I64 x,I64 y)
+{
+  I64 i,y0;
+  U8 *l,*ic,*p;
+  Bool h;
+  if (!(0<=x<FexNavW(fx)) || y>=fx->w->client.h-FexStatH)
+    return -1;
+  for (i=0;i<FEX_NAV;i++) {
+    FexNav(i,&l,&ic,&p,&h);
+    y0=FexNavY(i);
+    if (*l && p && y0<=y<y0+FexRowH)
+      return i;
+  }
+  return -1;
+}
+
+U0 FexSegs(CFdeExpl *fx)
+{//Split the folder into address bar segments.
+  U8 *p,*q;
+  I64 n=0,k;
+  fx->seg_n=0;
+  if (!StrNICmp(fx->dir,fx->home,StrLen(fx->home)) &&
+	(!fx->dir[StrLen(fx->home)] || fx->dir[StrLen(fx->home)]=='/')) {
+    StrCpy(fx->seg_path[n++],fx->home);
+    p=fx->dir+StrLen(fx->home);
+  } else {
+    StrPrint(fx->seg_path[n++],"%c:/",fx->dir[0]);
+    p=fx->dir+2;
+  }
+  while (*p && n<FEX_SEGS) {
+    if (*p=='/') p++;
+    if (!*p) break;
+    q=StrFirstOcc(p,"/");
+    if (q) k=q-p;
+    else k=StrLen(p);
+    MemCpy(fx->seg_path[n],fx->dir,p-fx->dir+k);
+    fx->seg_path[n][p-fx->dir+k]=0;
+    n++;
+    p+=k;
+  }
+  fx->seg_n=n;
+}
+
+U8 *FexSegName(CFdeExpl *fx,I64 i,U8 *buf)
+{
+  U8 *b;
+  if (!i) {
+    if (!StrCmp(fx->seg_path[0],fx->home))
+      {StrCpy(buf,"Anokos User"); return buf;}
+    StrPrint(buf,"Anokos (%c:)",fx->seg_path[0][0]);
+    return buf;
+  }
+  b=FdeBaseName(fx->seg_path[i]);
+  if (!StrCmp(b,".RecycleBin"))
+    {StrCpy(buf,"Recycle Bin"); return buf;}
+  {StrCpy(buf,b); return buf;}
+}
+
+U8 *FexDirName(CFdeExpl *fx,U8 *buf)
+{//The folder's name as shown in the title and the search box.
+  return FexSegName(fx,fx->seg_n-1,buf);
+}
+
+Bool FexItemDir(CDirEntry *de)
+{
+  return de->attr&RS_ATTR_DIR!=0;
+}
+
+U8 *FexItemPath(CFdeExpl *fx,CDirEntry *de)
+{//Full path of an item (MAlloced).
+  if (fx->dir[StrLen(fx->dir)-1]=='/')
+    return MStrPrint("%s%s",fx->dir,de->name);
+  return MStrPrint("%s/%s",fx->dir,de->name);
+}
+
+Bool FexAfter(CDirEntry *a,CDirEntry *b)
+{//Folders first, then by name.
+  Bool da=FexItemDir(a),db=FexItemDir(b);
+  if (da!=db)
+    return db;
+  return StrICmp(a->name,b->name)>0;
+}
+
+U0 FexLoad(CFdeExpl *fx)
+{//List the folder (folders first, by name), filtered by the search text.
+  CDirEntry *de,*tmp;
+  U8 *mask,name[64];
+  I64 i,j;
+  if (fx->lst) {
+    DirTreeDel(fx->lst);
+    fx->lst=NULL;
+  }
+  fx->n=0;
+  fx->hot=-1;
+  if (fx->dir[StrLen(fx->dir)-1]=='/')
+    mask=MStrPrint("%s*",fx->dir);
+  else
+    mask=MStrPrint("%s/*",fx->dir);
+  try
+    fx->lst=FilesFind(mask);
+  catch
+    Fs->catch_except=TRUE;
+  Free(mask);
+  for (de=fx->lst;de && fx->n<FEX_MAX;de=de->next) {
+    if (de->name[0]=='.')
+      goto fl_skip;
+    FdeShowName(name,de->name);
+    if (*fx->search && !StrIMatch(fx->search,name))
+      goto fl_skip;
+    fx->items[fx->n++]=de;
+fl_skip:
+    i=0;
+  }
+  for (i=1;i<fx->n;i++) {//Insertion sort
+    tmp=fx->items[i];
+    j=i-1;
+    while (j>=0 && FexAfter(fx->items[j],tmp)) {
+      fx->items[j+1]=fx->items[j];
+      j--;
+    }
+    fx->items[j+1]=tmp;
+  }
+  fx->sel=ClampI64(fx->sel,-1,fx->n-1);
+  fx->top=ClampI64(fx->top,0,MaxI64(0,fx->n-FexRows(fx)));
+}
+
+U0 FexTitle(CFdeExpl *fx)
+{
+  U8 name[64];
+  FexDirName(fx,name);
+  WndTitleSet(fx->w,name);
+}
+
+extern U0 FexDrawAll(CFdeExpl *fx,Bool bar=TRUE);
+
+Bool FexGo(CFdeExpl *fx,U8 *dir,Bool hist=TRUE)
+{//Show folder dir. hist: remember it for Back.
+  U8 *abs,*st;
+  I64 i;
+  if (!IsDir(dir)) {
+    st=MStrPrint("Can't open this folder:\n%s",dir);
+    FdeMsgBox("File Explorer",st,"Folder");
+    Free(st);
+    return FALSE;
+  }
+  abs=DirNameAbs(dir);
+  StrCpy(fx->dir,abs);
+  Free(abs);
+  fx->in_bin=!StrCmp(fx->dir,fx->bin);
+  if (hist) {
+    for (i=fx->hist_i+1;i<fx->hist_n;i++) {
+      Free(fx->hist[i]);
+      fx->hist[i]=NULL;
+    }
+    fx->hist_n=fx->hist_i+1;
+    if (fx->hist_n>=FEX_HIST) {
+      Free(fx->hist[0]);
+      MemCpy(fx->hist,fx->hist+1,(FEX_HIST-1)*sizeof(U8 *));
+      fx->hist_n--;
+    }
+    fx->hist[fx->hist_n]=StrNew(fx->dir);
+    fx->hist_i=fx->hist_n++;
+  }
+  fx->search[0]=0;
+  fx->search_focus=FALSE;
+  fx->sel=-1;
+  fx->top=0;
+  FexSegs(fx);
+  FexLoad(fx);
+  FexTitle(fx);
+  FexDrawAll(fx);
+  return TRUE;
+}
+
+U0 FexBack(CFdeExpl *fx,I64 dir)
+{//dir -1 back, +1 forward.
+  I64 i=fx->hist_i+dir;
+  if (0<=i<fx->hist_n) {
+    fx->hist_i=i;
+    FexGo(fx,fx->hist[i],FALSE);
+  }
+}
+
+U0 FexUp(CFdeExpl *fx)
+{//To the parent folder.
+  U8 *p;
+  if (fx->seg_n>1)
+    FexGo(fx,fx->seg_path[fx->seg_n-2]);
+  else if (!StrCmp(fx->dir,fx->home)) {
+    p=MStrPrint("%c:/",fx->dir[0]);
+    FexGo(fx,p);
+    Free(p);
+  }
+}
+
+//***** Drawing *****
+
+U0 FexArrow(CGfxSurf *s,I64 x,I64 y,I64 sz,U32 c,Bool down=FALSE,
+	Bool glass=FALSE)
+{//A small solid triangle pointing right (or down).
+  I64 i,m=GFXM_SET;
+  if (glass) m=GFXM_OVER;
+  for (i=0;i<sz;i++)
+    if (down)
+      GfxFillA(s,x+i,y+i,2*sz-1-2*i,1,c|0xFF000000,m);
+    else
+      GfxFillA(s,x+i,y+i,1,2*sz-1-2*i,c|0xFF000000,m);
+}
+
+U0 FexExt(CWnd *w)
+{//The glass bar: back, forward, the address bar and search (ext_draw).
+  CFdeExpl *fx=w->data;
+  CGfxSurf v;
+  I64 S=fde.s,x,y,ww,hh,i,tx,lim;
+  U8 name[64],art[16];
+  CGfxSurf *img;
+  if (!fx || !w->ext_top) return;
+  GfxSurfView(&v,w->surf,w->cl_x,wnd.title_h,w->client.w,w->ext_top);
+//Back and forward
+  for (i=0;i<2;i++) {
+    if (i) StrCpy(art,"NavFwd");
+    else StrCpy(art,"NavBack");
+    if (!i && fx->hist_i<=0 || i && fx->hist_i>=fx->hist_n-1)
+      CatPrint(art,"%dX",S);
+    else if (fx->ui_hot==FEXU_BACK+i)
+      CatPrint(art,"%dH",S);
+    else
+      CatPrint(art,"%dN",S);
+    img=FdeArt(art);
+    if (img)
+      GfxBlitOver(&v,6*S+i*30*S,(w->ext_top-img->h)/2,img);
+  }
+//Address bar
+  FexAddrBox(fx,&x,&y,&ww,&hh);
+  GfxRRect(&v,x,y,ww,hh,2*S,0xE8FFFFFF,0xF4FFFFFF,GFXM_SET);
+  GfxRRectLine(&v,x,y,ww,hh,2*S,0xD0435C7C);
+  img=FdeIcon(FdeFileIcon(FdeBaseName(fx->dir),TRUE),16);
+  if (fx->seg_n==1 && !StrCmp(fx->dir,fx->home))
+    img=FdeIcon("UserFolder",16);
+  if (img) GfxBlitOver(&v,x+4*S,y+(hh-img->h)/2,img);
+  tx=x+24*S;
+  lim=x+ww-6*S;
+  for (i=0;i<fx->seg_n;i++) {
+    FexArrow(&v,tx+2*S,y+hh/2-3*S,4*S,0x405060,FALSE,TRUE);
+    tx+=12*S;
+    FexSegName(fx,i,name);
+    fx->seg_x0[i]=tx-2*S;
+    if (fx->ui_hot==FEXU_SEG+i)
+      GfxRRect(&v,tx-3*S,y+2*S,MinI64(GfxFontW(fde.f_ui,name)+6*S,lim-tx+3*S),
+	    hh-4*S,2*S,0xFFE5F3FB,0xFFCDE6F7,GFXM_OVER);
+    tx+=FdeText(&v,tx,y+(hh-fde.f_ui->line_h)/2,name,0x000000,fde.f_ui,
+	  MaxI64(0,lim-tx),TRUE)+4*S;
+    fx->seg_x1[i]=tx;
+    if (tx>=lim) break;
+  }
+//Search
+  FexSearchBox(fx,&x,&y,&ww,&hh);
+  GfxRRect(&v,x,y,ww,hh,2*S,0xE8FFFFFF,0xF4FFFFFF,GFXM_SET);
+  if (fx->search_focus)
+    GfxRRectLine(&v,x,y,ww,hh,2*S,0xFF3D7BAD);
+  else
+    GfxRRectLine(&v,x,y,ww,hh,2*S,0xD0435C7C);
+  img=FdeIcon("Search",16);
+  if (img) GfxBlitOver(&v,x+ww-img->w-5*S,y+(hh-img->h)/2,img);
+  if (*fx->search || fx->search_focus) {
+    tx=FdeText(&v,x+6*S,y+(hh-fde.f_ui->line_h)/2,fx->search,0x000000,
+	  fde.f_ui,ww-30*S,TRUE);
+    if (fx->search_focus)
+      GfxFillA(&v,x+6*S+tx+S,y+4*S,MaxI64(1,S),hh-8*S,0xFF000000,GFXM_SET);
+  } else {
+    FexDirName(fx,name);
+    StrPrint(art,"Search ");
+    FdeText(&v,x+6*S,y+(hh-fde.f_ui->line_h)/2,art,0x707070,fde.f_ui,
+	  ww,TRUE);
+    FdeText(&v,x+6*S+GfxFontW(fde.f_ui,art),y+(hh-fde.f_ui->line_h)/2,name,
+	  0x707070,fde.f_ui,ww-30*S-GfxFontW(fde.f_ui,art),TRUE);
+  }
+}
+
+U0 FexBarRefresh(CFdeExpl *fx)
+{//Redraw the frame and the glass bar.
+  WndDecor(fx->w);
+  WndDirtyOuter(fx->w,0,0,fx->w->w,fx->w->cl_y);
+}
+
+I64 FexTbItem(CFdeExpl *fx,I64 i,I64 *_x,I64 *_w,U8 **_label)
+{//Command bar item i: 0 Organize, 1 New folder (or Empty), 2 Terminal.
+  I64 S=fde.s,x=6*S,k;
+  U8 *l;
+  for (k=0;k<=i;k++) {
+    switch (k) {
+      case 0: l="Organize"; break;
+      case 1:
+	if (fx->in_bin) l="Empty Recycle Bin";
+	else l="New folder";
+	break;
+      default: l="Open in Terminal";
+    }
+    *_x=x;
+    *_w=GfxFontW(fde.f_ui,l)+20*S;
+    if (!k) *_w+=12*S;
+    x+=*_w+4*S;
+  }
+  *_label=l;
+  return FEXU_ORG+i;
+}
+
+U0 FexDrawList(CFdeExpl *fx)
+{
+  CGfxSurf *s=&fx->w->client;
+  I64 S=fde.s,cn,cd,ct,cz,ce,y,i,rh=FexRowH,ly=FexListY,lh=FexListH(fx),
+	lx=FexListX(fx),ty,rows=FexRows(fx),th,tt;
+  CDirEntry *de;
+  U8 name[64],buf[64];
+  CGfxSurf *ic;
+  CGfxFont *f=fde.f_ui;
+  FexCols(fx,&cn,&cd,&ct,&cz,&ce);
+//Column headers
+  GfxFill(s,lx,FexTbH,s->w-lx,FexHeadH,0xFFFFFFFF);
+  GfxFill(s,lx,ly-1,s->w-lx,1,0xFFE5E5E5);
+  ty=FexTbH+(FexHeadH-f->line_h)/2;
+  FdeText(s,cn+24*S,ty,"Name",0x4C607A,f,cd-cn-30*S);
+  if (cd<cz) {
+    FdeText(s,cd+6*S,ty,"Date modified",0x4C607A,f,ct-cd-8*S);
+    FdeText(s,ct+6*S,ty,"Type",0x4C607A,f,cz-ct-8*S);
+    GfxFill(s,cd,FexTbH+4*S,1,FexHeadH-8*S,0xFFE5E5E5);
+    GfxFill(s,ct,FexTbH+4*S,1,FexHeadH-8*S,0xFFE5E5E5);
+  }
+  if (cz<ce) {
+    FdeText(s,cz+6*S,ty,"Size",0x4C607A,f,ce-cz-8*S);
+    GfxFill(s,cz,FexTbH+4*S,1,FexHeadH-8*S,0xFFE5E5E5);
+  }
+//Rows
+  GfxFill(s,lx,ly,s->w-lx,lh,0xFFFFFFFF);
+  GfxClipSet(s,lx,ly,s->w-lx,lh);
+  for (i=fx->top;i<fx->n && i<fx->top+rows+1;i++) {
+    de=fx->items[i];
+    y=ly+(i-fx->top)*rh;
+    if (i==fx->sel) {
+      GfxRRect(s,lx+2*S,y,ce-lx-2*S,rh-S,2*S,0xFFDCEBFC,0xFFC1DCFC);
+      GfxRRectLine(s,lx+2*S,y,ce-lx-2*S,rh-S,2*S,0xFF7DA2CE);
+    } else if (i==fx->hot) {
+      GfxRRect(s,lx+2*S,y,ce-lx-2*S,rh-S,2*S,0xFFF2F8FF,0xFFE5F1FD);
+      GfxRRectLine(s,lx+2*S,y,ce-lx-2*S,rh-S,2*S,0xFFB8D6FB);
+    }
+    ic=FdeIcon(FdeFileIcon(de->name,FexItemDir(de)),16);
+    if (ic) GfxBlitAlpha(s,cn+5*S,y+(rh-ic->h)/2,ic);
+    FdeShowName(name,de->name);
+    tt=y+(rh-f->line_h)/2;
+    FdeText(s,cn+26*S,tt,name,0x000000,f,cd-cn-32*S);
+    if (cd<cz) {
+      FdeText(s,cd+6*S,tt,FdeDateStr(de->datetime,buf),FDE_TEXT_DIM,f,
+	    ct-cd-8*S);
+      FdeText(s,ct+6*S,tt,FdeFileType(de->name,FexItemDir(de),buf),
+	    FDE_TEXT_DIM,f,cz-ct-8*S);
+    }
+    if (cz<ce && !FexItemDir(de)) {
+      StrPrint(buf,"%,d KB",(de->size+1023)/1024);
+      th=GfxFontW(f,buf);
+      FdeText(s,ce-th-8*S,tt,buf,FDE_TEXT_DIM,f);
+    }
+  }
+  if (!fx->n) {
+    if (*fx->search) StrCpy(buf,"No items match your search.");
+    else StrCpy(buf,"This folder is empty.");
+    GfxFontTextC(s,lx,ly+20*S,ce-lx,buf,0x6D6D6D,f);
+  }
+  GfxClipAll(s);
+//Scroll bar
+  GfxFill(s,ce,ly,s->w-ce,lh,0xFFF0F0F0);
+  if (fx->n>rows && lh>0) {
+    th=MaxI64(20*S,lh*rows/fx->n);
+    tt=ly+(lh-th)*fx->top/MaxI64(1,fx->n-rows);
+    GfxRRect(s,ce+3*S,tt,s->w-ce-6*S,th,3*S,0xFFD6D6D6,0xFFC2C2C2);
+  }
+}
+
+U0 FexDrawRest(CFdeExpl *fx)
+{//Command bar, navigation pane and details pane.
+  CGfxSurf *s=&fx->w->client;
+  I64 S=fde.s,i,x,w,y,nw=FexNavW(fx),sh=FexStatH,sy=s->h-sh,rh=FexRowH;
+  U8 *l,*ic,*p,buf[96],name[64],*cur;
+  Bool hdr;
+  CGfxSurf *img;
+  CDirEntry *de;
+  CGfxFont *f=fde.f_ui;
+//Command bar
+  GfxGradVA(s,0,0,s->w,FexTbH,0xFFF5FAFE,0xFFDCE7F4);
+  GfxFill(s,0,FexTbH-1,s->w,1,0xFFA0AFC3);
+  for (i=0;i<3;i++) {
+    FexTbItem(fx,i,&x,&w,&l);
+    if (fx->ui_hot==FEXU_ORG+i) {
+      GfxRRect(s,x,3*S,w,FexTbH-7*S,3*S,0xFFFDFEFF,0xFFE6F0FA);
+      GfxRRectLine(s,x,3*S,w,FexTbH-7*S,3*S,0xFF7DA2CE);
+    }
+    FdeText(s,x+10*S,(FexTbH-f->line_h)/2-S,l,0x1E395B,f);
+    if (!i)
+      FexArrow(s,x+w-14*S,FexTbH/2-2*S,3*S,0x1E395B,TRUE);
+  }
+//Navigation pane
+  GfxGradVA(s,0,FexTbH,nw,sy-FexTbH,0xFFFFFFFF,0xFFF1F5FB);
+  GfxFill(s,nw,FexTbH,1,sy-FexTbH,0xFFD5DFE5);
+  cur=fx->dir;
+  for (i=0;i<FEX_NAV;i++) {
+    FexNav(i,&l,&ic,&p,&hdr);
+    if (!*l) goto nd_next;
+    y=FexNavY(i);
+    if (y+rh>sy) break;
+    x=6*S;
+    if (!hdr) x+=16*S;
+    if (p) {
+      p=DirNameAbs(p);
+      if (i==fx->nav_hot || !StrCmp(p,cur) && i!=12) {
+	if (!StrCmp(p,cur) && i!=12) {
+	  GfxRRect(s,2*S,y,nw-5*S,rh-S,2*S,0xFFDCEBFC,0xFFC1DCFC);
+	  GfxRRectLine(s,2*S,y,nw-5*S,rh-S,2*S,0xFF7DA2CE);
+	} else {
+	  GfxRRect(s,2*S,y,nw-5*S,rh-S,2*S,0xFFF2F8FF,0xFFE5F1FD);
+	  GfxRRectLine(s,2*S,y,nw-5*S,rh-S,2*S,0xFFB8D6FB);
+	}
+      }
+      Free(p);
+    }
+    img=FdeIcon(ic,16);
+    if (img) GfxBlitAlpha(s,x,y+(rh-img->h)/2,img);
+    if (hdr)
+      FdeText(s,x+22*S,y+(rh-f->line_h)/2,l,0x1E3287,f,nw-x-26*S);
+    else
+      FdeText(s,x+22*S,y+(rh-f->line_h)/2,l,0x000000,f,nw-x-26*S);
+nd_next:
+    hdr=FALSE;
+  }
+//Details pane
+  GfxGradVA(s,0,sy,s->w,sh,0xFFF6F9FC,0xFFE4EDF7);
+  GfxFill(s,0,sy,s->w,1,0xFFC6D3E1);
+  if (0<=fx->sel<fx->n) {
+    de=fx->items[fx->sel];
+    img=FdeIcon(FdeFileIcon(de->name,FexItemDir(de)),48);
+    FdeShowName(name,de->name);
+    FdeFileType(de->name,FexItemDir(de),buf);
+  } else {
+    img=FdeIcon(FdeFileIcon(FdeBaseName(fx->dir),TRUE),48);
+    if (fx->n==1)
+      StrCpy(name,"1 item");
+    else
+      StrPrint(name,"%d items",fx->n);
+    *buf=0;
+  }
+  if (img) GfxBlitAlpha(s,14*S,sy+(sh-img->h)/2,img);
+  if (*buf) {
+    FdeText(s,74*S,sy+sh/2-fde.f_bold->line_h,name,0x000000,fde.f_bold,
+	  s->w-84*S);
+    FdeText(s,74*S,sy+sh/2+S,buf,0x5A6779,f,s->w-84*S);
+  } else
+    FdeText(s,74*S,sy+(sh-f->line_h)/2,name,0x000000,f);
+}
+
+U0 FexDrawAll(CFdeExpl *fx,Bool bar=TRUE)
+{//Redraw the window; bar: the glass bar too.
+  FexDrawRest(fx);
+  FexDrawList(fx);
+  WndUpdate(fx->w);
+  if (bar)
+    FexBarRefresh(fx);
+}
+
+U0 FexShowSel(CFdeExpl *fx)
+{//Scroll so the selected row is visible.
+  I64 rows=FexRows(fx);
+  if (fx->sel<0) return;
+  if (fx->sel<fx->top) fx->top=fx->sel;
+  if (fx->sel>=fx->top+rows) fx->top=fx->sel-rows+1;
+}
+
+//***** Actions *****
+
+U0 FexOpenItem(CFdeExpl *fx,I64 i,Bool run=FALSE)
+{
+  CDirEntry *de;
+  U8 *path;
+  if (!(0<=i<fx->n)) return;
+  de=fx->items[i];
+  path=FexItemPath(fx,de);
+  if (FexItemDir(de))
+    FexGo(fx,path);
+  else
+    FdeOpen(path,FALSE,run);
+  Free(path);
+}
+
+U0 FexNewDir(CFdeExpl *fx)
+{
+  U8 *path;
+  I64 i;
+  for (i=1;i<100;i++) {
+    if (i==1)
+      path=MStrPrint("%s/New folder",fx->dir);
+    else
+      path=MStrPrint("%s/New folder (%d)",fx->dir,i);
+    if (!FileFind(path)) {
+      try
+	DirMk(path);
+      catch
+	Fs->catch_except=TRUE;
+      Free(path);
+      break;
+    }
+    Free(path);
+  }
+  FexLoad(fx);
+  FexDrawAll(fx);
+}
+
+U0 FexDelete(CFdeExpl *fx)
+{//Move the selected item to the Recycle Bin, or delete it from there.
+  CDirEntry *de;
+  U8 *src,*dst,*st;
+  I64 i;
+  Bool is_dir;
+  if (!(0<=fx->sel<fx->n)) return;
+  de=fx->items[fx->sel];
+  is_dir=FexItemDir(de);
+  src=FexItemPath(fx,de);
+  try {
+    if (fx->in_bin) {
+      st=MStrPrint("Delete %s for good?",de->name);
+      i=FdeMsgBox("Delete",st,"RecycleBin","Delete","Cancel",TRUE);
+      Free(st);
+      if (i==1) {
+	if (is_dir) DelTree(src);
+	else Del(src);
+      }
+    } else {
+      if (!IsDir(fx->bin))
+	DirMk(fx->bin);
+      dst=MStrPrint("%s/%s",fx->bin,de->name);
+      for (i=2;FileFind(dst) && i<100;i++) {
+	Free(dst);
+	dst=MStrPrint("%s/%d%s",fx->bin,i,de->name);
+      }
+      if (is_dir) {
+	CopyTree(src,dst);
+	DelTree(src);
+      } else
+	Move(src,dst);
+      Free(dst);
+    }
+  } catch {
+    Fs->catch_except=TRUE;
+    FdeMsgBox("Delete","It couldn't be deleted.\nThe drive may be read-only.",
+	  "RecycleBin");
+  }
+  Free(src);
+  FexLoad(fx);
+  FexDrawAll(fx);
+}
+
+U0 FexEmptyBin(CFdeExpl *fx)
+{
+  if (!IsDir(fx->bin) || FdeMsgBox("Empty Recycle Bin",
+	"Delete everything in the Recycle Bin for good?","RecycleBin",
+	"Delete","Cancel",TRUE)!=1)
+    return;
+  try {
+    DelTree(fx->bin);
+    DirMk(fx->bin);
+  } catch
+    Fs->catch_except=TRUE;
+  FexLoad(fx);
+  FexDrawAll(fx);
+}
+
+Bool FexMenuDo(CFdeExpl *fx,I64 id)
+{//Do a menu command. FALSE: close the window.
+  U8 *p;
+  switch (id) {
+    case FEXM_OPEN:	FexOpenItem(fx,fx->sel);	break;
+    case FEXM_RUN:	FexOpenItem(fx,fx->sel,TRUE);	break;
+    case FEXM_EDIT:
+      if (0<=fx->sel<fx->n) {
+	p=FexItemPath(fx,fx->items[fx->sel]);
+	FdeNoteNew(p);
+	Free(p);
+      }
+      break;
+    case FEXM_DEL:	FexDelete(fx);			break;
+    case FEXM_NEWDIR:	FexNewDir(fx);			break;
+    case FEXM_EMPTY:	FexEmptyBin(fx);		break;
+    case FEXM_TERM:	FdeTermNew(NULL,"Terminal",fx->dir); break;
+    case FEXM_REFRESH:
+      FexLoad(fx);
+      FexDrawAll(fx);
+      break;
+    case FEXM_CLOSE:	return FALSE;
+  }
+  return TRUE;
+}
+
+Bool FexContext(CFdeExpl *fx,I64 x,I64 y,Bool on_item)
+{//Right-click menu at client x,y.
+  CFdeMenu m;
+  U8 ext[16];
+  CDirEntry *de;
+  FdeMenuInit(&m);
+  if (on_item && 0<=fx->sel<fx->n) {
+    de=fx->items[fx->sel];
+    FdeMenuAdd(&m,"Open",FEXM_OPEN,NULL,TRUE);
+    FdeExt(de->name,ext);
+    if (!FexItemDir(de) && (!StrCmp(ext,"TC") || !StrCmp(ext,"HC")))
+      FdeMenuAdd(&m,"Run in Terminal",FEXM_RUN,FdeIcon("Terminal",16));
+    if (!FexItemDir(de) && FdeFileApp(de->name)!=FDA_NOTEPAD)
+      FdeMenuAdd(&m,"Open in Notepad",FEXM_EDIT,FdeIcon("Notepad",16));
+    FdeMenuAdd(&m,"-",0);
+    FdeMenuAdd(&m,"Delete",FEXM_DEL);
+  } else {
+    FdeMenuAdd(&m,"Refresh",FEXM_REFRESH);
+    FdeMenuAdd(&m,"-",0);
+    if (fx->in_bin)
+      FdeMenuAdd(&m,"Empty Recycle Bin",FEXM_EMPTY,FdeIcon("RecycleBin",16));
+    else
+      FdeMenuAdd(&m,"New folder",FEXM_NEWDIR,FdeIcon("Folder",16));
+    FdeMenuAdd(&m,"Open in Terminal",FEXM_TERM,FdeIcon("Terminal",16));
+  }
+  return FexMenuDo(fx,FdeMenuRun(&m,fx->w->x+fx->w->cl_x+x,
+	fx->w->y+fx->w->cl_y+y));
+}
+
+Bool FexOrganize(CFdeExpl *fx)
+{
+  CFdeMenu m;
+  I64 x,w;
+  U8 *l;
+  FdeMenuInit(&m);
+  FdeMenuAdd(&m,"Open",FEXM_OPEN);
+  FdeMenuAdd(&m,"New folder",FEXM_NEWDIR,FdeIcon("Folder",16));
+  FdeMenuAdd(&m,"Delete",FEXM_DEL);
+  FdeMenuAdd(&m,"-",0);
+  FdeMenuAdd(&m,"Refresh",FEXM_REFRESH);
+  FdeMenuAdd(&m,"Open in Terminal",FEXM_TERM,FdeIcon("Terminal",16));
+  FdeMenuAdd(&m,"-",0);
+  FdeMenuAdd(&m,"Close",FEXM_CLOSE);
+  FexTbItem(fx,0,&x,&w,&l);
+  return FexMenuDo(fx,FdeMenuRun(&m,fx->w->x+fx->w->cl_x+x,
+	fx->w->y+fx->w->cl_y+FexTbH-2*fde.s));
+}
+
+//***** Events *****
+
+I64 FexUiAt(CFdeExpl *fx,I64 x,I64 y)
+{//The control at client x,y (y<0 is the glass bar), FEXU_*, or 0.
+  I64 S=fde.s,i,bx,by,bw,bh,ey=y+fx->w->ext_top;
+  U8 *l;
+  if (y<0) {
+    for (i=0;i<2;i++)
+      if (6*S+i*30*S<=x<6*S+i*30*S+26*S && (fx->w->ext_top-26*S)/2<=ey<
+	    (fx->w->ext_top+26*S)/2)
+	return FEXU_BACK+i;
+    FexSearchBox(fx,&bx,&by,&bw,&bh);
+    if (bx<=x<bx+bw && by<=ey<by+bh)
+      return FEXU_SEARCH;
+    FexAddrBox(fx,&bx,&by,&bw,&bh);
+    if (by<=ey<by+bh)
+      for (i=0;i<fx->seg_n;i++)
+	if (fx->seg_x0[i]<=x<fx->seg_x1[i])
+	  return FEXU_SEG+i;
+    return 0;
+  }
+  if (y<FexTbH)
+    for (i=0;i<3;i++) {
+      FexTbItem(fx,i,&bx,&bw,&l);
+      if (bx<=x<bx+bw)
+	return FEXU_ORG+i;
+    }
+  return 0;
+}
+
+Bool FexUiInBar(I64 ui)
+{//Is control ui on the glass bar?
+  return ui==FEXU_BACK || ui==FEXU_FWD || ui==FEXU_SEARCH || ui>=FEXU_SEG;
+}
+
+I64 FexRowAt(CFdeExpl *fx,I64 x,I64 y)
+{
+  I64 i;
+  if (x<FexListX(fx) || y<FexListY || y>=FexListY+FexListH(fx))
+    return -1;
+  i=fx->top+(y-FexListY)/FexRowH;
+  if (i<fx->n)
+    return i;
+  return -1;
+}
+
+Bool FexKey(CFdeExpl *fx,CWndEvt *e)
+{//FALSE: close the window.
+  I64 k=e->sc&0xFF,n;
+  if (fx->search_focus) {
+    n=StrLen(fx->search);
+    if (e->ch==CH_ESC) {
+      fx->search[0]=0;
+      fx->search_focus=FALSE;
+    } else if (e->ch=='\n')
+      fx->search_focus=FALSE;
+    else if (e->ch==CH_BACKSPACE) {
+      if (n) fx->search[n-1]=0;
+    } else if (32<=e->ch<127 && n<62) {
+      fx->search[n]=e->ch;
+      fx->search[n+1]=0;
+    } else
+      return TRUE;
+    fx->sel=-1;
+    fx->top=0;
+    FexLoad(fx);
+    FexDrawAll(fx);
+    return TRUE;
+  }
+  if (e->sc&SCF_ALT) {
+    if (k==SC_CURSOR_LEFT) FexBack(fx,-1);
+    if (k==SC_CURSOR_RIGHT) FexBack(fx,1);
+    if (k==SC_CURSOR_UP) FexUp(fx);
+    return TRUE;
+  }
+  switch (k) {
+    case SC_CURSOR_UP:	 fx->sel=MaxI64(0,fx->sel-1);		break;
+    case SC_CURSOR_DOWN: fx->sel=MinI64(fx->n-1,fx->sel+1);	break;
+    case SC_PAGE_UP:	 fx->sel=MaxI64(0,fx->sel-FexRows(fx));	break;
+    case SC_PAGE_DOWN:	 fx->sel=MinI64(fx->n-1,fx->sel+FexRows(fx)); break;
+    case SC_HOME:	 fx->sel=0;				break;
+    case SC_END:	 fx->sel=fx->n-1;			break;
+    case SC_DELETE:	 FexDelete(fx);				return TRUE;
+    case SC_F5:
+      FexLoad(fx);
+      break;
+    default:
+      if (e->ch=='\n')
+	FexOpenItem(fx,fx->sel);
+      else if (e->ch==CH_BACKSPACE)
+	FexUp(fx);
+      else if (e->ch==CH_ESC)
+	return FALSE;
+      return TRUE;
+  }
+  FexShowSel(fx);
+  FexDrawAll(fx);
+  return TRUE;
+}
+
+U0 FexWndDel(CWnd *w)
+{
+  w->ext_draw=NULL;
+  w->data=NULL;
+}
+
+U0 FdeExplTask(U8 *dir)
+{
+  CFdeExpl *fx=CAlloc(sizeof(CFdeExpl));
+  CWndEvt e;
+  I64 S=fde.s,i,ui,h,old_ui;
+  U8 *p,*l,*ic,*np;
+  Bool hdr;
+  p=DirNameAbs("/");
+  StrPrint(fex_drv_label,"Anokos (%c:)",*p);
+  Free(p);
+  p=DirNameAbs("~");
+  StrCpy(fx->home,p);
+  Free(p);
+  p=DirNameAbs(FDE_BIN_DIR);
+  StrCpy(fx->bin,p);
+  Free(p);
+  fx->sel=-1;
+  fx->hot=-1;
+  fx->nav_hot=-1;
+  fx->hist_i=-1;
+  h=MinI64(560*S,fde.bar_y-wnd.title_h-60*S);
+  fx->w=WndNew("File Explorer",WND_AUTO,WND_AUTO,MinI64(980*S,gfx.w-60*S),
+	h-40*S,WND_DFT_FLAGS|WNDF_GLASS|WNDF_RESIZE|WNDF_CLOSE_MSG,0xFFFFFF,
+	40*S,FdeIcon("Explorer",16));
+  if (!fx->w)
+    goto ex_done;
+  fx->w->min_w=420*S;
+  fx->w->min_h=260*S;
+  fx->w->data=fx;
+  fx->w->on_destroy=&FexWndDel;
+  fx->w->ext_draw=&FexExt;
+  if (!FexGo(fx,dir))
+    FexGo(fx,"~");
+  Free(dir);
+  dir=NULL;
+  while (TRUE) {
+    WndEvtGet(&e);
+    switch (e.code) {
+      case WND_MSG_CLOSE:
+	goto ex_close;
+      case WND_MSG_SIZE:
+	WndResize(fx->w,e.x,e.y);
+	fx->top=ClampI64(fx->top,0,MaxI64(0,fx->n-FexRows(fx)));
+	FexDrawAll(fx);
+	break;
+      case MSG_KEY_DOWN:
+	if (!FexKey(fx,&e))
+	  goto ex_close;
+	break;
+      case WND_MSG_WHEEL:
+	fx->top=ClampI64(fx->top+e.x*3,0,MaxI64(0,fx->n-FexRows(fx)));
+	FexDrawList(fx);
+	WndUpdate(fx->w);
+	break;
+      case MSG_MS_MOVE:
+	ui=FexUiAt(fx,e.x,e.y);
+	i=FexRowAt(fx,e.x,e.y);
+	h=FexNavAt(fx,e.x,e.y);
+	if (ui!=fx->ui_hot || i!=fx->hot || h!=fx->nav_hot) {
+	  old_ui=fx->ui_hot;
+	  fx->ui_hot=ui;
+	  fx->hot=i;
+	  fx->nav_hot=h;
+	  FexDrawAll(fx,ui!=old_ui && (FexUiInBar(ui) || FexUiInBar(old_ui)));
+	}
+	break;
+      case MSG_MS_L_DOWN:
+      case MSG_MS_L_D_DOWN:
+      case MSG_MS_R_DOWN:
+	ui=FexUiAt(fx,e.x,e.y);
+	if (ui!=FEXU_SEARCH && fx->search_focus) {
+	  fx->search_focus=FALSE;
+	  FexBarRefresh(fx);
+	}
+	if (e.code==MSG_MS_R_DOWN) {
+	  i=FexRowAt(fx,e.x,e.y);
+	  if (i>=0) fx->sel=i;
+	  FexDrawAll(fx);
+	  if (!FexContext(fx,e.x,e.y,i>=0))
+	    goto ex_close;
+	  break;
+	}
+	if (ui) {
+	  switch (ui) {
+	    case FEXU_BACK:	FexBack(fx,-1);	break;
+	    case FEXU_FWD:	FexBack(fx,1);	break;
+	    case FEXU_ORG:
+	      if (!FexOrganize(fx))
+		goto ex_close;
+	      break;
+	    case FEXU_NEW:
+	      if (fx->in_bin) FexEmptyBin(fx);
+	      else FexNewDir(fx);
+	      break;
+	    case FEXU_TERM:
+	      FdeTermNew(NULL,"Terminal",fx->dir);
+	      break;
+	    case FEXU_SEARCH:
+	      fx->search_focus=TRUE;
+	      FexBarRefresh(fx);
+	      break;
+	    default:
+	      if (FEXU_SEG<=ui<FEXU_SEG+fx->seg_n)
+		FexGo(fx,fx->seg_path[ui-FEXU_SEG]);
+	  }
+	  break;
+	}
+	h=FexNavAt(fx,e.x,e.y);
+	if (h>=0) {
+	  FexNav(h,&l,&ic,&np,&hdr);
+	  if (np) FexGo(fx,np);
+	  break;
+	}
+	i=FexRowAt(fx,e.x,e.y);
+	fx->sel=i;
+	FexDrawAll(fx);
+	if (i>=0 && e.code==MSG_MS_L_D_DOWN)
+	  FexOpenItem(fx,i);
+	break;
+    }
+  }
+ex_close:
+  WndDel(fx->w);
+ex_done:
+  for (i=0;i<FEX_HIST;i++)
+    Free(fx->hist[i]);
+  if (fx->lst)
+    DirTreeDel(fx->lst);
+  Free(dir);
+  Free(fx);
+}
+
+public CTask *FdeExplNew(U8 *dir)
+{//Open a File Explorer window on folder dir.
+  return Spawn(&FdeExplTask,StrNew(dir,anokos_task),"File Explorer");
+}

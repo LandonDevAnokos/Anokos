@@ -1,7 +1,7 @@
 //Drivers: classes and constants, for the kernel and for JIT code.
-//Included after KernelB.TH by $LK,"Kernel.PRJ",A="FI:::/Kernel/Kernel.PRJ"$, $LK,"KernelArm64.PRJ",A="FI:::/Kernel/KernelArm64.PRJ"$ and $LK,"StartOS",A="FI:::/StartOS.TC"$.
-//The function declarations for JIT code are in $LK,"DrvC.TH",A="FI:::/Drivers/DrvC.TH"$.
-//How it fits together: ::/Drivers/README.md (src/Drivers/README.md).
+//Included after KernelB.TH by $LK,"Kernel.PRJ",A="FI:::/System/Kernel/Kernel.PRJ"$, $LK,"KernelArm64.PRJ",A="FI:::/System/Kernel/KernelArm64.PRJ"$ and $LK,"StartOS",A="FI:::/System/StartOS.TC"$.
+//The function declarations for JIT code are in $LK,"DrvC.TH",A="FI:::/System/Drivers/DrvC.TH"$.
+//How it fits together: ::/System/Drivers/README.md (src/Drivers/README.md).
 
 #help_index "Drivers"
 extern class CHwDev;
@@ -77,7 +77,7 @@ public class CHwDev
   CPCIDev *pci;		//$LK,"HWB_PCI",A="MN:HWB_PCI"$
   CDrvr	*drvr;		//The driver serving it
   U8	*drvr_data,	//The driver's own data
-	*acpi;		//Its CAcpiDev in the ACPI namespace (::/Drivers/Firmware/Aml.TC), or NULL
+	*acpi;		//Its CAcpiDev in the ACPI namespace (::/System/Drivers/Firmware/Aml.TC), or NULL
 };
 
 public class CDrvrGlbls
@@ -103,7 +103,7 @@ class CMachNeed
 };
 
 public class CMachine
-{//A machine profile. See ::/Drivers/Machines.
+{//A machine profile. See ::/System/Drivers/Machines.
   CMachine *next,*last;
   U8	*name,
 	*sys_vendor,	//SMBIOS system manufacturer, NULL=any
@@ -235,5 +235,60 @@ public class CHwInfo
   Bool	i8042,detected,pad[6];
 };
 
+
+#help_index "Networking"
+//Networking, see $LK,"Net",A="FI:::/System/Drivers/Net/Net.TC"$.
+#define NET_IFS_MAX	4
+#define NET_ARP_MAX	16
+#define NET_UDP_MAX	8
+#define NET_MTU		1500
+#define NET_FRAME_MAX	1514
+
+#define ETH_TYPE_IP	0x0800
+#define ETH_TYPE_ARP	0x0806
+#define IP_PROTO_ICMP	1
+#define IP_PROTO_UDP	17
+
+#define NET_IP_DFT	0xC0A84D02	//192.168.77.2
+#define NET_MASK_DFT	0xFFFFFF00
+
+public class CNetIf
+{//A network interface. $LK,"NetRep",A="MN:NetRep"$ lists them.
+  U8	name[16],
+	mac[6],pad[2];
+  U32	ip,mask,gw,dns;
+  U8	*drv;		//The driver's data
+  I64	(*send)(CNetIf *nif,U8 *frame,I64 len); //Returns bytes sent or <0
+  I64	rx_pkts,tx_pkts,rx_bytes,tx_bytes,rx_errs,tx_errs,rx_drops,
+	ip_id,lock;
+  U8	*tx;		//Frame buffer for sending
+  Bool	up,pad3[7];
+};
+
+#help_index "Networking/Wi-Fi"
+//Wi-Fi, see $LK,"BrcmFmac",A="FI:::/System/Drivers/Net/BrcmFmac.TC"$.
+#define WIFI_NONE	0	//No Wi-Fi chip
+#define WIFI_OFF	1	//Firmware not loaded
+#define WIFI_STARTING	2
+#define WIFI_ON		3	//Radio on, not connected
+#define WIFI_JOINING	4
+#define WIFI_CONNECTED	5
+
+#define WIFI_SEC_OPEN	0
+#define WIFI_SEC_WEP	1
+#define WIFI_SEC_WPA	2
+#define WIFI_SEC_WPA2	3
+#define WIFI_SEC_WPA3	4
+
+#define WIFI_NETS_MAX	64
+#define WIFI_SSID_LEN	32
+
+public class CWifiNet
+{//A network found by $LK,"WifiScan",A="MN:WifiScan"$.
+  U8	bssid[6],		//Its strongest access point
+	ssid[WIFI_SSID_LEN+1],pad;
+  I64	ch,rssi,		//Channel, signal in dBm
+	sec;			//WIFI_SEC_*
+};
 
 #help_index ""

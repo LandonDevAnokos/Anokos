@@ -1,0 +1,156 @@
+//DHCP client: get an address, mask, gateway and DNS server for an
+//interface.  Dhcp; asks on the first interface that has no address.  The
+//lease isn't renewed yet.
+
+#help_index "Networking"
+
+#define DHCP_CLIENT_PORT	68
+#define DHCP_SERVER_PORT	67
+#define DHCP_DISCOVER		1
+#define DHCP_OFFER		2
+#define DHCP_REQUEST		3
+#define DHCP_ACK		5
+#define DHCP_NAK		6
+
+class CDhcp
+{
+  CNetIf *nif;
+  U32	xid,ip,server,mask,gw,dns,lease,pad;
+  I64	got;		//The last reply's message type
+};
+
+CDhcp dhcp;
+
+U0 DhcpRx(CNetIf *nif,U8 *src_mac,U32 src_ip,I64 src_port,I64 dst_port,
+	U8 *d,I64 len)
+{//A reply from a server: read the address and options.
+  U8 *o,*end=d+len;
+  I64 type=0,n;
+  U32 mask=0,gw=0,dns=0,server=0,lease=0;
+  no_warn src_mac,src_ip,src_port,dst_port;
+  if (nif!=dhcp.nif || len<240 || d[0]!=2 || NetGet32(d+4)!=dhcp.xid ||
+	NetGet32(d+236)!=0x63825363)
+    return;
+  o=d+240;
+  while (o<end && *o!=255) {
+    if (!*o) {//Padding
+      o++;
+      goto dr_next;
+    }
+    if (o+2>end)
+      break;
+    n=o[1];
+    if (o+2+n>end)
+      break;
+    switch (o[0]) {
+      case 53: type=o[2]; break;
+      case 1:  if (n>=4) mask=NetGet32(o+2); break;
+      case 3:  if (n>=4) gw=NetGet32(o+2); break;
+      case 6:  if (n>=4) dns=NetGet32(o+2); break;
+      case 54: if (n>=4) server=NetGet32(o+2); break;
+      case 51: if (n>=4) lease=NetGet32(o+2); break;
+    }
+    o+=2+n;
+dr_next:
+    n=0;
+  }
+  if (type==DHCP_OFFER && !dhcp.got || type==DHCP_ACK || type==DHCP_NAK) {
+    dhcp.ip=NetGet32(d+16);
+    dhcp.mask=mask;
+    dhcp.gw=gw;
+    dhcp.dns=dns;
+    dhcp.server=server;
+    dhcp.lease=lease;
+    dhcp.got=type;
+  }
+}
+
+U0 DhcpSend(I64 type)
+{//A DISCOVER or REQUEST, broadcast.
+  U8 buf[300],bcast[6],*b=buf,*o;
+  MemSet(b,0,300);
+  MemSet(bcast,0xFF,6);
+  b[0]=1;			//Request
+  b[1]=1;			//Ethernet
+  b[2]=6;
+  NetPut32(b+4,dhcp.xid);
+  NetPut16(b+10,0x8000);	//Broadcast the reply: we have no address yet
+  MemCpy(b+28,dhcp.nif->mac,6);
+  NetPut32(b+236,0x63825363);
+  o=b+240;
+  *o++=53; *o++=1; *o++=type;
+  if (type==DHCP_REQUEST) {
+    *o++=50; *o++=4; NetPut32(o,dhcp.ip); o+=4;
+    *o++=54; *o++=4; NetPut32(o,dhcp.server); o+=4;
+  }
+  *o++=55; *o++=4; *o++=1; *o++=3; *o++=6; *o++=51;
+  *o++=12; *o++=6; MemCpy(o,"anokos",6); o+=6;
+  *o++=255;
+  NetUdpSendTo(dhcp.nif,bcast,0xFFFFFFFF,DHCP_CLIENT_PORT,DHCP_SERVER_PORT,
+	b,300);
+}
+
+Bool DhcpWait(I64 type,F64 timeout)
+{
+  F64 t0=tS;
+  while (tS-t0<timeout) {
+    if (dhcp.got==type || dhcp.got==DHCP_NAK)
+      return dhcp.got==type;
+    Sleep(10);
+  }
+  return FALSE;
+}
+
+public Bool DhcpIf(CNetIf *nif,Bool show=TRUE)
+{//Get an address, mask, gateway and DNS server for nif from a DHCP server.
+  I64 n;
+  U32 old_ip=nif->ip,old_mask=nif->mask;
+  U8 a[16],b[16],c[16];
+  dhcp.nif=nif;
+  dhcp.xid=RandU32;
+  NetUdpListen(DHCP_CLIENT_PORT,&DhcpRx);
+//A client asks from 0.0.0.0 (RFC 2131); some routers ignore other
+  //source addresses. It gets the old address back if nobody answers.
+  nif->ip=0;
+  nif->mask=0;
+  for (n=0;n<4;n++) {
+    dhcp.got=0;
+    DhcpSend(DHCP_DISCOVER);
+    if (DhcpWait(DHCP_OFFER,2.0)) {
+      dhcp.got=0;
+      DhcpSend(DHCP_REQUEST);
+      if (DhcpWait(DHCP_ACK,2.0))
+	goto dh_done;
+    }
+  }
+  nif->ip=old_ip;
+  nif->mask=old_mask;
+  if (show)
+    "No answer from a DHCP server on %s.\n",nif->name;
+  return FALSE;
+dh_done:
+  nif->ip=dhcp.ip;
+  nif->mask=dhcp.mask;
+  if (!nif->mask)
+    nif->mask=0xFFFFFF00;
+  nif->gw=dhcp.gw;
+  nif->dns=dhcp.dns;
+  if (show)
+    "%s: %s/%s, gateway %s\n",nif->name,NetIpStr(nif->ip,a),
+	  NetIpStr(nif->mask,b),NetIpStr(nif->gw,c);
+  return TRUE;
+}
+
+public Bool Dhcp(I64 if_num=-1)
+{//Get an address from a DHCP server. if_num -1: the first interface that
+//is up and has no address.
+  I64 i;
+  if (if_num<0) {
+    for (i=0;i<net.if_cnt;i++)
+      if (net.ifs[i].up && !net.ifs[i].ip)
+	return DhcpIf(&net.ifs[i]);
+  } else if (if_num<net.if_cnt)
+    return DhcpIf(&net.ifs[if_num]);
+  "No interface for DHCP.\n";
+  return FALSE;
+}

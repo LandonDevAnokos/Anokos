@@ -1,7 +1,7 @@
 //See $LK,"CArcCompress",A="MN:CArcCompress"$, $LK,"CArcEntry",A="MN:CArcEntry"$, and $LK,"CArcCtrl",A="MN:CArcCtrl"$
 
 #ifdef ARCH_ARM64
-#include "/Kernel/Arm64/Compress"
+#include "/System/Kernel/Arm64/Compress"
 #else
 asm {
 /****

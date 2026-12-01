@@ -23,7 +23,7 @@ public CGfxSurf *GfxSurfNew(I64 w,I64 h,CTask *mem_task=NULL)
 {//New surface, pixels zeroed (black). Free with $LK,"GfxSurfDel",A="MN:GfxSurfDel"$().
   CGfxSurf *s;
   if (!mem_task) mem_task=gfx.mem_task;
-  if (!mem_task) mem_task=adam_task;
+  if (!mem_task) mem_task=anokos_task;
   s=CAlloc(sizeof(CGfxSurf),mem_task);
   s->w=MaxI64(w,1);
   s->h=MaxI64(h,1);

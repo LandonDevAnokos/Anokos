@@ -87,7 +87,7 @@ BHD_HISTART:
 //My assembler doesn't support 16-bit very well.
 	DU8	0xEA;	//JMP BOOT_RAM_BASE:0000
 	DU16	0,BOOT_RAM_BASE/16;
-//Continues here $LK,"::/Kernel/KStart16.TC",A="FL:::/Kernel/KStart16.TC,1"$
+//Continues here $LK,"::/System/Kernel/KStart16.TC",A="FL:::/System/Kernel/KStart16.TC,1"$
 BHD_END::
 #assert BHD_END-BHD_START<MODULE_SIZE-2
 }

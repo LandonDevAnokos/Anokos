@@ -22,8 +22,14 @@ CTRL_KEY_SCAN_DECODE_TABLE::
 }
 
 #ifdef ARCH_ARM64
-#include "/Drivers/Arm64/KbdCtrl"
+#include "/System/Drivers/Arm64/KbdCtrl"
 #else
+Bool Kbd8042Present()
+{//Is there an 8042 PS/2 controller? Without one (Macs, many new PCs) the
+//status port reads 0xFF, which looks like "data waiting" forever.
+  return InU8(KBD_CTRL)!=0xFF;
+}
+
 U0 KbdCmdSend(I64 port, U8 val)
 {
   F64 timeout=tS+0.125;
@@ -390,7 +396,7 @@ U0 KbdBuildSC(U8 raw_byte,Bool in_irq,U8 *_last_raw_byte,I64 *_last_sc)
 }
 
 #ifdef ARCH_ARM64
-#include "/Drivers/Arm64/Keyboard"
+#include "/System/Drivers/Arm64/Keyboard"
 #else
 U0 KbdPktRead()
 {
@@ -430,6 +436,8 @@ interrupt U0 IRQKbd()
 
 U0 KbdInit()
 {
+  if (!Kbd8042Present) //USB keyboards still work, see UsbHid
+    return;
   try {
     KbdCmdFlush;
     KbdCmdSend(KBD_CTRL,0xA7); //Disable Mouse

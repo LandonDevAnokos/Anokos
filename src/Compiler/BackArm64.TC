@@ -920,7 +920,7 @@ U0 A64CallFun(U8 *name,I64 a1,I64 a2=-1)
 
 U0 A64FTemplate(I64 code)
 {//Built-in F64 functions. Sin/Cos/Tan/ATan have no ARM64 instruction
-//and call TerryC versions (see /Kernel/Arm64/KMathSoft.TC).
+//and call TerryC versions (see /System/Kernel/Arm64/KMathSoft.TC).
   I64 v=A64Arg1();
   switch (code) {
     case IC_SQR:

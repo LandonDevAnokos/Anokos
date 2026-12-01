@@ -11,7 +11,7 @@ You can load it with:
 
 If you want to change the system font permanently,
 save to a file with this font editor program
-and cut and paste the code into $LK,"::/Kernel/FontStd.TC"$.
+and cut and paste the code into $LK,"::/System/Kernel/FontStd.TC"$.
 You will need to recompile Kernel by calling $LK,"BootHDIns",A="MN:BootHDIns"$().
 
 See $LK,"::/Demo/ExtChars.TC"$,

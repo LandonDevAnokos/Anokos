@@ -1,6 +1,6 @@
-//ARM64 version of the asm block in $LK,"StrA",A="FI:::/Kernel/StrA.TC"$: string compares and
+//ARM64 version of the asm block in $LK,"StrA",A="FI:::/System/Kernel/StrA.TC"$: string compares and
 //copies with the same labels and results as the x86 originals.
-//See $LK,"Arm64/KUtils",A="FI:::/Kernel/Arm64/KUtils.TC"$ for the calling convention.
+//See $LK,"Arm64/KUtils",A="FI:::/System/Kernel/Arm64/KUtils.TC"$ for the calling convention.
 //
 //Not ported: PUT_HEX_Uxx, PUT_CHARS and PUT_STR, register-argument
 //wrappers x86 asm uses for debug output; no ARM64 asm needs them yet.

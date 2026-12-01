@@ -1,7 +1,7 @@
 #exe {Option(OPTf_WARN_PAREN,OFF);};
 //AArch64 (ARM64) instruction encoders, shared by the ARM64
-//code generator ($LK,"BackArm64",A="FI:::/Compiler/BackArm64.TC"$) and the ARM64
-//assembler ($LK,"AsmArm64",A="FI:::/Compiler/AsmArm64.TC"$).
+//code generator ($LK,"BackArm64",A="FI:::/System/Compiler/BackArm64.TC"$) and the ARM64
+//assembler ($LK,"AsmArm64",A="FI:::/System/Compiler/AsmArm64.TC"$).
 
 //NOTE: TerryC precedence is not C's: shifts bind tighter than '*',
 //and '&','^','|' bind tighter than '+' and '-'. Everything mixed below

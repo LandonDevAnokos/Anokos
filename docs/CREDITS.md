@@ -20,12 +20,28 @@ Anokos:
 | PCI device list, [`src/Misc/PCIDevices.DD`](../src/Misc/PCIDevices.DD) | The PCI ID database at pcidatabase.com |
 | Autocomplete dictionary, [`src/Anokos/AutoComplete/`](../src/Anokos/AutoComplete/) | Webster's Dictionary from Project Gutenberg |
 
-The Anokos desktop ([`src/Anokos/Desktop/`](../src/Anokos/Desktop/)) follows the design of
+The AnoDesk desktop environment
+([`src/DesktopEnvironments/AnoDesk/`](../src/DesktopEnvironments/AnoDesk/)) follows the design of
 [xfdesktop](https://gitlab.xfce.org/xfce/xfdesktop), the desktop manager of the
 [Xfce](https://xfce.org) project (GPL-2.0-or-later): its icon view layout and label wrapping,
 rubber-band selection, the right-click desktop menu, the window list on the middle button, Arrange
 Desktop Icons and the wallpaper settings. The code is new TerryC, written with xfdesktop's source
 as the reference. Thanks to the Xfce developers.
+
+The anti-aliased fonts in [`src/Anokos/Fonts/`](../src/Anokos/Fonts/) (`Sans.FNT` and
+`SansBold.FNT`), which the desktop environments use, are rendered from
+[DejaVu Sans](https://dejavu-fonts.github.io) by `tools/mkfont.py`. DejaVu is based on Bitstream
+Vera and includes glyphs from the Arev fonts. It is under the Bitstream Vera license, with the
+DejaVu changes in the public domain; the full license is in
+[`src/Anokos/Fonts/DejaVu-License.TXT`](../src/Anokos/Fonts/DejaVu-License.TXT).
+
+The Wi-Fi driver ([`src/Drivers/Net/BrcmFmac.TC`](../src/Drivers/Net/BrcmFmac.TC)) follows
+Linux's `brcmfmac` driver (ISC license) for the chip's bring-up order, the msgbuf ring protocol and
+the firmware commands. The code is new TerryC. The BCM43602 firmware in
+[`src/Firmware/`](../src/Firmware/) is Broadcom's, taken unchanged from
+[linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git) and
+redistributed under Broadcom's licence in
+[`src/Firmware/LICENCE.broadcom_bcm43xx`](../src/Firmware/LICENCE.broadcom_bcm43xx).
 
 FAT32 is Microsoft's file system. FreeDOS is a trademark of Jim Hall. Other names are trademarks of
 their owners.

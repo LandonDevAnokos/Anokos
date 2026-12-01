@@ -11,7 +11,7 @@ USE16
 //See $LK,"Anokos MultiCore",A="FI:::/Doc/MultiCore.DD"$.
 
 //This code gets copied to $LK,"MP_VECT_ADDR",A="MN:MP_VECT_ADDR"$.
-//See $LK,"MemCpy(MP_VECT_ADDR",A="FF:::/Kernel/MultiProc.TC,MemCpy(mp:2"$.
+//See $LK,"MemCpy(MP_VECT_ADDR",A="FF:::/System/Kernel/MultiProc.TC,MemCpy(mp:2"$.
 COREAP_16BIT_INIT::
 	JMP	@@05
 
@@ -23,7 +23,7 @@ AP_GDT_PTR:	DU16	sizeof(CGDT)-1;
 	WBINVD
 	MOV	AX,MP_VECT_ADDR/16
 	MOV	DS,AX
-	LGDT	U32 [CAP16BitInit.ap_gdt_ptr]  //See $LK,"mp->ap_gdt_ptr",A="FF:::/Kernel/MultiProc.TC,mp->ap_gdt_ptr:2"$
+	LGDT	U32 [CAP16BitInit.ap_gdt_ptr]  //See $LK,"mp->ap_gdt_ptr",A="FF:::/System/Kernel/MultiProc.TC,mp->ap_gdt_ptr:2"$
 
 	MOV	EAX,SYS_START_CR0
 	MOV_CR0_EAX
@@ -123,18 +123,18 @@ CTSS *TSSNew(I64 cpu_num)
 #endif
 
 CCPU *CPUStructInit(I64 num,CCPU *c,CTask *seth_task)
-{//Seth is null when called by adam on CSysFixedArea.boot_cpu0
+{//Seth is null when called by the Anokos task on CSysFixedArea.boot_cpu0
   MemSet(c,0,sizeof(CCPU));
   c->addr=c;
   c->num=num;
   c->idle_factor=0.01;
   QueInit(&c->next_dying);
-  if (Bt(&sys_run_level,RLf_16MEG_ADAM_HEAP_CTRL)) {
+  if (Bt(&sys_run_level,RLf_16MEG_ANOKOS_HEAP_CTRL)) {
     c->idle_task=Spawn(0,NULL,"Idle Task",,Fs,,0);
     LBts(&c->idle_task->task_flags,TASKf_IDLE);
     c->tss=TSSNew(num);
   }
-  c->seth_task=seth_task;// It waits for this to be filled-in: $LK,"seth_task",A="FF:::/Kernel/MultiProc.TC,seth_task"$
+  c->seth_task=seth_task;// It waits for this to be filled-in: $LK,"seth_task",A="FF:::/System/Kernel/MultiProc.TC,seth_task"$
   return c;
 }
 
@@ -212,7 +212,7 @@ U0 MPHalt()
 }
 
 U0 MPAPICInit()
-{//Called by adam during start-up
+{//Called by the Anokos task during start-up
 //and other cores during initialization
   //after $LK,"Core0StartMP",A="MN:Core0StartMP"$().
   *(dev.uncached_alias+LAPIC_SVR)(U32 *)|=LAPICF_APIC_ENABLED;
@@ -290,7 +290,7 @@ CJob *JobQue(I64 (*fp_addr)(U8 *data),U8 *data=NULL,
 }
 
 CTask *SpawnQue(U0 (*fp_addr)(U8 *data),U8 *data=NULL,U8 *task_name=NULL,
-	I64 target_cpu, CTask *parent=NULL, //NULL means adam
+	I64 target_cpu, CTask *parent=NULL, //NULL means the Anokos task
 	I64 stk_size=0,I64 flags=1<<JOBf_ADD_TO_QUE)
 {
   CTask *res;
@@ -331,18 +331,18 @@ U0 Core0StartMP()
 }
 
 U0 Core0Init()
-{//Called by adam during start-up
+{//Called by the Anokos task during start-up
   mp_cnt_initial=mp_cnt=1;
   mp_cnt_lock=0;
   dbg.mp_crash=ACAlloc(sizeof(CMPCrash));
-  adam_task->gs=cpu_structs=
+  anokos_task->gs=cpu_structs=
 	CAlloc(sizeof(CCPU)*MP_PROCESSORS_NUM,Fs->code_heap);
-  CPUStructInit(0,cpu_structs,adam_task);
+  CPUStructInit(0,cpu_structs,anokos_task);
   ArmSetGs(cpu_structs);
 }
 #else
 U0 Core0StartMP()
-{//Called by adam during $LK,"start-up",A="FF:::/Kernel/KMain.TC,Core0StartMP"$.
+{//Called by the Anokos task during $LK,"start-up",A="FF:::/System/Kernel/KMain.TC,Core0StartMP"$.
   CTask *task;
   U8 buf[STR_LEN];
   CAP16BitInit *mp=MP_VECT_ADDR;
@@ -398,7 +398,7 @@ U0 Core0StartMP()
     StrPrint(buf,"Seth Task CPU%02X",i);
     task=Spawn(&CoreAPSethInit,NULL,buf,,,MEM_SETH_STK,0);
     task->rflags=RFLAGG_START;
-//$LK,"CTask",A="MN:CTask"$ alloced off this core's seth_task's heap (Which is Adam)
+//$LK,"CTask",A="MN:CTask"$ alloced off this core's seth_task's heap (Which is the Anokos task)
     CPUStructInit(i,&cpu_structs[i],task);
     WBINVD //Not sure why this is needed.  Might just need delay.
   }
@@ -413,7 +413,7 @@ U0 Core0StartMP()
 }
 
 U0 Core0Init()
-{//Called by adam during start-up
+{//Called by the Anokos task during start-up
   CRAXRBCRCXRDX ee;
   CPUId(0x1,&ee);
 
@@ -423,9 +423,9 @@ U0 Core0Init()
   dbg.mp_crash=ACAlloc(sizeof(CMPCrash));
 
   //Must be in code heap because init code uses 32 bit addr of cpu_struct
-  adam_task->gs=cpu_structs=
+  anokos_task->gs=cpu_structs=
 	CAlloc(sizeof(CCPU)*MP_PROCESSORS_NUM,Fs->code_heap);
-  CPUStructInit(0,cpu_structs,adam_task);
+  CPUStructInit(0,cpu_structs,anokos_task);
   asm {//RAX has GS
     IMPORT SET_GS_BASE;
     CALL SET_GS_BASE

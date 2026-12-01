@@ -8,7 +8,7 @@ DolDoc is Anokos's document format: source files, help files and
 Print() output are DolDoc.  This layer parses, stores and writes
 documents.  Anokos has no on-screen DolDoc renderer or editor (they drew
 with the TempleOS graphics library, which is gone); the terminal
-($LK,"::/Anokos/Term.TC"$) shows the text of printed DolDoc commands.
+($LK,"::/System/Anokos/Term.TC"$) shows the text of printed DolDoc commands.
 See $LK,"::/Doc/DolDocOverview.DD"$
 */
 

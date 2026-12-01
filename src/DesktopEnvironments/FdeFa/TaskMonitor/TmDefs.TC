@@ -1,0 +1,323 @@
+//Task Monitor for FdeFa: definitions, globals and small helpers.
+//
+//Task Monitor looks like the Windows 7 Task Manager (menu bar, classic
+//tabs, a status bar, green-on-black graphs) and does what the Windows 10
+//one does: processes grouped into apps, background and Anokos processes
+//with a heat map, a Performance page for CPU, memory, disk and network,
+//Startup, Users and Details pages, Fewer details, Run new task, End task,
+//End process tree, Suspend and Resume.  Ctrl+Shift+Esc opens it.
+
+#help_index "Desktop/FdeFa/Task Monitor"
+
+#define TM_VERSION	"1.0.0"
+
+#define TM_CPUS		16	//Cores shown (the timer hook counts these)
+#define TM_SLOTS	128	//Tasks one core's tick table holds, a power of 2
+#define TM_TIMES	384	//Tasks whose CPU time is kept
+#define TM_PROCS	384	//Tasks one snapshot holds
+#define TM_WNDS		6	//Windows listed per app
+#define TM_HIST		61	//Points per graph: a minute at the normal speed
+#define TM_ROWS		512	//Rows of a list
+#define TM_EXP		64	//Expanded apps remembered
+#define TM_DRAIN_MS	250	//How often the tick tables are emptied
+#define TM_HUNG_S	5.0	//Messages waiting this long: "Not responding"
+
+//Tabs
+#define TMT_PROCS	0
+#define TMT_PERF	1
+#define TMT_START	2
+#define TMT_USERS	3
+#define TMT_DETAILS	4
+#define TMT_CNT		5
+
+//Process kinds, also the groups of the Processes tab
+#define TMK_APP		0	//Owns a window on the taskbar
+#define TMK_BG		1	//Background process
+#define TMK_SYS		2	//Anokos process: kernel, servers, the desktop
+#define TMK_IDLE	3	//A core's idle task (Details only)
+#define TMK_CNT		3
+
+//List row types
+#define TMR_GROUP	0	//"Apps (3)"
+#define TMR_PROC	1
+#define TMR_WND		2	//A window of an app, under it
+#define TMR_USER	3	//Users tab: the user
+
+//Details columns
+#define TMC_NAME	0
+#define TMC_PID		1
+#define TMC_STATUS	2
+#define TMC_CORE	3
+#define TMC_CPU		4
+#define TMC_TIME	5
+#define TMC_MEM		6
+#define TMC_ALLOC	7
+#define TMC_DESC	8
+#define TMC_CNT		9
+
+//Performance items
+#define TMP_CPU		0
+#define TMP_MEM		1
+#define TMP_DISK	2
+#define TMP_NET		3	//+ interface number
+
+//Menu ids
+#define TMM_RUN		1
+#define TMM_EXIT	2
+#define TMM_TOP		3
+#define TMM_MINUSE	4
+#define TMM_REFRESH	5
+#define TMM_HIGH	6
+#define TMM_NORMAL	7
+#define TMM_LOW		8
+#define TMM_PAUSED	9
+#define TMM_GROUP	10
+#define TMM_EXPAND	11
+#define TMM_COLLAPSE	12
+#define TMM_ABOUT	13
+#define TMM_OVERALL	14
+#define TMM_PERCORE	15
+#define TMM_FEWER	16
+//Context menu
+#define TMM_SWITCH	30
+#define TMM_END		31
+#define TMM_TREE	32
+#define TMM_SUSPEND	33
+#define TMM_RESUME	34
+#define TMM_DETAILS	35
+#define TMM_PROPS	36
+#define TMM_TOGGLE	37
+#define TMM_MIN		38
+#define TMM_MAX		39
+#define TMM_ENABLE	40
+#define TMM_DISABLE	41
+
+//Colors
+#define TM_FACE		0xF0F0F0	//Window face
+#define TM_EDGE		0x898C95	//Tab and page edges
+#define TM_TEXT		0x000000
+#define TM_DIM		0x6D6D6D
+#define TM_BLUE		0x1E395B	//Group headings
+#define TM_LINK		0x0066CC
+#define TM_GRID		0x008040	//Graph grid (Windows 7 green)
+#define TM_LINE		0x00FF00	//Graph line
+#define TM_LINE2	0xFFFF00	//Second line: writes, sent
+#define TM_HEAT0	0xFFF4C4	//Heat map, light to strong
+#define TM_HEAT1	0xFFB55A
+
+//***** The timer hook's tables *****
+
+class CTmHit
+{//One task's ticks in one core's table.
+  CTask	*task;
+  I64	num,hits;
+};
+
+class CTmTime
+{//One task's CPU time so far, in timer ticks (ms).
+  CTask	*task;
+  I64	num,hits,core;
+};
+
+public class CTmGlbls
+{
+  CTmHit *cur[TM_CPUS],	//Table each core's timer adds to
+	*a[TM_CPUS],*b[TM_CPUS];
+  CTmTime times[TM_TIMES];
+  I64	times_cnt,lock,
+	drain_jiffy,	//Last drain
+	drains,
+	lost;		//Ticks a full table couldn't count
+  CTask	*mon_task;	//The Task Monitor, while it is open
+  CWnd	*mon_wnd;
+  Bool	hooked,ready;
+};
+
+public CTmGlbls tm;
+MemSet(&tm,0,sizeof(CTmGlbls)); //JIT globals are not zeroed
+
+//***** A snapshot of the tasks *****
+
+class CTmProc
+{
+  CTask	*task,*parent;
+  I64	num,parent_num,core,flags,mem,alloc,
+	hits,		//CPU time in ms
+	cpu10,		//CPU over the last interval, in tenths of a percent
+	kind,		//TMK_*
+	nwnd,
+	pend_t;		//When messages started waiting (tS*1000), or 0
+  CWnd	*wnds[TM_WNDS];
+  U8	name[TASK_NAME_LEN],title[64],show[48];
+  Bool	suspended,hung,self,crit; //crit: ending it breaks Anokos
+};
+
+class CTmData
+{
+  CTmProc p[TM_PROCS],old[TM_PROCS];
+  I64	n,old_n,cnt[TMK_CNT],
+	tot_j[TM_CPUS],idle_j[TM_CPUS],
+	cpu10,core10[TM_CPUS],
+	ticks,		//Timer ticks of all cores in the last interval
+	samples,	//Samples taken (moves the graph grid)
+	mem_total,mem_used,mem_phys,cache,
+	rd,wr,rd_rate,wr_rate,		//Bytes and bytes a second
+	rx[NET_IFS_MAX],tx[NET_IFS_MAX],
+	rx_rate[NET_IFS_MAX],tx_rate[NET_IFS_MAX],
+	nif;
+  F64	t;		//When it was taken
+  I64	h_cpu[TM_HIST],h_core[TM_CPUS][TM_HIST],h_mem[TM_HIST],
+	h_rd[TM_HIST],h_wr[TM_HIST],
+	h_rx[NET_IFS_MAX][TM_HIST],h_tx[NET_IFS_MAX][TM_HIST];
+  CNetIf *ifs;	//The kernel's interfaces, found by name
+  I64	*if_cnt;
+};
+
+//***** The window *****
+
+class CTmRow
+{
+  I64	type,kind,idx,	//idx: process (TMR_PROC) or window number
+	num;		//The process's task number
+};
+
+class CTm
+{
+  CWnd	*w;
+  CTmData *d;
+  CTmRow rows[TM_ROWS];
+  I64	n_rows,
+	tab,tab_hot,menu_hot,
+	sel_num,sel_kind,	//Selected process, or group (sel_num<0)
+	sel_wnd,		//Selected window row of it, or -1
+	top,			//First list row shown
+	hot_row,hot_bttn,
+	sort,sort_dir,		//Details: TMC_*, 1 up -1 down
+	psort,psort_dir,	//Processes: TMC_NAME, TMC_CPU or TMC_MEM
+	perf,perf_hot,		//Performance item
+	start_sel,
+	speed,			//Update interval in ms, 0 paused
+	exp[TM_EXP],exp_n,	//Task numbers of the expanded apps
+	mb_h,tab_h,stat_h,row_h,head_h,
+	norm_w,norm_h;		//Size before Fewer details
+  CGfxFont *f_head,*f_val;
+  CGfxSurf *chk,*dot;	//Menu marks
+  Bool	fewer,on_top,min_use,group,per_core,
+	grp_closed[TMK_CNT],users_open,quit;
+};
+
+//***** Helpers *****
+
+U8 *TmBytes(I64 n,U8 *buf)
+{//"812 KB", "3.4 MB", "1.9 GB"
+  if (n<1024*1024)
+    StrPrint(buf,"%d KB",(n+1023)/1024);
+  else if (n<1024*1024*1024)
+    StrPrint(buf,"%d.%d MB",n/(1024*1024),n%(1024*1024)*10/(1024*1024));
+  else
+    StrPrint(buf,"%d.%d GB",n/(1024*1024*1024),
+	  n%(1024*1024*1024)*10/(1024*1024*1024));
+  return buf;
+}
+
+U8 *TmGB(I64 n,U8 *buf)
+{//Gigabytes with one decimal, no unit: "1.9"
+  n=n*10/(1024*1024*1024);
+  StrPrint(buf,"%d.%d",n/10,n%10);
+  return buf;
+}
+
+U8 *TmRate(I64 n,U8 *buf)
+{//Bytes a second: "0 KB/s", "1.2 MB/s"
+  if (n<1024*1024)
+    StrPrint(buf,"%d KB/s",(n+1023)/1024);
+  else
+    StrPrint(buf,"%d.%d MB/s",n/(1024*1024),n%(1024*1024)*10/(1024*1024));
+  return buf;
+}
+
+U8 *TmKbps(I64 n,U8 *buf)
+{//Bytes a second as bits: "0 Kbps", "8.0 Mbps"
+  n*=8;
+  if (n<1000*1000)
+    StrPrint(buf,"%d Kbps",n/1000);
+  else
+    StrPrint(buf,"%d.%d Mbps",n/1000000,n%1000000/100000);
+  return buf;
+}
+
+U8 *TmPct10(I64 v,U8 *buf)
+{//Tenths of a percent: "0.4%"
+  StrPrint(buf,"%d.%d%%",v/10,v%10);
+  return buf;
+}
+
+U8 *TmTime(I64 ms,U8 *buf)
+{//"0:01:23" (hours:minutes:seconds)
+  I64 s=ms/1000;
+  StrPrint(buf,"%d:%02d:%02d",s/3600,s/60%60,s%60);
+  return buf;
+}
+
+U8 *TmUpTime(U8 *buf)
+{//"0:00:12:45" (days:hours:minutes:seconds), like Windows 10
+  I64 s=cnts.jiffies/JIFFY_FREQ;
+  StrPrint(buf,"%d:%02d:%02d:%02d",s/86400,s/3600%24,s/60%60,s%60);
+  return buf;
+}
+
+U32 TmHeat(I64 v,I64 full)
+{//The heat map color for v out of full.
+  I64 a;
+  if (full<=0) full=1;
+  a=ClampI64(v*255/full,0,255);
+  return GfxMix(TM_HEAT0,TM_HEAT1,a);
+}
+
+CGfxSurf *TmMark(Bool dot)
+{//A check mark or a dot for menus, 16 px at scale 1.
+  CGfxSurf *s,*t;
+  U8 *pal="#FF000000";
+  if (dot)
+    s=GfxImgTxt(16,16,pal,
+	  "................"
+	  "................"
+	  "................"
+	  "................"
+	  "................"
+	  "................"
+	  "......###......."
+	  ".....#####......"
+	  ".....#####......"
+	  ".....#####......"
+	  "......###......."
+	  "................"
+	  "................"
+	  "................"
+	  "................"
+	  "................",anokos_task);
+  else
+    s=GfxImgTxt(16,16,pal,
+	  "................"
+	  "................"
+	  "................"
+	  "................"
+	  "...........##..."
+	  "..........##...."
+	  ".........##....."
+	  "...#....##......"
+	  "...##..##......."
+	  "....####........"
+	  ".....##........."
+	  "................"
+	  "................"
+	  "................"
+	  "................"
+	  "................",anokos_task);
+  if (fde.s>1) {
+    t=GfxScale(s,16*fde.s,16*fde.s,anokos_task);
+    GfxSurfDel(s);
+    s=t;
+  }
+  return s;
+}

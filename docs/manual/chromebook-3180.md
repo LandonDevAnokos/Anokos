@@ -51,7 +51,8 @@ tables coreboot made.
 2. Write `build/Anokos.img` to a whole USB drive with a raw image writer. Copying the file onto
    a formatted drive doesn't work. Everything on the USB drive is lost.
 3. Plug it into the Chromebook, turn it on and pick the USB drive in the firmware's boot menu.
-4. Anokos loads itself into a RAM disk (`A:`) and starts the terminal. The USB drive is mounted
+4. Anokos loads itself into a RAM disk (`A:`), starts the terminal and then the default desktop
+   environment, FdeFa. The USB drive is mounted
    too, and the eMMC's partitions that Anokos can read get letters from `C:`.
 
 ## The keyboard
@@ -86,7 +87,8 @@ or formatting an eMMC drive changes it.
 ## Test checklist
 
 For the maintainer, on the Chromebook. Commands are typed at the Anokos terminal; each ends with
-`;`. The serial driver log (`DrvrLogSer;`) needs a serial port, which the 3180 doesn't have, so
+`;`. Build the image with `python tools/anokos_build.py all --no-de-autostart` so Anokos boots to
+the terminal instead of the desktop. The serial driver log (`DrvrLogSer;`) needs a serial port, which the 3180 doesn't have, so
 everything below reads from the screen.
 
 1. **Boot.** Boot from the USB drive. Expected: the terminal at the panel's size (1366x768),
@@ -111,7 +113,7 @@ everything below reads from the screen.
    the USB keyboard: it should work like the built-in one, with key repeat and Caps Lock light.
 8. `DrvRep;` Expected: `A:` (the RAM disk Anokos runs from), the boot USB drive's RedSea
    partition, and a second USB stick formatted FAT32 with its own letter. `Dir("D:/");` (the
-   stick's letter) lists it. Copy a file to it, `Copy("A:/Once.TC*","D:/");`, and read it on
+   stick's letter) lists it. Copy a file to it, `Copy("A:/Home/Once.TC*","D:/");`, and read it on
    another computer.
 9. **Keyboard layer.** Press Search, then type letters: they come out upper case. Press Search
    again. Top-row keys act as F1-F10.

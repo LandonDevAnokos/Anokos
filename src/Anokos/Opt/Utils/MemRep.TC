@@ -112,14 +112,14 @@ Bool MemRepTask(CTask *task,Bool override_validate=FALSE)
     o=o->next;
   }
 
-  if (task==adam_task) {
+  if (task==anokos_task) {
     j=0;k=0;m=0;n=0;
     for (i=0;i<mp_cnt;i++) {
       c=&cpu_structs[i];
       k+=TSSSize(c->tss);
       task1=c->seth_task;
       do {
-	if (task1!=adam_task) {//adam task located in Kernel mem
+	if (task1!=anokos_task) {//the Anokos task located in Kernel mem
 	  j+=MSize2(task1);
 	  m+=MSize2(task1->code_heap);
 	  if (task1->data_heap!=task1->code_heap)

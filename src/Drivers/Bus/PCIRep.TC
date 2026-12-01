@@ -1,10 +1,10 @@
 //PCI device names and the PCI report (x86).
-//Vendor and device names come from ::/Misc/PCIDevices.DD (a tab-separated
+//Vendor and device names come from ::/Home/Misc/PCIDevices.DD (a tab-separated
 //list: "VVVV<tab>Vendor" lines, each followed by "<tab>DDDD<tab>Device"
 //lines), read the first time they are needed, with a short built-in vendor
 //list ($LK,"PciVendorName",A="MN:PciVendorName"$) first.
 
-#define PCI_DEV_NAMES_FILE "::/Misc/PCIDevices.DD"
+#define PCI_DEV_NAMES_FILE "::/Home/Misc/PCIDevices.DD"
 
 I64 PciHex4(U8 *ptr)
 {//Four hex digits followed by a tab, or -1.

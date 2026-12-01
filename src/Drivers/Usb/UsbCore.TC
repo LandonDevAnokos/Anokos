@@ -52,9 +52,18 @@ Bool UsbCfgParse(CUsbDev *ud)
   while (d+2<=e && d[0]>=2 && d+d[0]<=e) {
     switch (d[1]) {
       case 4: //Interface
-	if (d[3]) {//Alternate setting: ignore
+	if (d[3]) {//Alternate setting: only CDC data interfaces use one
 	  want=FALSE;
 	  ifc=NULL;
+	  if (d[5]==0x0A)
+	    for (dci=0;dci<ud->if_cnt;dci++)
+	      if (ud->ifs[dci].num==d[2] && !ud->ifs[dci].alt) {
+		ifc=&ud->ifs[dci];
+		ifc->alt=d[3];
+		ifc->ep_cnt=d[4];
+		want=TRUE;
+		break;
+	      }
 	  break;
 	}
 	if (ud->if_cnt>=USB_DEVS_IFS) {
@@ -68,7 +77,11 @@ Bool UsbCfgParse(CUsbDev *ud)
 	ifc->cls=d[5];
 	ifc->sub=d[6];
 	ifc->proto=d[7];
-	want=ifc->cls==3 || ifc->cls==8 && ifc->proto==0x50;
+	want=ifc->cls==3 || ifc->cls==8 && ifc->proto==0x50 || ifc->cls==0x0A;
+	break;
+      case 0x24: //Class-specific interface: CDC Ethernet networking
+	if (ifc && d[0]>=13 && d[2]==0x0F)
+	  ifc->aux=d[3]; //iMACAddress
 	break;
       case 0x21: //HID
 	if (ifc && d[0]>=9)
@@ -104,9 +117,39 @@ Bool UsbCfgParse(CUsbDev *ud)
   return ud->if_cnt>0;
 }
 
+Bool UsbCfgHasEcm(U8 *d,I64 len)
+{//Does a configuration descriptor have a CDC-ECM interface?
+  U8 *e=d+len;
+  while (d+2<=e && d[0]>=2 && d+d[0]<=e) {
+    if (d[1]==4 && d[0]>=9 && d[5]==2 && d[6]==6)
+      return TRUE;
+    d+=d[0];
+  }
+  return FALSE;
+}
+
+I64 UsbCfgPick(CUsbDev *ud)
+{//Which configuration to use: the first, unless a later one has CDC-ECM
+//(Ethernet adapters such as the RTL8153 keep it in their second one).
+  I64 i,n=ud->dev_desc[17],len;
+  U8 hdr[9],*d;
+  for (i=0;i<n && i<4;i++) {
+    if (UsbDescGet(ud,USB_DESC_CFG,i,hdr,9)<9 || hdr[1]!=USB_DESC_CFG)
+      break;
+    len=MinI64(*(hdr+2)(U16 *),4096);
+    d=MAlloc(len);
+    if (UsbDescGet(ud,USB_DESC_CFG,i,d,len)==len && UsbCfgHasEcm(d,len)) {
+      Free(d);
+      return i;
+    }
+    Free(d);
+  }
+  return 0;
+}
+
 Bool UsbEnum(CUsbDev *ud)
 {//Address, read descriptors, configure, start the class drivers.
-  I64 cc,n,mps,i;
+  I64 cc,n,mps,i,cfg_idx;
   U8 buf[18];
   CUsbIf *ifc;
   cc=XhciDevAddr(ud);
@@ -139,14 +182,15 @@ Bool UsbEnum(CUsbDev *ud)
   ud->manufacturer=UsbStrGet(ud,ud->dev_desc[14]);
   ud->product=UsbStrGet(ud,ud->dev_desc[15]);
   ud->serial=UsbStrGet(ud,ud->dev_desc[16]);
-  if (UsbDescGet(ud,USB_DESC_CFG,0,buf,9)<9 || buf[1]!=USB_DESC_CFG) {
+  cfg_idx=UsbCfgPick(ud);
+  if (UsbDescGet(ud,USB_DESC_CFG,cfg_idx,buf,9)<9 || buf[1]!=USB_DESC_CFG) {
     ud->err="No configuration descriptor";
     return FALSE;
   }
   ud->cfg_len=MinI64(*(buf+2)(U16 *),4096);
   ud->cfg_val=buf[5];
   ud->cfg=ACAlloc(ud->cfg_len);
-  if (UsbDescGet(ud,USB_DESC_CFG,0,ud->cfg,ud->cfg_len)<ud->cfg_len) {
+  if (UsbDescGet(ud,USB_DESC_CFG,cfg_idx,ud->cfg,ud->cfg_len)<ud->cfg_len) {
     ud->err="Short configuration descriptor";
     return FALSE;
   }
@@ -174,6 +218,8 @@ Bool UsbEnum(CUsbDev *ud)
       UsbHidAttach(ud,ifc);
     else if (ifc->cls==8 && ifc->proto==0x50)
       UsbMscAttach(ud,ifc);
+    else if (ifc->cls==2 && ifc->sub==6)
+      UsbNetAttach(ud,ifc);
   }
   return TRUE;
 }
@@ -279,6 +325,8 @@ U0 UsbTask(I64)
 	  ifc=&ud->ifs[i];
 	  if (ifc->cls==3 && ifc->data)
 	    UsbHidPoll(ifc->data);
+	  else if (ifc->cls==2 && ifc->data)
+	    UsbNetPoll(ifc->data);
 	}
       ud=ud->next;
     }
@@ -354,6 +402,8 @@ public U0 UsbRep(Bool ports=FALSE)
 	UsbHidRep(ifc->data);
       else if (ifc->drvr && ifc->cls==8)
 	UsbMscRep(ifc->data);
+      else if (ifc->cls==2 && ifc->data)
+	UsbNetRep(ifc->data);
     }
     if (ud->err)
       "  $$RED$$%s$$FG$$\n",ud->err;

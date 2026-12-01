@@ -1,10 +1,11 @@
 """TempleOS-style file names on top of the host file system.
 
 The in-OS build (tools/stage1/AnokosBuild.HC) copies src/Kernel and
-src/Compiler to the RAM drive B:, does Cd("B:/") and compiles
-"/Compiler/Compiler" and "/Kernel/Kernel".  This module maps such names to
+src/Compiler to the RAM drive B: (as B:/System/Kernel, ...), does Cd("B:/")
+and compiles "/System/Compiler/Compiler" and "/System/Kernel/Kernel".  This module maps such names to
 host files: drive B: (and every other letter) is the root directory given
-to `mount()`, normally the repository's src/.
+to `mount()`, normally the repository's src/, seen through IMAGE_DIRS:
+"/System/Kernel/KMain.TC" is src/Kernel/KMain.TC.
 
 Ported kernel routines: FileNameAbs, ExtDft, ExtChg, FileExtDot, DirFile,
 FileFind (FUF_Z_OR_NOT_Z) and FileRead, from src/Kernel/BlkDev and
@@ -118,11 +119,52 @@ def DirFile(name):
     return d
 
 
+# Where the repository's src/ folders are in the Anokos image (A:).  The
+# image keeps the system under /System and the user's files under /Home;
+# the repository keeps src/Kernel, src/Compiler, ... at the top.
+# tools/anokos_build.py lays out the image with the same table.
+IMAGE_DIRS = {
+    "Kernel": "System/Kernel",
+    "Compiler": "System/Compiler",
+    "Anokos": "System/Anokos",
+    "Drivers": "System/Drivers",
+    "Boot": "System/Boot",
+    "0000Boot": "System/0000Boot",
+    "DesktopEnvironments": "System/DesktopEnvironments",
+    "Firmware": "System/Firmware",
+    "StartOS.TC": "System/StartOS.TC",
+    "Home": "Home",
+    "Apps": "Home/Apps",
+    "Misc": "Home/Misc",
+    "Downloads": "Home/Downloads",
+}
+
+
+def image_rel(src_rel):
+    """"Kernel/KMain.TC" -> "System/Kernel/KMain.TC": a src/ path in the image."""
+    parts = src_rel.split("/", 1)
+    top = IMAGE_DIRS.get(parts[0])
+    if top is None:
+        return src_rel
+    return top + ("/" + parts[1] if len(parts) > 1 else "")
+
+
+def src_rel(img_rel):
+    """The inverse of image_rel(): "System/Kernel/KMain.TC" -> "Kernel/KMain.TC"."""
+    best = None
+    for s, i in IMAGE_DIRS.items():
+        if (img_rel == i or img_rel.startswith(i + "/")) and (best is None or len(i) > len(best[1])):
+            best = (s, i)
+    if best is None:
+        return img_rel
+    return best[0] + img_rel[len(best[1]):]
+
+
 def host_path(abs_name):
     """B:/Kernel/KCfg.TC.Z -> <root>/Kernel/KCfg.TC (or the .Z name if it
     exists).  Returns None if neither exists."""
     a = FileNameAbs(abs_name)
-    rel = a[3:].decode("latin-1")
+    rel = src_rel(a[3:].decode("latin-1"))
     p = os.path.join(_root, *rel.split("/"))
     if os.path.isfile(p):
         return p

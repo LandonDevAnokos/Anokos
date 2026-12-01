@@ -544,7 +544,7 @@ class Ref:
 
 class CTask:
     """The parts of CTask (KernelA.TH) the compiler uses.  `Fs` is the
-    task running the compiler (Adam in the in-OS build)."""
+    task running the compiler (the Anokos task in the in-OS build)."""
 
     def __init__(self):
         self.hash_table = None

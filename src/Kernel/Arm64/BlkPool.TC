@@ -1,7 +1,7 @@
 //ARM64 version of $LK,"BlkPoolsInit",A="MN:BlkPoolsInit"$(). x86 assumes RAM from address 0 and a low
 //16 MiB boot area; ARM64 RAM can start anywhere (1 GiB on QEMU virt).
 
-#include "/Kernel/Arm64/Mem"
+#include "/System/Kernel/Arm64/Mem"
 
 U0 BlkPoolsInit()
 {//Give the heaps the RAM $LK,"ArmMemInit",A="MN:ArmMemInit"$() held back. The code heap gets the

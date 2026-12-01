@@ -8,7 +8,7 @@ and locking. The ARM64 port runs on one core for now.
 
 ## The model
 
-The original [MultiCore.DD](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Doc/MultiCore.DD)
+The original [MultiCore.DD](https://github.com/LandonDevAnokos/Anokos/blob/main/Documentation/MultiCore.DD)
 sums it up: core 0 is the master, and its programs explicitly hand computing jobs to other
 cores. It isn't SMP. Each core has its own task ring and its own scheduler loop, and a task stays
 on the core it was spawned on for its whole life.
@@ -33,7 +33,7 @@ one per core in the array `cpu_structs`, and `Gs` points at the current core's (
 | `addr` | Pointer to itself, so `Gs` is one load. |
 | `num` | Core number, 0 for the master. |
 | `cpu_flags` | `CPUf_RAN_A_TASK` (for idling), `CPUf_DYING_TASK_QUE` (lock for the dying queue). |
-| `seth_task` | Head of this core's task ring. Adam on core 0. |
+| `seth_task` | Head of this core's task ring. The Anokos task on core 0. |
 | `idle_task` | Lends its stack while the core halts with nothing to do. |
 | `total_jiffies`, `idle_pt_hits` | Timer ticks taken, and how many hit an idle task (CPU load). |
 | `swap_cnter` | Task switches on this core. |
@@ -49,8 +49,8 @@ starting core waits for that field to become non-zero.
 
 ## Starting the other cores
 
-Core 0 sets itself up in `Core0Init`: it allocates `cpu_structs` (from Adam's code heap, because
-the 32-bit start-up code needs a 32-bit address), fills in entry 0 with Adam as its Seth task,
+Core 0 sets itself up in `Core0Init`: it allocates `cpu_structs` (from the Anokos task's code heap, because
+the 32-bit start-up code needs a 32-bit address), fills in entry 0 with the Anokos task as its Seth task,
 sets the GS base, and initializes its local APIC with `MPAPICInit`.
 
 Later in boot, `KMain` calls `Core0StartMP` unless the kernel was configured without
@@ -115,12 +115,12 @@ while (TRUE) {
 
 It runs every waiting job in its queue (`ctrl` is `&Fs->srv_ctrl`), frees dead tasks, then marks
 itself awaiting a message and yields. If no other task on the core is ready, the core halts until
-an interrupt. On core 0 the same role is played by Adam, which runs `SrvTaskCont`.
+an interrupt. On core 0 the same role is played by the Anokos task, which runs `SrvTaskCont`.
 
 ## Sending work to a core
 
 All of this is in `MultiProc.TC` and uses the job queues described in
-[Tasks and scheduling](tasks.md#adam-servant-tasks-and-jobs).
+[Tasks and scheduling](tasks.md#the Anokos task-servant-tasks-and-jobs).
 
 - `JobQue(fp,data,target_cpu=1,flags=1<<JOBf_FREE_ON_COMPLETE)` queues a `JOBT_CALL` on the
   target core's Seth task, which calls `fp(data)`. If the queue was empty and the Seth task was
@@ -131,8 +131,8 @@ All of this is in `MultiProc.TC` and uses the job queues described in
   the new task lands in that core's ring, and `SpawnQue` yields until it's done and returns the
   new `CTask`. When `target_cpu` is the caller's own core, `Spawn` makes the task directly, like
   `target_cpu=-1`. Queueing it would wait on this core's Seth task, which never answers when it
-  is the caller: Adam during boot, or a Seth task running a job. TempleOS queued it anyway and
-  hung there. On ARM64, where Adam never serves jobs, it hung from every task.
+  is the caller: the Anokos task during boot, or a Seth task running a job. TempleOS queued it anyway and
+  hung there. On ARM64, where the Anokos task never serves jobs, it hung from every task.
 
 From [Examples/MultiCore/Lock.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/Examples/MultiCore/Lock.TC):
 
@@ -168,6 +168,15 @@ The vectors used between cores:
 Only core 0 has a timer, the PIT. Each tick it forwards `I_TIMER` to every other core, so they
 run the same `IRQ_TIMER` code and acknowledge their APIC instead of the PIC. See
 [Interrupts and timers](interrupts.md#the-timer-interrupt).
+
+The other cores acknowledge with a write to `dev.uncached_alias+LAPIC_EOI` in `IRQ_TIMER` and
+`INT_WAKE` ([KInts.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KInts.TC)).
+TempleOS loaded `&dev` there with `MOV EAX,&dev`, an immediate the AOT compiler doesn't put in the
+kernel's load-time patch table, so it held `dev`'s offset in the kernel file (`0x4490`), not its
+address, and the cores read the "alias" from address `0x44A0`. That memory is 0 after a BIOS boot,
+so the write reached the APIC by luck. After a UEFI boot on a MacBook Pro it isn't, and every other
+core took a general protection fault on its first timer tick. The code now reads
+`[&dev.uncached_alias]`, which is RIP-relative and needs no patch.
 
 ## Core 0 only
 
@@ -220,14 +229,14 @@ statements, since misuse produces invalid instructions.
 
 ARM64 runs on one core for now. `MultiProc.TC` has `#ifdef ARCH_ARM64` versions:
 
-- `Core0Init` sets `mp_cnt=1`, allocates `cpu_structs`, initializes entry 0 with Adam and sets
+- `Core0Init` sets `mp_cnt=1`, allocates `cpu_structs`, initializes entry 0 with the Anokos task and sets
   `Gs` with `ArmSetGs`. There's no APIC.
 - `Core0StartMP`, `MPIntAll`, `MPNMInt` and `MPAPICInit` are empty, `MPHalt` only sets
   `mp_cnt=1`, and `MPInt` only does the range check. `TSSNew` returns `NULL`.
 - `CPUStructInit`, `CoreAPSethTask`, `JobQue` and `SpawnQue` are shared, so the code is ready
   for more cores. The comment there says they will be started through PSCI on QEMU virt or the
   spin tables on the Raspberry Pi, with the GIC sending inter-processor interrupts.
-- `JobQue` to core 0 queues on Adam, but on ARM64 Adam doesn't run `SrvTaskCont` yet, so such a
+- `JobQue` to core 0 queues on the Anokos task, but on ARM64 the Anokos task doesn't run `SrvTaskCont` yet, so such a
   job isn't run.
 - `LBts`, `LBtr` and `LBtc` compile to exclusive load/store loops (`LDAXR`/`STLXR`) in
   [BackArm64.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Compiler/BackArm64.TC),
@@ -243,5 +252,5 @@ ARM64 runs on one core for now. `MultiProc.TC` has `#ifdef ARCH_ARM64` versions:
   `INT_WAKE`, the timer IRQ on other cores.
 - [KMisc.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Kernel/KMisc.TC):
   `IntCore0TimerHndlr`.
-- [src/Doc/MultiCore.DD](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Doc/MultiCore.DD)
+- [Documentation/MultiCore.DD](https://github.com/LandonDevAnokos/Anokos/blob/main/Documentation/MultiCore.DD)
   and `Examples/MultiCore/`.

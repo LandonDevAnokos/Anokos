@@ -1,4 +1,4 @@
-//ARM64 version of $LK,"KUtils",A="FI:::/Kernel/KUtils.TC"$: the kernel's asm utility routines, with
+//ARM64 version of $LK,"KUtils",A="FI:::/System/Kernel/KUtils.TC"$: the kernel's asm utility routines, with
 //the same labels and results as the x86 originals.
 //
 //TerryC calling convention on ARM64: args on the stack (first at [SP] on

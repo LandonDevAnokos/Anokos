@@ -1,23 +1,23 @@
-//This is executed by the Adam task at boot.
-//See $LK,"Adam Start-up",A="FF:::/Kernel/KMain.TC,\"StartOS"$.
+//This is executed by the Anokos task at boot.
+//See $LK,"Anokos task start-up",A="FF:::/System/Kernel/KMain.TC,\"StartOS"$.
 
 #help_index "Compiler/Directive"
 public extern I8i Option(I64i num,I8i val);
 Option(0,0); //(0,0)=EchoOff   (0,1)=EchoOn
 
-#include "/Kernel/KernelA.TH"
-#include "/Compiler/CompilerA.TH"
-#include "/Kernel/KernelB.TH"
-#include "/Kernel/KernelC.TH"
-#include "/Compiler/CompilerB.TH"
-#include "/Drivers/DrvA.TH"
-#include "/Drivers/DrvC.TH"
+#include "/System/Kernel/KernelA.TH"
+#include "/System/Compiler/CompilerA.TH"
+#include "/System/Kernel/KernelB.TH"
+#include "/System/Kernel/KernelC.TH"
+#include "/System/Compiler/CompilerB.TH"
+#include "/System/Drivers/DrvA.TH"
+#include "/System/Drivers/DrvC.TH"
 
 Option(OPTf_WARN_PAREN,ON);
 Option(OPTf_WARN_DUP_TYPES,ON);
-HashTablePurge(adam_task->hash_table);
+HashTablePurge(anokos_task->hash_table);
 
-#include "/Anokos/MakeAnokos"
+#include "/System/Anokos/MakeAnokos"
 
 RegInit;
 LBts(&sys_run_level,RLf_REGISTRY);
@@ -25,17 +25,60 @@ if (!ins_reg.registered)
   InsUnreg;
 
 if (DrvIsWritable)
-  DirMk("/Tmp"); //Good to have a Tmp
+  DirMk("/System/Tmp"); //Good to have a Tmp
 
 Option(OPTf_WARN_PAREN,OFF);
 Option(OPTf_WARN_DUP_TYPES,OFF);
+
+//System settings. TempleOS kept these in ~/HomeLocalize.TC.
+KbdTypeMatic(0); //Fast key repeat
+local_time_offset=0*60*60*CDATE_FREQ; //Time zone. Do daylight savings by hand.
+ms_hard.scale.x=0.5; //Mouse move scale
+ms_hard.scale.y=0.5;
+ms_hard.scale.z=1.0; //Wheel
+ms_hard.prescale.x=ms_hard.pos.x/ms_hard.scale.x;
+ms_hard.prescale.y=ms_hard.pos.y/ms_hard.scale.y;
+ms_hard.prescale.z=ms_hard.pos.z/ms_hard.scale.z;
+
+U0 UserStartUp()
+{//Runs each time a user task is spawned.
+}
+
+U0 SrvStartUp()
+{//Runs each time a server task is spawned.
+}
+
 LBts(&sys_run_level,RLf_HOME);
 
 #help_index ""
-#include "~/MakeHome"
+#include "/System/Anokos/Opt/Boot/MakeBoot"
+#include "/System/Anokos/Opt/Utils/MakeUtils"
+MapFileLoad("::/System/Kernel/Kernel");
+MapFileLoad("::/System/Compiler/Compiler");
+RemoteStart; //Remote console on UDP port 5150, see /System/Anokos/Remote.TC
+
+//GPU drivers still in development are JIT files, loaded only on the
+//hardware they were tested on.
+U0 GpuDrvsLoad()
+{
+  CPCIDev *p=dev.pci_head.next;
+  while (p!=&dev.pci_head) {
+    if (p->vendor==0x8086 && p->dev_id==0x0D26) {//Iris Pro 5200 (MacBook Pro 11,4)
+      ExeFile("/System/Drivers/Video/IntelGpu.TC");
+      ExePutS("IgGlassOn(FALSE);"); //The compositor's glass blur on the GPU
+      return;
+    }
+    p=p->next;
+  }
+}
+GpuDrvsLoad;
+
+//The desktop environments in this image. tools/anokos_build.py writes
+//this file from its --de option; see /System/Anokos/DeskEnv.TC.
+#include "/System/DesktopEnvironments/Load"
 
 //Anokos boots to its own full-screen terminal: on the VBE framebuffer,
 //or in 80x25 VGA text mode when there is none.
 AnoTermStart;
 
-//After this file, the Adam task enters $LK,"server mode",A="HI:Job"$.
+//After this file, the Anokos task enters $LK,"server mode",A="HI:Job"$.

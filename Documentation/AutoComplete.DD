@@ -1,0 +1,5 @@
+$WW,1$$FG,2$AutoComplete$FG$ keeps the word lists: $LK,"ACInit",A="MN:ACInit"$() collects words from the text files under a directory, and the dictionary in $LK,"::/System/Anokos/AutoComplete"$ holds English words and definitions.  $LK,"ACDDefsPut",A="MN:ACDDefsPut"$() prints the definitions of a word.
+
+The Anokos terminal does not complete words yet.  To jump to the source of a symbol, use $LK,"Man",A="MN:Man"$().
+
+If you have the raw Project Gutenberg dictionary file, you can generate the Anokos processed dictionary files with the stand-alone program $LK,"::/System/Anokos/AutoComplete/ACDictGen.TC"$.

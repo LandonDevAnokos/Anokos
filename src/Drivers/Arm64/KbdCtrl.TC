@@ -1,6 +1,6 @@
-//ARM64 version of the 8042 keyboard controller code in $LK,"Keyboard",A="FI:::/Drivers/Input/Keyboard.TC"$.
+//ARM64 version of the 8042 keyboard controller code in $LK,"Keyboard",A="FI:::/System/Drivers/Input/Keyboard.TC"$.
 //There is no 8042 on ARM64 boards: keys come from the serial console
-//(see $LK,"Arm64/Keyboard",A="FI:::/Drivers/Arm64/Keyboard.TC"$), so these talk to nothing.
+//(see $LK,"Arm64/Keyboard",A="FI:::/System/Drivers/Arm64/Keyboard.TC"$), so these talk to nothing.
 
 U0 KbdCmdSend(I64 port,U8 val)
 {

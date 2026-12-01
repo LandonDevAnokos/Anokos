@@ -23,10 +23,11 @@ The manual page is `docs/manual/drivers.md` in the repository.
 | `Firmware/` | `FwHooks.TC` (what the boot path reports), `ACPI.TC`, `Aml.TC` (ACPI namespace and devices, `AcpiDevRep`), `SMBIOS.TC`, `HwDetect.TC` (CPU, `HwDetect`, `HwRep`) |
 | `Machines/` | Machine profiles: `Machines.TC` and one file per machine |
 | `Storage/` | `DskATA.TC`, `DskATAId.TC` (IDE/ATA/ATAPI), `DskCDDVD.TC` (CD/DVD and ISO images), `RAMDsk.TC`, `DskDrvr.TC` (disks a driver serves, GPT/MBR), `Sdhci.TC` (SD and eMMC, `MmcRep`) |
-| `Usb/` | `Xhci.TC`, `UsbCore.TC` (the USB task, `UsbRep`), `UsbHid.TC` (keyboards, pointers), `UsbMsc.TC` (drives) |
+| `Usb/` | `Xhci.TC`, `UsbCore.TC` (the USB task, `UsbRep`), `UsbHid.TC` (keyboards, pointers), `UsbMsc.TC` (drives), `UsbNet.TC` (Ethernet adapters) |
+| `Net/` | `Net.TC` (Ethernet, ARP, IPv4, ICMP, UDP), `Dhcp.TC` (DHCP client), `BrcmFmac.TC` (BCM43602 Wi-Fi; its firmware is in `src/Firmware/`) |
 | `FileSys/` | `FileSysRedSea.TC`, `FileSysFAT.TC` |
 | `Input/` | `Keyboard.TC`, `Mouse.TC` (PS/2 through the 8042), `Hid.TC` (HID reports to scan codes and pointer motion), `I2cHid.TC` (I2C touchpads) |
-| `Video/` | `Display.TC` (VBE framebuffer and VGA text raw console) |
+| `Video/` | `Display.TC` (VBE framebuffer and VGA text raw console), `IntelGpu.TC` (Iris Pro 5200: the glass blur on the GPU; a JIT file that `StartOS.TC` loads on that GPU only, not in the kernel) |
 | `Timer/` | `Timers.TC` (PIT, HPET), `RtcCmos.TC` (CMOS clock) |
 | `Power/` | `Power.TC` (`PowerOff`, `Reboot`, ACPI registers) |
 | `Arm64/` | ARM64 board drivers: `Board.TC`, `Serial.TC` (PL011), `IntCtrl.TC` (GICv2, BCM2836), `RtcPL031.TC`, `Video.TC` (ramfb, mailbox), `Keyboard.TC`, `KbdCtrl.TC`, `Mouse.TC`, `MsHard.TC`, `Ata.TC` (stand-ins), `Platform.TC` (devices for the driver model) |
@@ -50,7 +51,7 @@ kernel first needs them, because TerryC compiles in one pass: `Display` early
 `Bus/PCIBIOS` and `Bus/PCI` before the block layer, `Storage/*` and
 `FileSys/*` through `Kernel/BlkDev/MakeBlkDev.TC`, `Timer/RtcCmos` through
 `Kernel/KDate.TC`. Everything else comes in through `MakeDrivers.TC`.
-Paths are absolute (`#include "/Drivers/..."`).
+Paths are absolute (`#include "/System/Drivers/..."`).
 
 ARM64 keeps the `#ifdef ARCH_ARM64` structure: a shared file includes the
 ARM64 version from `Drivers/Arm64` where it used to include

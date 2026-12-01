@@ -1,4 +1,4 @@
-//ARM64 interrupt controllers, moved from $LK,"Arm64/KInts",A="FI:::/Kernel/Arm64/KInts.TC"$:
+//ARM64 interrupt controllers, moved from $LK,"Arm64/KInts",A="FI:::/System/Kernel/Arm64/KInts.TC"$:
 //  GICv2		QEMU virt, Raspberry Pi 4 and 5 (GIC-400)
 //  BCM2836 local	Raspberry Pi 3 (per-core timer interrupts)
 //Addresses come from $LK,"arm_board",A="MN:arm_board"$. ArmIrq() asks the controller which IRQ
@@ -69,7 +69,7 @@ U0 ArmIrqEnable(I64 irq,Bool val=TRUE)
 }
 
 U0 ArmIrq()
-{//Called from $LK,"ARM64_IRQ",A="FF:::/Kernel/Arm64/KStart.TC,ARM64_IRQ"$ with IRQs masked.
+{//Called from $LK,"ARM64_IRQ",A="FF:::/System/Kernel/Arm64/KStart.TC,ARM64_IRQ"$ with IRQs masked.
   U32 iar;
   if (arm_board.gicc_base) {
     while (TRUE) {
