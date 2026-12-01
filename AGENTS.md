@@ -35,7 +35,7 @@ ARM64 (QEMU `virt`, Raspberry Pi 3/4; boots to the terminal, in progress).
 | `src/Boot/` | boot loaders, built by terryc in stage 2: `BootDisk` (BIOS MBR + stage 2), `BootEFI` (UEFI, PE32+ by `tools/mkefi.py`) |
 | `src/Compiler/` | TerryC compiler and assemblers (x86-64 and ARM64 back ends) |
 | `src/Anokos/` | system layer, JIT-compiled at boot (DolDoc, utilities, `Term.TC` terminal, `Gfx`/`Wnd` display layer, `DeskEnv.TC` desktop framework, `Fonts/`) |
-| `src/DesktopEnvironments/` | desktop environments, one folder each with a `Load.TC`: `FdeFa` (Windows 7 style, the default), `AnoDesk` (Xfce-like) |
+| `src/DesktopEnvironments/` | desktop environments, one folder each with a `Load.TC`: `FdeFa` (Windows 7 style, the default), `AnoDesk` (Xfce-like). FdeFa is developed in its own repository, [AnokosFdeFa](https://github.com/LandonDevAnokos/AnokosFdeFa), and Task Monitor (`FdeFa/TaskMonitor`) in [AnokosTaskMonitor](https://github.com/LandonDevAnokos/AnokosTaskMonitor); see "Desktop repositories" below |
 | `src/StartOS.TC` | runs at boot after the kernel: settings, utilities, map files, desktop environments, then the terminal |
 | `src/Home/`, `src/Apps/`, `src/Misc/`, `src/Downloads/` | the user's files (`/Home` in the image) |
 | `src/0000Boot/0000Kernel.BIN.C`, `src/Compiler/Compiler.BIN`, `*.MAP` | generated binaries, checked in |
@@ -53,6 +53,19 @@ The built image isn't laid out like `src/`. The system is under `/System` (`/Sys
 `tools/terryc/vfs.py` is the mapping; terryc and `tools/anokos_build.py` both use it. Source
 paths use the image names: `#include "/System/Kernel/KernelA.TH"`. A new top-level folder in
 `src/` needs an `IMAGE_DIRS` entry.
+
+## Desktop repositories
+
+FdeFa and Task Monitor each have their own repository, so work on them doesn't need this one.
+The copies here are what Anokos builds with, and stay in sync:
+
+- FdeFa: [AnokosFdeFa](https://github.com/LandonDevAnokos/AnokosFdeFa), checked out next to
+  this repository (`../AnokosFdeFa`). Its `tools/sync.py` copies `src/` to and from
+  `src/DesktopEnvironments/FdeFa` byte for byte. If you change FdeFa here (for an OS change
+  that needs it), run `python ../AnokosFdeFa/tools/sync.py from-anokos` and commit the same
+  change there too.
+- Task Monitor: [AnokosTaskMonitor](https://github.com/LandonDevAnokos/AnokosTaskMonitor); its
+  `tools/install.py` copies it into `FdeFa/TaskMonitor` and adds its hooks.
 
 ## Hard rules
 

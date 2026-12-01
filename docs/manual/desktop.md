@@ -278,7 +278,10 @@ To add one, make a folder with a `Load.TC` that calls `DeskEnvAdd`, and draw wit
 FdeFa, the Fancy Desktop Environment For Anokos, is the default. It looks like Windows 7 with Aero
 glass, with two differences: the taskbar floats above the bottom of the screen and stops short of
 the right side, and the start button sits in the bottom right corner. The code is in
-[src/DesktopEnvironments/FdeFa](https://github.com/LandonDevAnokos/Anokos/blob/main/src/DesktopEnvironments/FdeFa):
+[src/DesktopEnvironments/FdeFa](https://github.com/LandonDevAnokos/Anokos/blob/main/src/DesktopEnvironments/FdeFa).
+It is developed in its own repository, [AnokosFdeFa](https://github.com/LandonDevAnokos/AnokosFdeFa),
+whose `tools/sync.py` keeps the two copies the same and `tools/try.py` builds and boots Anokos
+with it.
 
 | File | What |
 | --- | --- |
