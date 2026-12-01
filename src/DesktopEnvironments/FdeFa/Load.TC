@@ -1,6 +1,8 @@
 //FdeFa, the Fancy Desktop Environment For Anokos: a Windows 7 style
 //desktop with Aero glass windows. Desktop("FdeFa"); starts it.
 //The icons are made by tools/fdefa_art.py, the fonts by tools/mkfont.py.
+//Source: https://github.com/LandonDevAnokos/AnokosFdeFa (tools/sync.py
+//copies it here).
 Cd(__DIR__);;
 Option(OPTf_WARN_PAREN,OFF);
 #include "FdeDefs"
