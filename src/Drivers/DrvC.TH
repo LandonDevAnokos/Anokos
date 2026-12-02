@@ -131,5 +131,12 @@ public extern U0 BrcmCons();
 
 #help_index "Drivers/Power"
 public extern U0 PowerOff();
+public extern Bool SmcUp();
+public extern Bool SmcRead(U8 *key,U8 *buf,I64 len);
+public extern I64 SmcKeyInfo(U8 *key,U8 *type=NULL);
+public extern U0 SmcKeyRep(U8 *key);
+public extern Bool BatteryGet(CBattery *b);
+public extern I64 BatteryPct();
+public extern U0 BatteryRep();
 
 #help_index ""

@@ -108,8 +108,20 @@ only key management offered.
 firmware's supplicant), gives the passphrase with `WLC_SET_WSEC_PMK` (the firmware derives the
 key), then `WLC_SET_SSID`. It waits for the link-up event and the WPA handshake event with state 6
 ("keyed"). It then creates a send ring ("flow ring"), registers the `wlan` interface with the
-stack and runs DHCP. If the link drops, the interface loses its address. WPA3-only and WEP
-networks can't be joined, and the password isn't saved.
+stack and runs DHCP. WPA3-only and WEP networks can't be joined, and the password isn't saved
+on disk.
+
+**Drops.** Access points sometimes drop a client: the MacBook's router sends a deauthentication
+with reason 2 ("previous authentication no longer valid") now and then. The firmware usually
+joins again by itself at once. On a deauthentication, disassociation or link-down event the
+driver marks Wi-Fi as reconnecting but keeps the interface's address (it's the same network).
+`BrTask` marks it connected again when the link and the WPA handshake are back. If they aren't
+back within 10 seconds, it joins again itself, security settings and password included, every 10
+seconds until it works. After a disassociation the firmware needs the password again, so the
+driver keeps it in memory while connected; `WifiDisconnect` and a new `WifiConnect` wipe it, and
+a disconnect you ask for stays a disconnect. Each drop goes to the driver log with its event and
+reason; `WifiRep` shows the number of drops and rejoins and the last reason. A forced
+disassociation on the MacBook was back in 11 seconds, address unchanged.
 
 **The firmware** is Broadcom's 7.35.177.61 from
 [linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git),

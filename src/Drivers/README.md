@@ -29,7 +29,7 @@ The manual page is `docs/manual/drivers.md` in the repository.
 | `Input/` | `Keyboard.TC`, `Mouse.TC` (PS/2 through the 8042), `Hid.TC` (HID reports to scan codes and pointer motion), `I2cHid.TC` (I2C touchpads) |
 | `Video/` | `Display.TC` (VBE framebuffer and VGA text raw console), `IntelGpu.TC` (Iris Pro 5200: the glass blur on the GPU; a JIT file that `StartOS.TC` loads on that GPU only, not in the kernel) |
 | `Timer/` | `Timers.TC` (PIT, HPET), `RtcCmos.TC` (CMOS clock) |
-| `Power/` | `Power.TC` (`PowerOff`, `Reboot`, ACPI registers) |
+| `Power/` | `Power.TC` (`PowerOff`, `Reboot`, ACPI registers), `AppleSmc.TC` (Apple SMC; the battery on Macs: `BatteryGet`, `BatteryRep`) |
 | `Arm64/` | ARM64 board drivers: `Board.TC`, `Serial.TC` (PL011), `IntCtrl.TC` (GICv2, BCM2836), `RtcPL031.TC`, `Video.TC` (ramfb, mailbox), `Keyboard.TC`, `KbdCtrl.TC`, `Mouse.TC`, `MsHard.TC`, `Ata.TC` (stand-ins), `Platform.TC` (devices for the driver model) |
 
 ## Why the file systems are here

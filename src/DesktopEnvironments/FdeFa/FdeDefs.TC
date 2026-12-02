@@ -92,6 +92,7 @@ public class CFdeGlbls
 	desk_cnt,desk_hot,desk_cell_w,desk_cell_h,
 	task_cnt,task_bw,task_hot,tray_x,
 	tray_net_x,tray_net_w,wifi_sig,	//The network icon; FdeWifiSig
+	bat_st,			//The battery, as FdeBatSt
 	icon_cnt;
   CFdeDeskIcon desk[FDE_DESK_MAX];
   CFdeTaskBttn task_b[WND_MAX];

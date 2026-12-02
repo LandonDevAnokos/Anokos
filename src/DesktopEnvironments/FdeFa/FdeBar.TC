@@ -106,6 +106,35 @@ Bool FdeTaskFocused(CFdeTaskBttn *b)
   return FALSE;
 }
 
+I64 FdeBatSt()
+{//The battery as one number, so the taskbar redraws when it changes: -1
+//without a battery, else percent*4, +2 charging, +1 on AC power.
+  CBattery b;
+  if (!BatteryGet(&b))
+    return -1;
+  return b.pct*4+2*b.charging+b.ac;
+}
+
+public U0 FdeBatteryDraw(CGfxSurf *s,I64 x,I64 y,I64 pct,Bool charging,
+	U32 c=0xFFFFFFFF)
+{//A battery 22x11 (times the UI scale), filled to pct: green while
+//charging, red at 10% and below.
+  I64 S=fde.s,w=20*S,h=11*S,fw;
+  U32 fill=c;
+  if (charging)
+    fill=0xFF7CE06B;
+  else if (pct<=10)
+    fill=0xFFFF5040;
+  GfxFillA(s,x,y,w,S,c,GFXM_SET);		//Outline
+  GfxFillA(s,x,y+h-S,w,S,c,GFXM_SET);
+  GfxFillA(s,x,y,S,h,c,GFXM_SET);
+  GfxFillA(s,x+w-S,y,S,h,c,GFXM_SET);
+  GfxFillA(s,x+w,y+3*S,2*S,h-6*S,c,GFXM_SET);	//The terminal
+  fw=(w-4*S)*ClampI64(pct,0,100)/100;
+  if (fw>0)
+    GfxFillA(s,x+2*S,y+2*S,fw,h-4*S,fill,GFXM_SET);
+}
+
 U0 FdeBarDraw()
 {//Draw the taskbar: glass, buttons, tray and clock.
   CGfxSurf *s=&fde.bar->client;
@@ -117,6 +146,7 @@ U0 FdeBarDraw()
   CGfxSurf *ic;
   CGfxFont *f=fde.f_ui;
   fde.bar_change=wnd.change_cnt;
+  fde.bat_st=FdeBatSt;
   FdeTaskBuild;
   GfxClipAll(s);
   GfxFillA(s,0,0,w,h,0,GFXM_SET);
@@ -153,6 +183,14 @@ U0 FdeBarDraw()
       FdeSignalDraw(s,x,(h-16*S)/2,fde.wifi_sig&7,0xFFFFFFFF,0x60FFFFFF);
       fde.tray_net_x=x;
       fde.tray_net_w=16*S;
+      goto tray_next;
+    }
+    if (i==0 && fde.bat_st>=0) {//Battery: its charge and percent
+      StrPrint(t1,"%d%%",fde.bat_st>>2);
+      bw=GfxFontW(f,t1);
+      x-=bw+4*S+22*S+10*S;
+      GfxFontText(s,x,(h-f->line_h)/2,t1,0xFFFFFF,f,I64_MAX,TRUE);
+      FdeBatteryDraw(s,x+bw+4*S,(h-11*S)/2,fde.bat_st>>2,fde.bat_st&2);
       goto tray_next;
     }
     switch (i) {
