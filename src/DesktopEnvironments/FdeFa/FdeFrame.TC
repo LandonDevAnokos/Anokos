@@ -63,11 +63,11 @@ U0 FdeGlassBand(CWnd *w,I64 x,I64 y,I64 ww,I64 hh,I64 r,Bool act)
 {//Fill part of the frame with glass: the whole frame's rounded shape,
 //clipped to (x,y,ww,hh).
   CGfxSurf *s=w->surf;
-  U32 c0=FDE_GLASS_A,c1=FDE_GLASS_A2;
+  U32 c0=fde.glass_a,c1=fde.glass_a2;
   I64 corners=GFXC_ALL;
   if (!act) {
-    c0=FDE_GLASS_I;
-    c1=FDE_GLASS_I2;
+    c0=fde.glass_i;
+    c1=fde.glass_i2;
   }
   if (w->flags&WNDF_MAXED)
     corners=0;
@@ -164,6 +164,7 @@ U0 FdeThemeInit()
 {//FdeFa's metrics and hooks for the window system. After WndStart().
   I64 S=fde.s;
   CGfxSurf *arrow;
+  FdeGlassMake;
   wnd.border=8*S;
   wnd.title_h=30*S;
   wnd.bttn_sz=20*S;
@@ -181,7 +182,7 @@ U0 FdeThemeInit()
   wnd.work_x0=0;
   wnd.work_y0=0;
   wnd.work_x1=gfx.w;
-  wnd.work_y1=fde.bar_y-fde.margin;
+  wnd.work_y1=fde.bar_y;
   if (S>1) {//A bigger arrow for big screens
     arrow=GfxImgTxt(12,19,"XFF000000oFFFFFFFF",WndArrowTxt);
     GfxCursorSet(GfxScale(arrow,12*S,19*S),0,0);

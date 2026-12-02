@@ -1,0 +1,574 @@
+//FdeFa Settings: window color (the glass, as Windows 7 lets you choose it)
+//and the desktop background.  Changes show at once; Save changes keeps
+//them, Cancel (or closing the window) puts the old ones back.
+
+#help_index "Desktop/FdeFa"
+
+extern U0 FdeWallpaper(U8 *filename=NULL);
+
+#define FSET_COLOR	0	//Pages
+#define FSET_WALL	1
+#define FSET_PAGES	2
+
+#define FSET_SWATCHES	16
+#define FSET_WALLS_MAX	32
+
+//Things under the mouse
+#define FSI_NAV		100	//+page
+#define FSI_SWATCH	200	//+swatch
+#define FSI_TRANS	300	//Enable transparency
+#define FSI_SLIDER	400	//+slider
+#define FSI_SAVE	500
+#define FSI_CANCEL	501
+#define FSI_WALL	600	//+wallpaper
+
+#define FSS_INTENSITY	0	//Sliders
+#define FSS_HUE		1
+#define FSS_SAT		2
+#define FSS_BRI		3
+#define FSS_CNT		4
+
+U32 fset_colors[FSET_SWATCHES]={
+  0x6E9CC8,0x2C4C8C,0x2E8CA0,0x3E8E3A,0x8CC63F,0xF0C030,0xF08A24,0xC8283C,
+  0xD0308C,0xF0A0B8,0x8A4CB8,0xB8A0E0,0xA89880,0x6A4428,0x667788,0xE0E8F0};
+U8 *fset_names="Sky\0Twilight\0Sea\0Leaf\0Lime\0Sun\0Pumpkin\0Ruby\0"
+	"Fuchsia\0Blush\0Violet\0Lavender\0Taupe\0Chocolate\0Slate\0Frost\0";
+
+class CFdeSet
+{
+  CWnd	*w;
+  I64	page,hot,drag,	//drag: the slider being dragged, or -1
+	hue,sat,bri,	//The color mixer
+	old_glass,old_k,old_opaque,
+	wall_cnt;
+  F64	apply_t;	//When the glass was last shown
+  Bool	pending,	//A change not shown yet
+	saved;
+  U8	old_wall[256],
+	*walls[FSET_WALLS_MAX];	//Pictures in ~/Pictures
+};
+
+CFdeSet *fde_set=NULL;
+
+//***** Colors *****
+
+U0 FdeRgb2Hsv(U32 c,I64 *_h,I64 *_s,I64 *_v)
+{//Hue 0-359, saturation and brightness 0-100.
+  I64 r=c>>16&0xFF,g=c>>8&0xFF,b=c&0xFF,mx,mn,d,h=0;
+  mx=MaxI64(r,MaxI64(g,b));
+  mn=MinI64(r,MinI64(g,b));
+  d=mx-mn;
+  if (d) {
+    if (mx==r)
+      h=60*(g-b)/d;
+    else if (mx==g)
+      h=60*(b-r)/d+120;
+    else
+      h=60*(r-g)/d+240;
+    if (h<0) h+=360;
+  }
+  *_h=h;
+  if (mx)
+    *_s=d*100/mx;
+  else
+    *_s=0;
+  *_v=mx*100/255;
+}
+
+U32 FdeHsv2Rgb(I64 h,I64 s,I64 v)
+{
+  I64 vv=v*255/100,c=vv*s/100,x,m,r,g,b;
+  h=h%360;
+  x=c*(60-AbsI64(h%120-60))/60;
+  m=vv-c;
+  switch (h/60) {
+    case 0:  r=c; g=x; b=0; break;
+    case 1:  r=x; g=c; b=0; break;
+    case 2:  r=0; g=c; b=x; break;
+    case 3:  r=0; g=x; b=c; break;
+    case 4:  r=x; g=0; b=c; break;
+    default: r=c; g=0; b=x;
+  }
+  return (r+m)<<16|(g+m)<<8|(b+m);
+}
+
+U0 FsetShow(CFdeSet *st)
+{//Show the glass as it is now set.
+  st->pending=FALSE;
+  st->apply_t=tS;
+  if (fde.running && fde.wd)
+    TaskMsg(fde.task,0,WND_MSG_CMD,FDE_CMD_THEME,fde.wd,0);
+}
+
+U0 FsetChanged(CFdeSet *st)
+{//The glass changed: show it, but not more than 12 times a second while
+//a slider is dragged.
+  if (st->drag<0 || tS-st->apply_t>0.08)
+    FsetShow(st);
+  else
+    st->pending=TRUE;
+}
+
+U0 FsetColor(CFdeSet *st,U32 c)
+{//A new color, from a swatch: the mixer follows it.
+  fde_cfg.glass=c&0xFFFFFF;
+  FdeRgb2Hsv(c,&st->hue,&st->sat,&st->bri);
+}
+
+//***** Layout *****
+
+I64 FsetNavW()
+{
+  return 180*fde.s;
+}
+
+I64 FsetX0()
+{//Left edge of the page
+  return FsetNavW+24*fde.s;
+}
+
+U0 FsetSwatchRect(I64 i,I64 *_x,I64 *_y,I64 *_w)
+{
+  I64 S=fde.s;
+  *_w=46*S;
+  *_x=FsetX0+i%8*56*S;
+  *_y=84*S+i/8*56*S;
+}
+
+U0 FsetSliderRect(I64 i,I64 *_x,I64 *_y,I64 *_w)
+{//The track of slider i (the thumb is taller).
+  I64 S=fde.s;
+  *_x=FsetX0+120*S;
+  *_w=300*S;
+  if (i==FSS_INTENSITY)
+    *_y=258*S;
+  else
+    *_y=316*S+(i-FSS_HUE)*32*S;
+}
+
+I64 FsetSliderMax(I64 i)
+{
+  switch (i) {
+    case FSS_HUE: return 359;
+    case FSS_INTENSITY: return 100;
+  }
+  return 100;
+}
+
+I64 FsetSliderVal(CFdeSet *st,I64 i)
+{
+  switch (i) {
+    case FSS_INTENSITY: return fde_cfg.glass_k;
+    case FSS_HUE: return st->hue;
+    case FSS_SAT: return st->sat;
+  }
+  return st->bri;
+}
+
+U0 FsetSliderSet(CFdeSet *st,I64 i,I64 x)
+{//The slider's thumb moved to x (client coordinates).
+  I64 tx,ty,tw,v;
+  FsetSliderRect(i,&tx,&ty,&tw);
+  v=ClampI64((x-tx)*FsetSliderMax(i)/tw,0,FsetSliderMax(i));
+  switch (i) {
+    case FSS_INTENSITY:
+      fde_cfg.glass_k=MaxI64(v,10);
+      break;
+    case FSS_HUE: st->hue=v; break;
+    case FSS_SAT: st->sat=v; break;
+    case FSS_BRI: st->bri=v; break;
+  }
+  if (i!=FSS_INTENSITY)
+    fde_cfg.glass=FdeHsv2Rgb(st->hue,st->sat,st->bri);
+  FsetChanged(st);
+}
+
+U0 FsetBttnRect(I64 id,CGfxSurf *s,I64 *_x,I64 *_y,I64 *_w,I64 *_h)
+{
+  I64 S=fde.s;
+  *_w=100*S;
+  *_h=26*S;
+  *_y=s->h-*_h-14*S;
+  *_x=s->w-16*S-*_w;
+  if (id==FSI_SAVE)
+    *_x-=*_w+10*S;
+}
+
+I64 FsetWallY(I64 i)
+{
+  return 70*fde.s+i*30*fde.s;
+}
+
+I64 FsetAt(CFdeSet *st,I64 x,I64 y)
+{//What is at client point (x,y).
+  I64 S=fde.s,i,bx,by,bw,bh;
+  CGfxSurf *s=&st->w->client;
+  if (x<FsetNavW) {
+    for (i=0;i<FSET_PAGES;i++)
+      if (16*S+i*32*S<=y<16*S+i*32*S+28*S)
+	return FSI_NAV+i;
+    return -1;
+  }
+  for (i=FSI_SAVE;i<=FSI_CANCEL;i++) {
+    FsetBttnRect(i,s,&bx,&by,&bw,&bh);
+    if (bx<=x<bx+bw && by<=y<by+bh)
+      return i;
+  }
+  if (st->page==FSET_COLOR) {
+    for (i=0;i<FSET_SWATCHES;i++) {
+      FsetSwatchRect(i,&bx,&by,&bw);
+      if (bx<=x<bx+bw && by<=y<by+bw)
+	return FSI_SWATCH+i;
+    }
+    if (FsetX0<=x<FsetX0+200*S && 222*S<=y<242*S)
+      return FSI_TRANS;
+    for (i=0;i<FSS_CNT;i++) {
+      FsetSliderRect(i,&bx,&by,&bw);
+      if (bx-8*S<=x<bx+bw+8*S && by-10*S<=y<by+16*S)
+	return FSI_SLIDER+i;
+    }
+  } else {
+    for (i=0;i<st->wall_cnt+1;i++) {
+      by=FsetWallY(i);
+      if (FsetX0<=x<s->w-16*S && by<=y<by+28*S)
+	return FSI_WALL+i;
+    }
+  }
+  return -1;
+}
+
+//***** Drawing *****
+
+U0 FsetSwatchDraw(CGfxSurf *s,I64 x,I64 y,I64 w,U32 c,Bool sel,Bool hot)
+{//A color in a glass tile.
+  I64 S=fde.s;
+  if (sel || hot) {
+    GfxRRect(s,x-4*S,y-4*S,w+8*S,w+8*S,6*S,0xFFE5F3FB,0xFFCCE8FF);
+    if (sel)
+      GfxRRectLine(s,x-4*S,y-4*S,w+8*S,w+8*S,6*S,0xFF3C7FB1);
+    else
+      GfxRRectLine(s,x-4*S,y-4*S,w+8*S,w+8*S,6*S,0xFF99D1FF);
+  }
+  GfxRRect(s,x,y,w,w,4*S,FdeArgb(255,FdeRgbMix(c,0xFFFFFF,25)),
+	FdeArgb(255,GfxShade(c,85)));
+  GfxRRect(s,x,y,w,w/2,4*S,0x80FFFFFF,0x18FFFFFF,GFXM_OVER,GFXC_TOP);
+  GfxRRectLine(s,x,y,w,w,4*S,0xFF6D7C8C);
+  GfxRRectLine(s,x+1,y+1,w-2,w-2,3*S,0x70FFFFFF);
+}
+
+U0 FsetSliderDraw(CFdeSet *st,CGfxSurf *s,I64 i)
+{
+  I64 S=fde.s,x,y,w,th=6*S,j,v,tx;
+  U32 c;
+  U8 *label,num[16];
+  FsetSliderRect(i,&x,&y,&w);
+  switch (i) {
+    case FSS_INTENSITY: label="Color intensity:"; break;
+    case FSS_HUE: label="Hue:"; break;
+    case FSS_SAT: label="Saturation:"; break;
+    default: label="Brightness:";
+  }
+  FdeText(s,FsetX0,y+(th-fde.f_ui->line_h)/2,label,FDE_TEXT);
+  for (j=0;j<w;j++) {//The track shows what the slider does
+    switch (i) {
+      case FSS_INTENSITY:
+	c=FdeRgbMix(0xFFFFFF,fde_cfg.glass,j*100/w);
+	break;
+      case FSS_HUE:
+	c=FdeHsv2Rgb(j*359/w,100,100);
+	break;
+      case FSS_SAT:
+	c=FdeHsv2Rgb(st->hue,j*100/w,MaxI64(st->bri,20));
+	break;
+      default:
+	c=FdeHsv2Rgb(st->hue,st->sat,j*100/w);
+    }
+    GfxFillA(s,x+j,y,1,th,FdeArgb(255,c),GFXM_SET);
+  }
+  GfxRRectLine(s,x-1,y-1,w+2,th+2,2*S,0xFF8D99A6);
+  v=FsetSliderVal(st,i);
+  tx=x+v*w/FsetSliderMax(i);
+  GfxRRect(s,tx-5*S,y-6*S,10*S,th+12*S,3*S,0xFFF6F8FB,0xFFC9D4E0);
+  if (st->hot==FSI_SLIDER+i || st->drag==i)
+    GfxRRectLine(s,tx-5*S,y-6*S,10*S,th+12*S,3*S,0xFF3C7FB1);
+  else
+    GfxRRectLine(s,tx-5*S,y-6*S,10*S,th+12*S,3*S,0xFF707070);
+  if (i==FSS_INTENSITY)
+    StrPrint(num,"%d%%",v);
+  else
+    StrPrint(num,"%d",v);
+  FdeText(s,x+w+16*S,y+(th-fde.f_ui->line_h)/2,num,FDE_TEXT_DIM);
+}
+
+U0 FsetColorPage(CFdeSet *st,CGfxSurf *s)
+{
+  I64 S=fde.s,i,x,y,w,cur=-1;
+  U8 name[48];
+  FdeText(s,FsetX0,20*S,"Window color",0x1E3287,fde.f_big);
+  FdeText(s,FsetX0,48*S,
+	"Change the color of window borders, the Start menu and the taskbar.",
+	FDE_TEXT,NULL,s->w-FsetX0-16*S);
+  for (i=0;i<FSET_SWATCHES;i++) {
+    FsetSwatchRect(i,&x,&y,&w);
+    if (fset_colors[i]==fde_cfg.glass)
+      cur=i;
+    FsetSwatchDraw(s,x,y,w,fset_colors[i],fset_colors[i]==fde_cfg.glass,
+	  st->hot==FSI_SWATCH+i);
+  }
+  if (cur>=0)
+    StrPrint(name,"Current color: %z",cur,fset_names);
+  else
+    StrPrint(name,"Current color: custom");
+  FdeText(s,FsetX0,196*S,name,FDE_TEXT);
+//Enable transparency
+  y=224*S;
+  GfxRRect(s,FsetX0,y,16*S,16*S,2*S,0xFFFFFFFF,0xFFE8ECF0);
+  if (st->hot==FSI_TRANS)
+    GfxRRectLine(s,FsetX0,y,16*S,16*S,2*S,0xFF3C7FB1);
+  else
+    GfxRRectLine(s,FsetX0,y,16*S,16*S,2*S,0xFF707070);
+  if (!fde_cfg.glass_opaque)
+    for (i=0;i<2*S;i++) {//A check mark
+      GfxLine(s,FsetX0+3*S,y+8*S+i,FsetX0+6*S,y+11*S+i,0x1E3287);
+      GfxLine(s,FsetX0+6*S,y+11*S+i,FsetX0+12*S,y+4*S+i,0x1E3287);
+    }
+  FdeText(s,FsetX0+24*S,y+(16*S-fde.f_ui->line_h)/2,"Enable transparency",
+	FDE_TEXT);
+  FsetSliderDraw(st,s,FSS_INTENSITY);
+  FdeText(s,FsetX0,286*S,"Color mixer",FDE_TEXT,fde.f_bold);
+  GfxFillA(s,FsetX0+90*S,293*S,s->w-FsetX0-106*S,1,0xFFD6E0EC,GFXM_SET);
+  for (i=FSS_HUE;i<FSS_CNT;i++)
+    FsetSliderDraw(st,s,i);
+}
+
+U0 FsetWallPage(CFdeSet *st,CGfxSurf *s)
+{
+  I64 S=fde.s,i,y;
+  U8 *path,*label,name[64];
+  CGfxSurf *ic;
+  Bool sel;
+  FdeText(s,FsetX0,20*S,"Desktop background",0x1E3287,fde.f_big);
+  FdeText(s,FsetX0,48*S,"Choose a picture. Put JPEG or GFX files in "
+	"~/Pictures to see them here.",FDE_TEXT,NULL,s->w-FsetX0-16*S);
+  for (i=0;i<st->wall_cnt+1;i++) {
+    y=FsetWallY(i);
+    if (y+28*S>s->h-60*S)
+      break;
+    if (i) {
+      path=st->walls[i-1];
+      FdeShowName(name,FdeBaseName(path));
+      label=name;
+    } else {
+      path=FDE_WALL_DFT;
+      label="Starved Rock (the default)";
+    }
+    sel=!StrCmp(path,fde_cfg.wall);
+    if (sel || st->hot==FSI_WALL+i) {
+      GfxRRect(s,FsetX0,y,s->w-FsetX0-16*S,28*S,3*S,0xFFF2F8FD,0xFFDCEBFC);
+      if (sel)
+	GfxRRectLine(s,FsetX0,y,s->w-FsetX0-16*S,28*S,3*S,0xFF7DA2CE);
+      else
+	GfxRRectLine(s,FsetX0,y,s->w-FsetX0-16*S,28*S,3*S,0xFFB8D6FB);
+    }
+    ic=FdeIcon("FileImage",16);
+    if (ic) GfxBlitOver(s,FsetX0+8*S,y+(28*S-ic->h)/2,ic);
+    FdeText(s,FsetX0+32*S,y+(28*S-fde.f_ui->line_h)/2,label,FDE_TEXT);
+  }
+}
+
+U0 FsetDraw(CFdeSet *st)
+{
+  CGfxSurf *s=&st->w->client;
+  I64 S=fde.s,i,y,bx,by,bw,bh;
+  U8 *l;
+  CGfxSurf *ic;
+  GfxFillA(s,0,0,s->w,s->h,0xFFFFFFFF,GFXM_SET);
+//Navigation pane
+  GfxRRect(s,0,0,FsetNavW,s->h,0,0xFFF1F6FB,0xFFDCE7F3,GFXM_SET,0);
+  GfxFillA(s,FsetNavW-1,0,1,s->h,0xFFC5D3E3,GFXM_SET);
+  for (i=0;i<FSET_PAGES;i++) {
+    y=16*S+i*32*S;
+    if (i==FSET_COLOR) {
+      l="Window color";
+      ic=FdeIcon("Settings",16);
+    } else {
+      l="Desktop background";
+      ic=FdeIcon("Pictures",16);
+    }
+    if (i==st->page || st->hot==FSI_NAV+i) {
+      GfxRRect(s,6*S,y,FsetNavW-12*S,28*S,3*S,0xFFFFFFFF,0xFFE5F0FB);
+      GfxRRectLine(s,6*S,y,FsetNavW-12*S,28*S,3*S,0xFF9DBCE0);
+    }
+    if (ic) GfxBlitOver(s,14*S,y+(28*S-ic->h)/2,ic);
+    if (i==st->page)
+      FdeText(s,38*S,y+(28*S-fde.f_bold->line_h)/2,l,0x1E3287,fde.f_bold);
+    else
+      FdeText(s,38*S,y+(28*S-fde.f_ui->line_h)/2,l,0x1E3287);
+  }
+  if (st->page==FSET_COLOR)
+    FsetColorPage(st,s);
+  else
+    FsetWallPage(st,s);
+  FsetBttnRect(FSI_SAVE,s,&bx,&by,&bw,&bh);
+  FdeBttnDraw(s,bx,by,bw,bh,"Save changes",st->hot==FSI_SAVE,TRUE);
+  FsetBttnRect(FSI_CANCEL,s,&bx,&by,&bw,&bh);
+  FdeBttnDraw(s,bx,by,bw,bh,"Cancel",st->hot==FSI_CANCEL);
+  WndUpdate(st->w);
+}
+
+//***** Pictures for the background *****
+
+Bool FsetIsPicture(U8 *name)
+{
+  U8 n[64];
+  I64 len;
+  FdeShowName(n,name);
+  len=StrLen(n);
+  if (len>4 && (!StrICmp(n+len-4,".JPG") || !StrICmp(n+len-4,".GFX")))
+    return TRUE;
+  return len>5 && !StrICmp(n+len-5,".JPEG");
+}
+
+U0 FsetWallsFind(CFdeSet *st)
+{
+  CDirEntry *lst=NULL,*de;
+  try
+    lst=FilesFind("~/Pictures/*");
+  catch
+    Fs->catch_except=TRUE;
+  for (de=lst;de && st->wall_cnt<FSET_WALLS_MAX;de=de->next)
+    if (!(de->attr&RS_ATTR_DIR) && FsetIsPicture(de->name))
+      st->walls[st->wall_cnt++]=StrNew(de->full_name,anokos_task);
+  DirTreeDel(lst);
+}
+
+//***** Input *****
+
+U0 FsetClick(CFdeSet *st,I64 id)
+{
+  if (FSI_NAV<=id<FSI_NAV+FSET_PAGES)
+    st->page=id-FSI_NAV;
+  else if (FSI_SWATCH<=id<FSI_SWATCH+FSET_SWATCHES) {
+    FsetColor(st,fset_colors[id-FSI_SWATCH]);
+    FsetShow(st);
+  } else if (id==FSI_TRANS) {
+    fde_cfg.glass_opaque=!fde_cfg.glass_opaque;
+    FsetShow(st);
+  } else if (id==FSI_WALL)
+    FdeWallpaper;
+  else if (FSI_WALL<id<=FSI_WALL+st->wall_cnt)
+    FdeWallpaper(st->walls[id-FSI_WALL-1]);
+}
+
+U0 FsetRevert(CFdeSet *st)
+{//Cancel: the colors and background from before.
+  fde_cfg.glass=st->old_glass;
+  fde_cfg.glass_k=st->old_k;
+  fde_cfg.glass_opaque=st->old_opaque;
+  if (StrCmp(fde_cfg.wall,st->old_wall))
+    FdeWallpaper(st->old_wall);
+  else
+    FdeCfgSave;
+  FsetShow(st);
+}
+
+U0 FdeSettingsTask(CFdeSet *st)
+{
+  CWndEvt e;
+  I64 S=fde.s,cw=700*S,ch=440*S,i;
+  st->w=WndNew("Settings",(gfx.w-cw)/2,MaxI64(0,(wnd.work_y1-ch)/2-40*S),
+	cw,ch,WND_DFT_FLAGS|WNDF_GLASS|WNDF_CLOSE_MSG,0xFFFFFF,0,
+	FdeIcon("Settings",16));
+  if (!st->w)
+    goto fs_free;
+  FsetDraw(st);
+  while (TRUE) {
+    if (WndEvtGet(&e,0.1)) {
+      switch (e.code) {
+	case WND_MSG_CLOSE:
+	  goto fs_close;
+	case MSG_KEY_DOWN:
+	  if (e.ch==CH_ESC)
+	    goto fs_close;
+	  if (e.ch=='\n') {
+	    st->saved=TRUE;
+	    goto fs_close;
+	  }
+	  break;
+	case MSG_MS_MOVE:
+	  if (st->drag>=0) {
+	    FsetSliderSet(st,st->drag,e.x);
+	    FsetDraw(st);
+	  } else {
+	    i=FsetAt(st,e.x,e.y);
+	    if (i!=st->hot) {
+	      st->hot=i;
+	      FsetDraw(st);
+	    }
+	  }
+	  break;
+	case MSG_MS_L_DOWN:
+	case MSG_MS_L_D_DOWN:
+	  i=FsetAt(st,e.x,e.y);
+	  if (FSI_SLIDER<=i<FSI_SLIDER+FSS_CNT) {
+	    st->drag=i-FSI_SLIDER;
+	    FsetSliderSet(st,st->drag,e.x);
+	    FsetDraw(st);
+	  }
+	  break;
+	case MSG_MS_L_UP:
+	  if (st->drag>=0) {
+	    st->drag=-1;
+	    if (st->pending)
+	      FsetShow(st);
+	    FsetDraw(st);
+	    break;
+	  }
+	  i=FsetAt(st,e.x,e.y);
+	  if (i==FSI_SAVE) {
+	    st->saved=TRUE;
+	    goto fs_close;
+	  }
+	  if (i==FSI_CANCEL)
+	    goto fs_close;
+	  FsetClick(st,i);
+	  FsetDraw(st);
+	  break;
+      }
+    } else if (st->pending)
+      FsetShow(st);
+  }
+fs_close:
+  if (st->saved) {
+    FdeCfgSave;
+    if (st->pending)
+      FsetShow(st);
+  } else
+    FsetRevert(st);
+  WndDel(st->w);
+fs_free:
+  for (i=0;i<st->wall_cnt;i++)
+    Free(st->walls[i]);
+  fde_set=NULL;
+  Free(st);
+}
+
+public U0 FdeSettingsNew()
+{//Open Settings, or bring it to the front.
+  CFdeSet *st;
+  if (fde_set && fde_set->w) {
+    WndActivate(fde_set->w);
+    return;
+  }
+  st=CAlloc(sizeof(CFdeSet),anokos_task);
+  st->hot=-1;
+  st->drag=-1;
+  st->old_glass=fde_cfg.glass;
+  st->old_k=fde_cfg.glass_k;
+  st->old_opaque=fde_cfg.glass_opaque;
+  StrCpy(st->old_wall,fde_cfg.wall);
+  FdeRgb2Hsv(fde_cfg.glass,&st->hue,&st->sat,&st->bri);
+  FsetWallsFind(st);
+  fde_set=st;
+  Spawn(&FdeSettingsTask,st,"Settings");
+}

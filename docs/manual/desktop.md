@@ -276,8 +276,8 @@ To add one, make a folder with a `Load.TC` that calls `DeskEnvAdd`, and draw wit
 ## FdeFa
 
 FdeFa, the Fancy Desktop Environment For Anokos, is the default. It looks like Windows 7 with Aero
-glass, with two differences: the taskbar floats above the bottom of the screen and stops short of
-the right side, and the start button sits in the bottom right corner. The code is in
+glass, with one difference: the start button sits at the right end of the taskbar, in the bottom
+right corner. The code is in
 [src/DesktopEnvironments/FdeFa](https://github.com/LandonDevAnokos/Anokos/blob/main/src/DesktopEnvironments/FdeFa).
 It is developed in its own repository, [AnokosFdeFa](https://github.com/LandonDevAnokos/AnokosFdeFa),
 whose `tools/sync.py` keeps the two copies the same and `tools/try.py` builds and boots Anokos
@@ -292,6 +292,7 @@ with it.
 | `FdeNote.TC` | Notepad |
 | `FdeExpl.TC` | File Explorer |
 | `FdeWifi.TC` | the Wi-Fi window and the tray's signal bars |
+| `FdeSettings.TC` | Settings: window color and desktop background |
 | `TaskMonitor/` | Task Monitor, the task manager ([its own repository](https://github.com/LandonDevAnokos/AnokosTaskMonitor)) |
 | `FdeDesk.TC` | wallpaper and desktop icons |
 | `FdeBar.TC` | taskbar, tray, clock, start button and start menu |
@@ -325,8 +326,17 @@ with it.
   [Networking](networking.md#wi-fi).
 - **Start menu.** The start button or the Windows key. Programs on the left (File Explorer,
   Terminal, Notepad, Photo Viewer, About Anokos), places on the right (Anokos User, Documents,
-  Pictures, Music, Downloads, Computer, Recycle Bin), a box that runs a TerryC command in a new
-  Terminal window, and Shut down, with Restart and Leave Desktop behind the arrow.
+  Pictures, Music, Downloads, Computer, Recycle Bin, Settings), a box that runs a TerryC command
+  in a new Terminal window, and Shut down, with Restart and Leave Desktop behind the arrow.
+- **Settings.** From the start menu, or Personalize on the desktop's menu. **Window color**
+  changes the color of the glass (window frames, taskbar, start menu) as Windows 7 does: 16
+  colors (Sky, the default, Twilight, Sea, Leaf, Lime, Sun, Pumpkin, Ruby, Fuchsia, Blush, Violet,
+  Lavender, Taupe, Chocolate, Slate, Frost), Enable transparency, a color intensity slider and
+  a color mixer (hue, saturation, brightness). Changes show at once; Save changes keeps them in
+  the registry (`Anokos/FdeFa`), Cancel puts the old ones back. `FdeGlassMake` turns the color
+  and intensity into the frame, taskbar and start menu colors; the frames take the color at the
+  intensity's opacity, the taskbar and start menu a dark shade of it. **Desktop background**
+  lists the default and the JPEG and GFX files in `~/Pictures`; a click sets the wallpaper.
 - **File Explorer.** Back and forward, an address bar whose folders you can click, and a search
   box that filters the folder, all on the glass; a command bar (Organize, New folder, Open in
   Terminal); the navigation pane (Favorites, Libraries, the home folder, Computer); the details

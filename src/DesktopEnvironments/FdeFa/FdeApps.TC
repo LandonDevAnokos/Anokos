@@ -6,6 +6,7 @@
 extern CTask *FdeExplNew(U8 *dir);
 extern CTask *FdeNoteNew(U8 *path=NULL);
 extern CTask *FdeTaskMonNew();
+extern U0 FdeSettingsNew();
 
 //***** Buttons *****
 
@@ -390,5 +391,6 @@ public U0 FdeAppRun(I64 app)
     case FDA_NOTEPAD:	FdeNoteNew;		break;
     case FDA_VIEWER:	FdeExplNew("~/Pictures");	break;
     case FDA_TASKMON:	FdeTaskMonNew;		break;
+    case FDA_SETTINGS:	FdeSettingsNew;		break;
   }
 }

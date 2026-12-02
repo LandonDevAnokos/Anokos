@@ -12,6 +12,7 @@ Option(OPTf_WARN_PAREN,OFF);
 #include "FdeNote"
 #include "FdeExpl"
 #include "FdeWifi"
+#include "FdeSettings"
 #include "TaskMonitor/Load"
 #include "FdeDesk"
 #include "FdeBar"
