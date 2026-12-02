@@ -869,8 +869,15 @@ class CBrWifi
   CWifiNet nets[WIFI_NETS_MAX];
   I64	net_cnt,scan_id,state,rssi,drops,psk_state,join_status,
 	ev_type[16],ev_status[16],ev_reason[16],ev_flags[16],ev_w,ev_r;
-  Bool	scanning,scan_done,linked,join_done,pad[4];
+  Bool	scanning,scan_done,linked,join_done,
+	want,		//Connected by WifiConnect, not left: keep it so
+	wpa,		//The network uses WPA2
+	pad[2];
   U8	ssid[WIFI_SSID_LEN+1],bssid[6];
+  F64	lost_t,rejoin_t;	//When the link went, when we last rejoined
+  I64	rejoins,drop_ev,drop_reason;	//The last drop's event and reason
+  U8	pass[64];	//While connected: the password, to join again after a
+			//drop.  Only in memory; wiped by WifiDisconnect.
 };
 
 CBrWifi brw;
@@ -977,11 +984,28 @@ U0 BrEscanResult(I64 status,U8 *d,I64 len)
   }
 }
 
-U0 BrLinkLost()
-{
+extern U8 *BrEventName(I64 type);
+
+U0 BrLinkLost(I64 type,I64 reason)
+{//The link went (the access point deauthenticated us, for example). The
+//firmware often joins again by itself; BrTask notices, or rejoins if it
+//doesn't. The address is kept: it's the same network.
   brw.linked=FALSE;
+  if (brw.state!=WIFI_CONNECTED)
+    return;
   brw.drops++;
-  if (brw.state==WIFI_CONNECTED) {
+  brw.drop_ev=type;
+  brw.drop_reason=reason;
+  DrvrLog("Wi-Fi: lost %s: %s, reason %d\n",brw.ssid,BrEventName(type),
+	reason);
+  if (brw.want) {
+    brw.state=WIFI_JOINING;
+    brw.psk_state=-1;
+    brw.lost_t=tS;
+    brw.rejoin_t=tS;
+    BrSay("Lost %s (%s, reason %d); reconnecting...",brw.ssid,
+	  BrEventName(type),reason);
+  } else {
     brw.state=WIFI_ON;
     if (br.nif)
       br.nif->ip=0;
@@ -1025,14 +1049,14 @@ U0 BrEvent(U8 *pkt,I64 len)
 	brw.linked=TRUE;
 	MemCpy(brw.bssid,em+24,6);
       } else if (brw.linked)
-	BrLinkLost;
+	BrLinkLost(type,reason);
       break;
     case BRE_DEAUTH:
     case BRE_DEAUTH_IND:
     case BRE_DISASSOC:
     case BRE_DISASSOC_IND:
       if (brw.linked)
-	BrLinkLost;
+	BrLinkLost(type,reason);
       break;
   }
 }
@@ -1171,13 +1195,85 @@ U0 BrRxPkt(I64 ifidx,U8 *pkt,I64 len)
     NetRx(br.nif,pkt,len);
 }
 
+#define BR_REJOIN_SECS	10.0	//Rejoin if the firmware hasn't by then
+
+I64 BrJoin(U8 *ssid,U8 *pass)
+{//Set the security (WPA2 with pass, or open) and start joining ssid. The
+//events say how it goes. Returns the firmware's error, 0 if it started.
+  U8 s[36],k[72],*b;
+  I64 n=StrLen(ssid),pn=0,res;
+  if (pass)
+    pn=StrLen(pass);
+  if (pn) {
+    BrVarSetInt("wpa_auth",0x80);	//WPA2 personal
+    BrVarSetInt("wsec",4);		//AES
+    BrCmdInt(BRC_SET_AUTH,0);		//Open system authentication
+    BrVarSetInt("sup_wpa",1);		//The firmware's supplicant
+    b=k;
+    MemSet(b,0,72);
+    *b(U16 *)=pn;
+    *(b+2)(U16 *)=1;			//A passphrase, not a key
+    MemCpy(b+4,pass,pn);
+    res=BrIoctl(BRC_SET_WSEC_PMK,b,69);
+    MemSet(b,0,72);
+    if (res) {
+      BrSay("Setting the password failed (%d).",res);
+      return res;
+    }
+  } else {
+    BrVarSetInt("wpa_auth",0);
+    BrVarSetInt("wsec",0);
+    BrCmdInt(BRC_SET_AUTH,0);
+    BrVarSetInt("sup_wpa",0);
+  }
+  b=s;
+  MemSet(b,0,36);
+  *b(U32 *)=n;
+  MemCpy(b+4,ssid,n);
+  if (res=BrIoctl(BRC_SET_SSID,b,36))
+    BrSay("Joining failed (%d).",res);
+  return res;
+}
+
+U0 BrReconnect()
+{//After a drop (BrLinkLost): back to connected once the link and, for
+//WPA2, the handshake are back (the firmware often joins again by itself);
+//or join again, security settings and all: after a disassociation the
+//firmware's supplicant needs the password again.
+  U8 ip[16];
+  if (brw.linked && (!brw.wpa || brw.psk_state==BR_SUP_KEYED)) {
+    brw.state=WIFI_CONNECTED;
+    DrvrLog("Wi-Fi: back on %s after %d ms\n",brw.ssid,
+	  ToI64((tS-brw.lost_t)*1000));
+    if (br.nif && br.nif->ip)
+      BrSay("Connected to %s, address %s.",brw.ssid,
+	    NetIpStr(br.nif->ip,ip));
+    else
+      BrSay("Connected to %s.",brw.ssid);
+    return;
+  }
+  if (tS-brw.rejoin_t>BR_REJOIN_SECS) {
+    brw.rejoin_t=tS;
+    brw.rejoins++;
+    brw.psk_state=-1;
+    DrvrLog("Wi-Fi: rejoining %s\n",brw.ssid);
+    BrSay("Rejoining %s...",brw.ssid);
+    if (brw.pass[0])
+      BrJoin(brw.ssid,brw.pass);
+    else
+      BrJoin(brw.ssid,NULL);
+  }
+}
+
 U0 BrTask(I64)
-{//Handles the firmware's completions (received frames, events) and reads
-//the signal strength now and then.
+{//Handles the firmware's completions (received frames, events), reads
+//the signal strength now and then, and reconnects after a drop.
   F64 t_rssi=0;
   I32 rssi;
   while (br.up) {
     BrcmPoll;
+    if (brw.want && brw.state==WIFI_JOINING)
+      BrReconnect;
     if (brw.linked && tS-t_rssi>3.0) {
       rssi=0;
       if (!BrIoctl(BRC_GET_RSSI,&rssi,4))
@@ -1313,8 +1409,8 @@ public Bool WifiConnect(U8 *ssid,U8 *pass=NULL,Bool show=TRUE,
 {//Join a network, like WifiConnect("Home","password"), then get an
 //address with DHCP.  No password: an open network.  The chip's firmware
 //does the WPA2 handshake.
-  U8 s[36],k[72],*b,ip[16];
-  I64 n=StrLen(ssid),pn=0,res;
+  U8 ip[16];
+  I64 n=StrLen(ssid),pn=0;
   F64 t0,t_link=0;
   Bool keyed=FALSE;
   if (pass)
@@ -1331,6 +1427,8 @@ public Bool WifiConnect(U8 *ssid,U8 *pass=NULL,Bool show=TRUE,
   if (!WifiUp(show))
     return FALSE;
   br.show=show;
+  brw.want=FALSE;	//Not until this join succeeds: no reconnecting
+  MemSet(brw.pass,0,64);
   if (brw.linked || brw.state==WIFI_CONNECTED) {
     BrIoctl(BRC_DISASSOC,NULL,0);
     Sleep(200);
@@ -1339,40 +1437,13 @@ public Bool WifiConnect(U8 *ssid,U8 *pass=NULL,Bool show=TRUE,
     br.nif->ip=0;
   brw.state=WIFI_JOINING;
   StrCpy(brw.ssid,ssid);
+  brw.wpa=pn>0;
   brw.linked=FALSE;
   brw.psk_state=-1;
   brw.join_done=FALSE;
   brw.ev_r=brw.ev_w;
-  if (pn) {
-    BrVarSetInt("wpa_auth",0x80);	//WPA2 personal
-    BrVarSetInt("wsec",4);		//AES
-    BrCmdInt(BRC_SET_AUTH,0);		//Open system authentication
-    BrVarSetInt("sup_wpa",1);		//The firmware's supplicant
-    b=k;
-    MemSet(b,0,72);
-    *b(U16 *)=pn;
-    *(b+2)(U16 *)=1;			//A passphrase, not a key
-    MemCpy(b+4,pass,pn);
-    res=BrIoctl(BRC_SET_WSEC_PMK,b,69);
-    MemSet(b,0,72);
-    if (res) {
-      BrSay("Setting the password failed (%d).",res);
-      goto wc_fail;
-    }
-  } else {
-    BrVarSetInt("wpa_auth",0);
-    BrVarSetInt("wsec",0);
-    BrCmdInt(BRC_SET_AUTH,0);
-    BrVarSetInt("sup_wpa",0);
-  }
-  b=s;
-  MemSet(b,0,36);
-  *b(U32 *)=n;
-  MemCpy(b+4,ssid,n);
-  if (res=BrIoctl(BRC_SET_SSID,b,36)) {
-    BrSay("Joining failed (%d).",res);
+  if (BrJoin(ssid,pass))
     goto wc_fail;
-  }
   BrSay("Joining %s...",ssid);
   t0=tS;
   while (TRUE) {
@@ -1409,6 +1480,9 @@ public Bool WifiConnect(U8 *ssid,U8 *pass=NULL,Bool show=TRUE,
   br.nif->ip=0;
   br.nif->mask=0;
   brw.state=WIFI_CONNECTED;
+  brw.want=TRUE;
+  if (pn)
+    MemCpy(brw.pass,pass,pn+1);
   BrSay("Connected to %s. Getting an address...",ssid);
   if (DhcpIf(br.nif,show))
     BrSay("Connected to %s, address %s.",ssid,NetIpStr(br.nif->ip,ip));
@@ -1463,6 +1537,8 @@ public U0 WifiDisconnect()
 {//Leave the network.
   if (!br.up)
     return;
+  brw.want=FALSE;
+  MemSet(brw.pass,0,64);
   BrIoctl(BRC_DISASSOC,NULL,0);
   brw.linked=FALSE;
   if (br.nif)
@@ -1522,8 +1598,10 @@ public U0 WifiRep()
     '\n';
   } else
     "Not connected: %s\n",br.status;
-  "rx %d frames, tx %d frames, %d events, %d disconnects\n",br.stat_rx,
-	br.stat_tx,br.stat_events,brw.drops;
+  "rx %d frames, tx %d frames, %d events, %d drops, %d rejoins\n",
+	br.stat_rx,br.stat_tx,br.stat_events,brw.drops,brw.rejoins;
+  if (brw.drops)
+    "Last drop: %s, reason %d\n",BrEventName(brw.drop_ev),brw.drop_reason;
 }
 
 //***** Driver model *****

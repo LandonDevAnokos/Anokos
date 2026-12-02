@@ -315,7 +315,9 @@ with it.
   by app. A click starts the app, brings its window up, minimizes it if it is in front, or goes
   round its windows; right click to start another or close them. On the right: volume, network
   and power icons and the clock. On a computer with a Wi-Fi chip Anokos drives, the network icon
-  is four signal bars, lit by the signal of the network you're on.
+  is four signal bars, lit by the signal of the network you're on. On a computer whose battery
+  Anokos reads (a MacBook, see [Battery](drivers.md#battery)), the power icon is a battery filled
+  to its charge, green while charging and red at 10% or less, with the percent next to it.
 - **Wi-Fi.** Click the network icon. The window starts the chip and lists the networks in range,
   strongest first, with signal bars, security and channel. Click one, type its password and press
   Connect or Enter; it joins and gets an address. The header says what you're connected to and
@@ -423,8 +425,9 @@ ACPI S5 from the DSDT's sleep type, then the power-off ports of QEMU, Bochs and 
 - Everything is drawn by the CPU, except the glass blur on the MacBook Pro 11,4, which uses its
   GPU. A window move recomposes and blurs the glass it touches, which is fine on real hardware
   but slow in a VM without acceleration (QEMU on Windows, for example).
-- FdeFa: the volume and power icons are only pictures (there is no sound or battery driver), File Explorer
-  has no rename, copy or drag and drop, and Notepad has no selection or clipboard.
+- FdeFa: the volume icon is only a picture (there is no sound driver), and so is the power icon
+  where Anokos can't read the battery. File Explorer has no rename, copy or drag and drop, and
+  Notepad has no selection or clipboard.
 - AnoDesk windows can't be resized, and there are no workspaces.
 - Compared with xfdesktop, AnoDesk has no trash, removable-drive or launcher (`.desktop`) icons, no file
   operations (create, rename, copy, delete, drag and drop), no icon size or font settings, no

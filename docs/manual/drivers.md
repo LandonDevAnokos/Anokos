@@ -24,7 +24,7 @@ Chromebook 3180, which most of the new drivers are for, has [its own page](chrom
 | `Net/` | `Net.TC` (the network stack), `Dhcp.TC`, `BrcmFmac.TC` (BCM43602 Wi-Fi); see [Networking](networking.md) |
 | `FileSys/` | RedSea and FAT32 |
 | `Input/` | PS/2 keyboard and mouse; `Hid.TC` (HID reports to scan codes and pointer motion); `I2cHid.TC` (I2C touchpads) |
-| `Video/`, `Timer/`, `Power/` | VBE and VGA text console; PIT, HPET, CMOS clock; power off and reboot |
+| `Video/`, `Timer/`, `Power/` | VBE and VGA text console; PIT, HPET, CMOS clock; power off and reboot, the Mac battery (Apple SMC) |
 | `Arm64/` | PL011 UART, GICv2 and BCM2836 interrupt controllers, PL031 clock, ramfb and mailbox framebuffer, the board table, serial keyboard, storage stand-ins |
 
 The generic layers stay in `src/Kernel`: block devices, drives and the file API
@@ -410,6 +410,27 @@ match a profile entry, `MachNeedDev` shows the one with a driver.
   empty IDT and `INT3`). Ctrl+Alt+Del calls it too.
 
 Both work in VirtualBox; there the reset register (I/O 0x4050) does the reboot.
+
+## Battery
+
+[Power/AppleSmc.TC](https://github.com/LandonDevAnokos/Anokos/blob/main/src/Drivers/Power/AppleSmc.TC)
+reads the battery of Intel Macs from Apple's System Management Controller (SMC), at I/O ports
+0x300 (data) and 0x304 (command and status), with the protocol Linux's `applesmc` uses. Only
+machines whose SMBIOS vendor is Apple are probed, so nothing is written to those ports elsewhere.
+
+- The SMC holds values under four-character keys. `SmcRead(key,buf,len)` reads one,
+  `SmcKeyInfo` gives its length and type, and `SmcKeyRep("B0RM");` prints it. Numbers are
+  big-endian (`ui16`, `si16`, `flag`, ...).
+- `BatteryGet(&b)` fills a `CBattery` (percent, mAh left and when full, current, voltage, cycles,
+  AC power, charging), reading the SMC at most every 2 seconds. The keys are `B0RM` and `B0FC`
+  (charge left and when full), `B0AC` (current, negative while discharging), `B0AV`, `B0CT` and
+  `ACIN` (AC power). `BatteryPct` returns the percent, or -1 without a battery. `BatteryRep;`
+  prints it all.
+- FdeFa's taskbar shows the percent and a battery filled to it (see [FdeFa](desktop.md#fdefa)).
+
+Tested on the MacBook Pro 11,4: 8600 mAh when full, charging and discharging both reported.
+Other machines (ACPI `_BST` batteries, such as the Chromebook 3180's) aren't read yet: that needs
+the ACPI methods to run, and Anokos only reads the AML namespace.
 
 ## GPU
 

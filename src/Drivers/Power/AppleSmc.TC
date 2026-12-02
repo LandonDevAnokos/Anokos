@@ -1,0 +1,236 @@
+//Apple's System Management Controller (SMC), on every Intel Mac, and the
+//battery it reports. The SMC sits at I/O ports 0x300 (data) and 0x304
+//(command and status); the protocol is the one Linux's applesmc driver
+//uses. A key is four characters ("B0RM") and its value 1 to 32 bytes;
+//numbers are big-endian, typed "ui8 ", "ui16", "si16" and so on.
+//
+//$LK,"BatteryGet",A="MN:BatteryGet"$ reads the battery: charge left and when full (B0RM, B0FC),
+//current (B0AC), voltage (B0AV), cycles (B0CT) and AC power (ACIN).
+//$LK,"BatteryRep",A="MN:BatteryRep"$ prints it. Only machines whose SMBIOS vendor is Apple are
+//probed: on other machines nothing is written to those ports.
+
+#define SMC_PORT_DATA	0x300
+#define SMC_PORT_CMD	0x304
+#define SMC_CMD_READ	0x10
+#define SMC_CMD_KEY_INFO 0x13	//Value length, type, flags
+#define SMCS_DATA	1	//A byte is waiting to be read
+#define SMCS_IB_CLOSED	2	//Not taking input
+#define SMCS_BUSY	4	//A command is in progress
+
+#define SMC_BAT_SECS	2.0	//Read the battery at most this often
+
+class CSmcGlbls
+{
+  I64	lock,keys;	//keys: how many the SMC has
+  F64	bat_t;		//When bat was read
+  CBattery bat;
+  Bool	probed,present,pad[6];
+};
+CSmcGlbls smc;
+
+Bool SmcWait(I64 val,I64 mask)
+{//Wait for the status bits in mask to equal val (up to ~0.25 s).
+  I64 us;
+  for (us=16;us<0x20000;us<<=1) {
+    if (InU8(SMC_PORT_CMD)&mask==val)
+      return TRUE;
+    Busy(us);
+  }
+  return FALSE;
+}
+
+Bool SmcSendCmd(I64 cmd)
+{
+  if (!SmcWait(0,SMCS_IB_CLOSED))
+    return FALSE;
+  OutU8(SMC_PORT_CMD,cmd);
+  return TRUE;
+}
+
+Bool SmcSendByte(I64 b)
+{//A byte to the data port. The SMC shows busy once it took the command.
+  if (!SmcWait(0,SMCS_IB_CLOSED) || !SmcWait(SMCS_BUSY,SMCS_BUSY))
+    return FALSE;
+  OutU8(SMC_PORT_DATA,b);
+  return TRUE;
+}
+
+Bool SmcSane()
+{//If busy is stuck, a read command resets the SMC's state machine.
+  if (SmcWait(0,SMCS_BUSY))
+    return TRUE;
+  return SmcSendCmd(SMC_CMD_READ) && SmcWait(0,SMCS_BUSY);
+}
+
+Bool SmcCmd(I64 cmd,U8 *key,U8 *buf,I64 len)
+{//One command with a key; len bytes back. The caller holds smc.lock.
+  I64 i;
+  if (!SmcSane() || !SmcSendCmd(cmd))
+    return FALSE;
+  for (i=0;i<4;i++)
+    if (!SmcSendByte(key[i]))
+      return FALSE;
+  if (!SmcSendByte(len))
+    return FALSE;
+  for (i=0;i<len;i++) {
+    if (!SmcWait(SMCS_DATA|SMCS_BUSY,SMCS_DATA|SMCS_BUSY))
+      return FALSE;
+    buf[i]=InU8(SMC_PORT_DATA);
+  }
+  for (i=0;i<16;i++) {//Drop what it sends beyond len
+    Busy(16);
+    if (!(InU8(SMC_PORT_CMD)&SMCS_DATA))
+      break;
+    InU8(SMC_PORT_DATA);
+  }
+  return SmcWait(0,SMCS_BUSY);
+}
+
+Bool SmcCmdLocked(I64 cmd,U8 *key,U8 *buf,I64 len)
+{
+  Bool res;
+  while (LBts(&smc.lock,0))
+    Yield;
+  res=SmcCmd(cmd,key,buf,len);
+  LBtr(&smc.lock,0);
+  return res;
+}
+
+public Bool SmcUp()
+{//Is there an SMC? Probed once, on Macs only.
+  U8 b[4];
+  if (!smc.probed) {
+    smc.probed=TRUE;
+    if (smbios.sys_vendor && !StrNICmp(smbios.sys_vendor,"Apple",5) &&
+	  SmcCmdLocked(SMC_CMD_READ,"#KEY",b,4)) {
+      smc.keys=b[0]<<24|b[1]<<16|b[2]<<8|b[3];
+      smc.present=TRUE;
+    }
+  }
+  return smc.present;
+}
+
+public Bool SmcRead(U8 *key,U8 *buf,I64 len)
+{//Read len bytes of key's value.
+  if (!SmcUp || !(0<len<=32))
+    return FALSE;
+  return SmcCmdLocked(SMC_CMD_READ,key,buf,len);
+}
+
+public I64 SmcKeyInfo(U8 *key,U8 *type=NULL)
+{//The length of key's value, 0 if there is no such key. type gets its type
+//(4 characters and a 0).
+  U8 info[6];
+  if (!SmcUp)
+    return 0;
+  MemSet(info,0,6);
+  if (!SmcCmdLocked(SMC_CMD_KEY_INFO,key,info,6))
+    return 0;
+  if (type) {
+    MemCpy(type,info+1,4);
+    type[4]=0;
+  }
+  return info[0];
+}
+
+Bool SmcInt(U8 *key,I64 *_val)
+{//A key holding an integer ("ui8 ", "ui16", "si16", "ui32", ...).
+  U8 type[5],buf[8];
+  I64 i,len=SmcKeyInfo(key,type),v=0;
+  if (!(1<=len<=4) || !SmcRead(key,buf,len))
+    return FALSE;
+  for (i=0;i<len;i++)
+    v=v<<8|buf[i];
+  if (type[0]=='s' && v>>(len*8-1)&1)	//Signed: extend the sign
+    v-=1<<(len*8);
+  *_val=v;
+  return TRUE;
+}
+
+public U0 SmcKeyRep(U8 *key)
+{//Print a key's type and value bytes.
+  U8 type[5],buf[32];
+  I64 i,len=SmcKeyInfo(key,type);
+  if (!len) {
+    "%s: no such key\n",key;
+    return;
+  }
+  "%s: %s, %d bytes:",key,type,len;
+  if (SmcRead(key,buf,MinI64(len,32)))
+    for (i=0;i<MinI64(len,32);i++)
+      " %02X",buf[i];
+  else
+    " (read failed)";
+  "\n";
+}
+
+U0 SmcBatRead(CBattery *b)
+{
+  I64 v;
+  MemSet(b,0,sizeof(CBattery));
+  if (!SmcInt("B0FC",&b->full_mah) || b->full_mah<=0 ||
+	!SmcInt("B0RM",&b->rem_mah))
+    return;
+  b->present=TRUE;
+  b->pct=ClampI64((b->rem_mah*100+b->full_mah/2)/b->full_mah,0,100);
+  SmcInt("B0AV",&b->mv);
+  SmcInt("B0AC",&b->ma);
+  SmcInt("B0CT",&b->cycles);
+  SmcInt("B0DC",&b->design_mah);
+  if (SmcInt("ACIN",&v))	//The MacBook Pro 11,4 has ACIN, a flag
+    b->ac=v!=0;
+  else if (SmcInt("AC-W",&v))	//Older Macs
+    b->ac=v>0;
+  else
+    b->ac=b->ma>=0;
+  b->charging=b->ma>0;
+}
+
+public Bool BatteryGet(CBattery *b)
+{//The battery's state (read at most every 2 seconds). FALSE: there is no
+//battery Anokos can read; *b is then all 0.
+  if (!SmcUp) {
+    MemSet(b,0,sizeof(CBattery));
+    return FALSE;
+  }
+  while (LBts(&smc.lock,1))
+    Yield;
+  if (smc.bat_t==0 || tS-smc.bat_t>SMC_BAT_SECS) {
+    SmcBatRead(&smc.bat);
+    smc.bat_t=tS;
+  }
+  MemCpy(b,&smc.bat,sizeof(CBattery));
+  LBtr(&smc.lock,1);
+  return b->present;
+}
+
+public I64 BatteryPct()
+{//Charge in percent, -1 when there is no battery.
+  CBattery b;
+  if (BatteryGet(&b))
+    return b.pct;
+  return -1;
+}
+
+public U0 BatteryRep()
+{//Print the battery's state.
+  CBattery b;
+  if (!BatteryGet(&b)) {
+    if (SmcUp)
+      "No battery (SMC with %d keys).\n",smc.keys;
+    else
+      "No battery that Anokos can read.\n";
+    return;
+  }
+  "Battery: %d%%, %d of %d mAh",b.pct,b.rem_mah,b.full_mah;
+  if (b.design_mah)
+    " (%d when new)",b.design_mah;
+  "\n";
+  if (b.charging)
+    "Charging";
+  else if (b.ac)
+    "On AC power, not charging";
+  else
+    "On battery";
+  ", %d mA at %d mV, %d cycles\n",b.ma,b.mv,b.cycles;
+}

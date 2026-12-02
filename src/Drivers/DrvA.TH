@@ -291,4 +291,15 @@ public class CWifiNet
 	sec;			//WIFI_SEC_*
 };
 
+#help_index "Drivers/Power"
+public class CBattery
+{//The battery, from $LK,"BatteryGet",A="MN:BatteryGet"$.
+  I64	pct,			//Charge, 0-100
+	rem_mah,full_mah,	//Charge left, charge when full (mAh)
+	design_mah,cycles,	//Capacity when new; charge cycles
+	mv,ma;			//Voltage (mV); current (mA, <0 discharging)
+  Bool	present,ac,		//A battery; on AC power
+	charging,pad[5];
+};
+
 #help_index ""

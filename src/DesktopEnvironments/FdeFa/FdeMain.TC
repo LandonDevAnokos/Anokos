@@ -135,7 +135,7 @@ U0 FdeTask(I64)
 	FdeEvt(&e);
       Date2Struct(&ds,Now);
       if (fde.bar_change!=wnd.change_cnt || ds.min!=fde.clock_min ||
-	    FdeWifiSig!=fde.wifi_sig)
+	    FdeWifiSig!=fde.wifi_sig || FdeBatSt!=fde.bat_st)
 	FdeBarDraw;
     } catch {
       PutExcept;

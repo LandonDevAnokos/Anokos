@@ -17,6 +17,7 @@
 #include "/System/Drivers/Machines/Machines"
 #include "/System/Drivers/Timer/Timers"
 #include "/System/Drivers/Power/Power"
+#include "/System/Drivers/Power/AppleSmc"
 #include "/System/Drivers/Bus/PCIRep"
 #include "/System/Drivers/Input/Hid"
 #include "/System/Drivers/Usb/Xhci"
