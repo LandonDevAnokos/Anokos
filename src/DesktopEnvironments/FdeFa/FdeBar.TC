@@ -1,9 +1,9 @@
 //FdeFa taskbar, start button and start menu.
 //
-//The taskbar floats above the bottom of the screen and stops short of
-//the right side, where the start button sits.  Its buttons are the
+//The taskbar runs along the bottom of the screen; the start button sits
+//at its right end, standing a little above it.  Its buttons are the
 //pinned apps (File Explorer, Terminal, Notepad) and the other open
-//windows, grouped by app; the clock and tray are at its right end.
+//windows, grouped by app; the clock and tray are left of the start button.
 
 #help_index "Desktop/FdeFa"
 
@@ -13,13 +13,14 @@ U0 FdeBarLayout()
 {//Where the taskbar and the start button go.
   I64 S=fde.s;
   fde.margin=8*S;
-  fde.bar_h=52*S;
-  fde.orb_sz=64*S;
-  fde.orb_x=gfx.w-fde.margin-fde.orb_sz;
-  fde.orb_y=gfx.h-fde.margin-fde.orb_sz;
-  fde.bar_y=gfx.h-fde.margin-fde.bar_h;
-  fde.bar_x=12*S;
-  fde.bar_w=fde.orb_x-14*S-fde.bar_x;
+  fde.bar_h=48*S;
+  fde.orb_sz=56*S;
+  fde.bar_x=0;
+  fde.bar_y=gfx.h-fde.bar_h;
+  fde.bar_w=gfx.w;
+  fde.orb_x=gfx.w-fde.orb_sz-6*S;
+  fde.orb_y=gfx.h-fde.orb_sz;
+  fde.bar_cw=fde.orb_x-fde.bar_x-6*S;
 }
 
 Bool FdeTaskWnd(CWnd *w)
@@ -150,10 +151,10 @@ U0 FdeBarDraw()
   FdeTaskBuild;
   GfxClipAll(s);
   GfxFillA(s,0,0,w,h,0,GFXM_SET);
-  GfxRRect(s,0,0,w,h,6*S,FDE_BAR0,FDE_BAR1,GFXM_SET);
-  GfxRRect(s,0,0,w,h/2,6*S,0x34FFFFFF,0x0AFFFFFF,GFXM_OVER,GFXC_TOP);
-  GfxRRectLine(s,0,0,w,h,6*S,0xD0000000);
-  GfxRRectLine(s,1,1,w-2,h-2,5*S,0x50FFFFFF);
+  GfxRRect(s,0,0,w,h,0,fde.bar0,fde.bar1,GFXM_SET,0);
+  GfxRRect(s,0,0,w,h/2,0,0x34FFFFFF,0x0AFFFFFF,GFXM_OVER,0);
+  GfxFillA(s,0,0,w,S,0xC0000000,GFXM_SET);	//The top edge: dark, then light
+  GfxFillA(s,0,S,w,S,0x50FFFFFF,GFXM_SET);
 //Clock
   Date2Struct(&ds,Now);
   hour=ds.hour;
@@ -168,7 +169,7 @@ U0 FdeBarDraw()
 	ds.day_of_mon,ds.year);
   fde.clock_min=ds.min;
   bw=MaxI64(GfxFontW(f,t1),GfxFontW(f,t2));
-  tx=w-14*S-bw;
+  tx=fde.bar_cw-14*S-bw;
   ty=(h-2*f->line_h)/2;
   GfxFontText(s,tx+(bw-GfxFontW(f,t1))/2,ty,t1,0xFFFFFF,f,I64_MAX,TRUE);
   GfxFontText(s,tx+(bw-GfxFontW(f,t2))/2,ty+f->line_h,t2,0xFFFFFF,f,
@@ -351,7 +352,8 @@ U0 FdeBarMs(CWndEvt *e)
 #define FSM_DOWNLOADS	24
 #define FSM_COMPUTER	25
 #define FSM_BIN		26
-#define FSM_RIGHT_END	27
+#define FSM_SETTINGS	27
+#define FSM_RIGHT_END	28
 #define FSM_SHUTDOWN	40
 #define FSM_MORE	41
 #define FSM_RUN		50
@@ -381,6 +383,7 @@ U8 *FsmLabel(I64 id,U8 **_icon,U8 **_path)
     case FSM_DOWNLOADS:	*_path="~/Downloads"; return "Downloads";
     case FSM_COMPUTER:	*_path="/"; return "Computer";
     case FSM_BIN:	*_path=FDE_BIN_DIR; return "Recycle Bin";
+    case FSM_SETTINGS:	return "Settings";
   }
   return "";
 }
@@ -396,6 +399,7 @@ I64 FsmRightY(CFdeStart *sm,I64 id)
 {
   I64 S=fde.s,y=84*S+(id-FSM_HOME)*32*S;
   if (id>=FSM_COMPUTER) y+=12*S;
+  if (id>=FSM_SETTINGS) y+=12*S;
   return y;
 }
 
@@ -460,7 +464,8 @@ U0 FsmDraw(CFdeStart *sm)
   CGfxSurf *ic;
   CGfxFont *f=fde.f_ui;
   GfxFillA(s,0,0,w,h,0,GFXM_SET);
-  GfxRRect(s,0,0,w,h,8*S,0xB0283E5C,0xD0121C2C,GFXM_SET);
+  GfxRRect(s,0,0,w,h,8*S,FdeArgb((fde.bar0>>24)+16,fde.bar0),
+	FdeArgb((fde.bar1>>24)+16,fde.bar1),GFXM_SET);
   GfxRRect(s,0,0,w,h/3,8*S,0x30FFFFFF,0x04FFFFFF,GFXM_OVER,GFXC_TOP);
   GfxRRectLine(s,0,0,w,h,8*S,0xD0000000);
   GfxRRectLine(s,1,1,w-2,h-2,7*S,0x60FFFFFF);
@@ -505,7 +510,7 @@ U0 FsmDraw(CFdeStart *sm)
   for (id=FSM_HOME;id<FSM_RIGHT_END;id++) {
     y=FsmRightY(sm,id);
     l=FsmLabel(id,&icon,&path);
-    if (id==FSM_COMPUTER)
+    if (id==FSM_COMPUTER || id==FSM_SETTINGS)
       GfxFillA(s,sm->rx+10*S,y-7*S,sm->rw-20*S,1,0x50FFFFFF);
     if (id==sm->hot)
       FsmGlassBttn(s,sm->rx+4*S,y,sm->rw-8*S,28*S,TRUE);
@@ -538,6 +543,7 @@ Bool FsmDo(CFdeStart *sm,I64 id)
     case FSM_PICTURES:	FdeAppRun(FDA_VIEWER);		break;
     case FSM_TASKMON:	FdeAppRun(FDA_TASKMON);		break;
     case FSM_ABOUT:	FdeAbout;			break;
+    case FSM_SETTINGS:	FdeAppRun(FDA_SETTINGS);	break;
     case FSM_SHUTDOWN:	FdeLeave(FDE_QUIT_OFF);		break;
     case FSM_RUN:
       if (*sm->run) {
@@ -583,7 +589,7 @@ U0 FdeStartMenu()
   sm.lh=h-16*S-44*S;
   sm.rx=sm.lw+18*S;
   sm.rw=w-sm.rx-8*S;
-  sm.w=WndNew("Start",gfx.w-fde.margin-w,fde.bar_y-h-8*S,w,h,
+  sm.w=WndNew("Start",gfx.w-4*S-w,fde.bar_y-h-2*S,w,h,
 	WNDF_POPUP|WNDF_GLASS|WNDF_MOUSE|WNDF_NOLIST|WNDF_SHADOW|
 	WNDF_CLOSE_MSG,0);
   if (!sm.w) return;

@@ -20,13 +20,16 @@
 #define FDE_QUIT_OFF	3
 #define FDE_QUIT_STUCK	4	//The watchdog gave up
 
+#define FDE_CMD_THEME	102	//WND_MSG_CMD: new glass colors (FdeThemeApply)
+
 //Apps, for the taskbar and the start menu
 #define FDA_EXPLORER	0
 #define FDA_TERM	1
 #define FDA_NOTEPAD	2
 #define FDA_VIEWER	3
 #define FDA_TASKMON	4
-#define FDA_CNT		5
+#define FDA_SETTINGS	5
+#define FDA_CNT		6
 
 //Desktop icon kinds
 #define FDK_COMPUTER	0
@@ -35,13 +38,10 @@
 #define FDK_DIR		3
 #define FDK_FILE	4
 
-//Colors
-#define FDE_GLASS_A	0x7C6E9CC8	//Active window glass, ARGB
-#define FDE_GLASS_A2	0x8A5F8AB8
-#define FDE_GLASS_I	0x5EB8C6D6	//Inactive window glass
-#define FDE_GLASS_I2	0x6AA9B8CA
-#define FDE_BAR0	0xA0283C58	//Taskbar glass, top and bottom
-#define FDE_BAR1	0xC0101A2A
+//Colors. The glass colors (window frames, taskbar, start menu) come from
+//one color and an intensity in the settings; see FdeGlassMake.
+#define FDE_GLASS_DFT	0x6E9CC8	//Sky
+#define FDE_GLASS_K_DFT	49		//Color intensity, percent
 #define FDE_TEXT	0x1E1E1E
 #define FDE_TEXT_DIM	0x6D6D6D
 #define FDE_SEL_FILL	0xCCE8FF
@@ -77,6 +77,9 @@ class CFdeTaskBttn
 public class CFdeCfg
 {//Saved in the registry under "Anokos/FdeFa".
   U8	wall[256];	//Wallpaper image (JPEG or GFX)
+  I64	glass,		//Glass color, 0xRRGGBB
+	glass_k,	//Color intensity, 10-100 percent
+	glass_opaque;	//Transparency off
 };
 
 public class CFdeGlbls
@@ -93,7 +96,11 @@ public class CFdeGlbls
 	task_cnt,task_bw,task_hot,tray_x,
 	tray_net_x,tray_net_w,wifi_sig,	//The network icon; FdeWifiSig
 	bat_st,			//The battery, as FdeBatSt
-	icon_cnt;
+	icon_cnt,
+	glass_a,glass_a2,	//Active window glass, top and bottom (ARGB)
+	glass_i,glass_i2,	//Inactive window glass
+	bar0,bar1,		//Taskbar glass, top and bottom
+	bar_cw;			//Where the taskbar's contents end (the orb)
   CFdeDeskIcon desk[FDE_DESK_MAX];
   CFdeTaskBttn task_b[WND_MAX];
   CFdeIcon icons[FDE_ICONS_MAX];
@@ -113,6 +120,7 @@ U8 *FdeAppIcon(I64 app)
     case FDA_NOTEPAD:	return "Notepad";
     case FDA_VIEWER:	return "ImageViewer";
     case FDA_TASKMON:	return "TaskMonitor";
+    case FDA_SETTINGS:	return "Settings";
   }
   return "FileGeneric";
 }
@@ -125,6 +133,7 @@ U8 *FdeAppName(I64 app)
     case FDA_NOTEPAD:	return "Notepad";
     case FDA_VIEWER:	return "Photo Viewer";
     case FDA_TASKMON:	return "Task Monitor";
+    case FDA_SETTINGS:	return "Settings";
   }
   return "";
 }
@@ -221,7 +230,10 @@ public U0 FdeTextShadow(CGfxSurf *s,I64 x,I64 y,U8 *st,U32 c,
 public U0 FdeCfgSave()
 {//Write FdeFa's settings to the registry.
   try
-    RegWrite("Anokos/FdeFa","StrCpy(fde_cfg.wall,\"%Q\");\n",fde_cfg.wall);
+    RegWrite("Anokos/FdeFa","StrCpy(fde_cfg.wall,\"%Q\");\n"
+	  "fde_cfg.glass=0x%06X;\nfde_cfg.glass_k=%d;\n"
+	  "fde_cfg.glass_opaque=%d;\n",fde_cfg.wall,fde_cfg.glass,
+	  fde_cfg.glass_k,fde_cfg.glass_opaque);
   catch
     Fs->catch_except=TRUE;
 }
@@ -230,6 +242,9 @@ public U0 FdeCfgLoad()
 {//Read FdeFa's settings from the registry.
   Bool old_silent=Silent; //RegExe() would print the result
   U8 *dft=MStrPrint("StrCpy(fde_cfg.wall,\"%Q\");\n",FDE_WALL_DFT);
+  fde_cfg.glass=FDE_GLASS_DFT;	//Settings saved before there were these
+  fde_cfg.glass_k=FDE_GLASS_K_DFT;
+  fde_cfg.glass_opaque=FALSE;
   try {
     RegDft("Anokos/FdeFa",dft);
     RegExe("Anokos/FdeFa");
@@ -240,6 +255,45 @@ public U0 FdeCfgLoad()
   Fs->new_answer=FALSE;
   if (!fde_cfg.wall[0])
     StrCpy(fde_cfg.wall,FDE_WALL_DFT);
+  fde_cfg.glass&=0xFFFFFF;
+  fde_cfg.glass_k=ClampI64(fde_cfg.glass_k,10,100);
+}
+
+//***** Glass colors *****
+
+U32 FdeRgbMix(U32 a,U32 b,I64 pct)
+{//pct percent of the way from color a to color b.
+  I64 i,res=0,ca,cb;
+  for (i=0;i<24;i+=8) {
+    ca=a>>i&0xFF;
+    cb=b>>i&0xFF;
+    res|=(ca+(cb-ca)*pct/100)<<i;
+  }
+  return res;
+}
+
+U32 FdeArgb(I64 alpha,U32 rgb)
+{
+  return ClampI64(alpha,0,255)<<24|rgb&0xFFFFFF;
+}
+
+public U0 FdeGlassMake()
+{//The glass colors from the settings: window frames take the color at the
+//intensity's opacity (inactive ones paler and clearer), the taskbar and
+//start menu a dark shade of it. The default (Sky, 49%) gives FdeFa's
+//original colors.
+  U32 c=fde_cfg.glass;
+  I64 k=ClampI64(fde_cfg.glass_k,10,100)*255/100,ka=k,kb=k;
+  if (fde_cfg.glass_opaque) {
+    ka=255+60;	//Opaque: every alpha below comes out 255
+    kb=255+60;
+  }
+  fde.glass_a=FdeArgb(ka,c);
+  fde.glass_a2=FdeArgb(ka+14,GfxShade(c,87));
+  fde.glass_i=FdeArgb(kb-30,FdeRgbMix(c,0xE6EEF4,55));
+  fde.glass_i2=FdeArgb(kb-18,FdeRgbMix(GfxShade(c,92),0xE6EEF4,50));
+  fde.bar0=FdeArgb(ka+36,GfxShade(c,40));
+  fde.bar1=FdeArgb(ka+68,GfxShade(c,18));
 }
 
 //***** Files *****

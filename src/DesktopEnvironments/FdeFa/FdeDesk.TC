@@ -11,6 +11,7 @@
 #define FDEM_ABOUT	6
 #define FDEM_LEAVE	7
 #define FDEM_EMPTY	8
+#define FDEM_PERSONAL	9
 
 #define FDE_CMD_WALL	101	//WND_MSG_CMD: load the wallpaper again
 
@@ -277,6 +278,7 @@ U0 FdeDeskMenu(I64 i,I64 x,I64 y)
     FdeMenuAdd(&m,"Open Terminal",FDEM_TERM,FdeIcon("Terminal",16));
     FdeMenuAdd(&m,"File Explorer",FDEM_EXPLORER,FdeIcon("Explorer",16));
     FdeMenuAdd(&m,"-",0);
+    FdeMenuAdd(&m,"Personalize",FDEM_PERSONAL,FdeIcon("Settings",16));
     FdeMenuAdd(&m,"About Anokos",FDEM_ABOUT,FdeIcon("AnokosLogo",16));
     FdeMenuAdd(&m,"Leave Desktop",FDEM_LEAVE);
   }
@@ -290,6 +292,7 @@ U0 FdeDeskMenu(I64 i,I64 x,I64 y)
     case FDEM_TERM:	FdeTermNew(NULL,"Terminal","~/Desktop");	break;
     case FDEM_EXPLORER:	FdeExplNew("~");		break;
     case FDEM_ABOUT:	FdeAbout;			break;
+    case FDEM_PERSONAL:	FdeAppRun(FDA_SETTINGS);	break;
     case FDEM_LEAVE:	FdeLeave(FDE_QUIT_TERM);	break;
     case FDEM_EMPTY:
       if (FdeMsgBox("Empty Recycle Bin",

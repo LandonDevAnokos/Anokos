@@ -52,6 +52,25 @@ U8 *FdeStepName(I64 step)
   return "?";
 }
 
+U0 FdeThemeApply()
+{//New glass colors (from the settings): redraw the taskbar and every
+//window frame.
+  I64 i;
+  CWnd *w;
+  FdeGlassMake;
+  FdeBarDraw;
+  WndLock;
+  for (i=0;i<wnd.cnt;i++) {
+    w=wnd.z[i];
+    if (w->flags&WNDF_DECOR) {
+      WndDecor(w);
+      WndDirtyOuter(w,0,0,w->w,w->h);
+    }
+  }
+  wnd.change_cnt++;
+  WndUnlock;
+}
+
 U0 FdeEvt(CWndEvt *e)
 {
   if (e->code==WND_MSG_CMD) {
@@ -64,6 +83,9 @@ U0 FdeEvt(CWndEvt *e)
 	break;
       case WND_CMD_TASKS:
 	FdeTaskMonNew;
+	break;
+      case FDE_CMD_THEME:
+	FdeThemeApply;
 	break;
       case FDE_CMD_WALL:
 	FdeWallMake;
