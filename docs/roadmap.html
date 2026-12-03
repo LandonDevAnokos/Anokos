@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anokos roadmap</title>
+<meta name="description" content="The milestones planned for Anokos, in the order they will be built: what is done, what is in progress and what comes next.">
+<meta name="theme-color" content="#030814">
+<meta property="og:title" content="Anokos roadmap">
+<meta property="og:description" content="The milestones planned for Anokos, in the order they will be built: what is done, what is in progress and what comes next.">
+<meta property="og:image" content="https://landondevanokos.github.io/Anokos/assets/banner-og.jpg">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+<link rel="icon" type="image/png" sizes="64x64" href="assets/favicon-64.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Montserrat:wght@700;800&display=swap">
+<link rel="stylesheet" href="assets/theme.css">
+<link rel="stylesheet" href="assets/roadmap.css">
+<script>document.documentElement.classList.add('js');</script>
+<script defer src="assets/roadmap.js"></script>
+</head>
+<body>
+<header class="gnav">
+  <div class="gnav-inner">
+    <a class="brand" href="./">
+      <img src="assets/logo-128.png" width="22" height="22" alt="">
+      <span>Anokos</span>
+    </a>
+    <nav class="gnav-links" aria-label="Site">
+      <a href="manual/">Manual</a>
+      <a href="history.html">History</a>
+      <a href="code-map/">Code City</a>
+      <a href="roadmap.html" aria-current="page">Roadmap</a>
+      <a href="https://github.com/LandonDevAnokos/Anokos/releases/tag/v1.0.0">Download</a>
+    </nav>
+    <a class="gnav-gh" href="https://github.com/LandonDevAnokos/Anokos" aria-label="Anokos on GitHub">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+    </a>
+  </div>
+</header>
+
+<section class="page-hero">
+  <div class="wrap">
+    <p class="eyebrow">Roadmap</p>
+    <h1>Where Anokos<br><span class="grad">goes next.</span></h1>
+    <p class="lead" id="lead">The major milestones planned for Anokos, in the order they will be built.</p>
+    <div class="actions">
+      <a class="btn btn-ghost" href="https://github.com/LandonDevAnokos/Anokos/issues">Propose a change</a>
+      <a class="btn btn-link" href="history.html">See what's shipped <span aria-hidden="true">&rsaquo;</span></a>
+    </div>
+  </div>
+</section>
+
+<main>
+  <section class="band" id="milestones">
+    <div class="wrap">
+      <h2 class="section-title">Milestones</h2>
+      <div class="release-note" id="releaseNote"></div>
+      <div class="ms-grid" id="cards"><p class="load-msg">Loading the roadmap...</p></div>
+    </div>
+  </section>
+
+  <section class="band" id="after-1-0">
+    <div class="wrap">
+      <p class="eyebrow">Next up</p>
+      <h2 class="big-head">After 1.0.0.</h2>
+      <div class="intro" id="afterIntro"></div>
+      <ol class="after" id="after"></ol>
+    </div>
+  </section>
+
+  <section class="band band-light" id="why-order">
+    <div class="wrap">
+      <p class="eyebrow">Why this order</p>
+      <h2 class="big-head">Each step builds<br>on the last.</h2>
+      <ul class="why" id="why"></ul>
+    </div>
+  </section>
+
+  <section class="band" id="detail">
+    <div class="wrap">
+      <p class="eyebrow">In detail</p>
+      <h2 class="big-head">Every milestone.</h2>
+      <div id="details"></div>
+      <p class="source-note">This page is built from
+        <a href="https://github.com/LandonDevAnokos/Anokos/blob/main/docs/ROADMAP.md">ROADMAP.md</a>.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p class="footer-note">Anokos is written with AI, under the direction of its maintainer. The current release is
+      Starved Rock 1.0.0, released November 29, 2026.</p>
+    <div class="footer-cols">
+      <div>
+        <h4>Anokos</h4>
+        <a href="https://github.com/LandonDevAnokos/Anokos/releases/tag/v1.0.0">Download</a>
+        <a href="https://github.com/LandonDevAnokos/Anokos/blob/main/docs/releases/starved-rock-1.0.0-notes.md">Release notes</a>
+        <a href="history.html">Update history</a>
+        <a href="roadmap.html">Roadmap</a>
+      </div>
+      <div>
+        <h4>Documentation</h4>
+        <a href="manual/">Manual</a>
+        <a href="https://github.com/LandonDevAnokos/Anokos/blob/main/docs/BUILDING.md">Building</a>
+        <a href="https://github.com/LandonDevAnokos/Anokos/blob/main/docs/ARM64-PORT.md">ARM64 port</a>
+        <a href="code-map/">Code City</a>
+      </div>
+      <div>
+        <h4>Community</h4>
+        <a href="https://github.com/LandonDevAnokos/Anokos">Source code</a>
+        <a href="https://github.com/LandonDevAnokos/Anokos/issues">Issues</a>
+        <a href="https://github.com/LandonDevAnokos/Anokos/blob/main/.github/CONTRIBUTING.md">Contributing</a>
+      </div>
+    </div>
+    <div class="footer-legal">
+      <span>Anokos is licensed under the <a href="https://github.com/LandonDevAnokos/Anokos/blob/main/LICENSE">GNU GPL v2.0 only</a>.</span>
+      <span>TempleOS is in the public domain.</span>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

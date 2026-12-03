@@ -42,7 +42,7 @@ ARM64 (QEMU `virt`, Raspberry Pi 3/4; boots to the terminal, in progress).
 | `tools/` | host build tools (Python 3); `tools/terryc/` is the TerryC compiler in Python |
 | `Examples/` | TerryC programming examples, not part of the OS |
 | `Documentation/` | TempleOS's DolDoc help pages, updated for Anokos names; not in the built image |
-| `docs/` | documentation and the website (GitHub Pages from `main`): `manual/`, `BUILDING.md`, `ROADMAP.md`, `ARM64-PORT.md`, `CREDITS.md`, `releases/` (plans and notes), `index.html`/`history.html`, `code-map/` |
+| `docs/` | documentation and the website (GitHub Pages from `main`): `manual/`, `BUILDING.md`, `ROADMAP.md`, `ARM64-PORT.md`, `CREDITS.md`, `releases/` (plans and notes), `index.html`/`history.html`/`roadmap.html` (shared styles in `assets/theme.css`; `roadmap.html` renders `ROADMAP.md`), `code-map/` |
 | `.github/` | `CONTRIBUTING.md`, issue and pull request templates |
 | `TempleOS/` | the pristine upstream ISO. **Never modify.** |
 
