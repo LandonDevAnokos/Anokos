@@ -1,0 +1,54 @@
+/* Anokos website: update history page. */
+html { scroll-behavior: smooth; scroll-padding-top: calc(var(--gnav-h) + 24px); }
+
+.jump { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 56px; }
+.jump a { display: flex; flex-direction: column; gap: 4px; padding: 18px 20px; border-radius: 18px;
+  background: var(--bg-card); border: 1px solid var(--line); transition: border-color 0.2s, transform 0.2s; }
+.jump a:hover { border-color: rgba(255, 194, 26, 0.5); transform: translateY(-2px); }
+.jump b { font-weight: 600; font-size: 17px; }
+.jump span { color: var(--muted); font-size: 14px; }
+
+.history { padding-bottom: 120px; }
+.release { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 56px; padding: 80px 0; border-top: 1px solid var(--line); }
+.release-head { position: sticky; top: calc(var(--gnav-h) + 32px); align-self: start; }
+.release-head h2 { margin: 12px 0 6px; font-size: clamp(28px, 3vw, 38px); font-weight: 700; letter-spacing: -0.03em; line-height: 1.08; }
+.release-head .date { margin: 0 0 14px; color: var(--gold); font-weight: 600; font-size: 15px; }
+.release-head p { color: var(--muted); font-size: 16px; line-height: 1.5; margin: 0 0 12px; }
+.release-head a, .release a { color: var(--blue-light); }
+.release-head a:hover, .release a:hover { text-decoration: underline; }
+
+.badge { display: inline-block; margin: 0; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  letter-spacing: 0.02em; border: 1px solid var(--line-strong); color: var(--muted); }
+.badge-dev { color: #ffe08a; border-color: rgba(255, 194, 26, 0.45); background: rgba(255, 194, 26, 0.1); }
+.badge-rel { color: #b9f5d0; border-color: rgba(110, 231, 160, 0.45); background: rgba(110, 231, 160, 0.1); }
+
+/* Goals: numbered cards */
+.goals { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.goals > li { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 8px; padding: 28px 30px 26px 24px;
+  border-radius: 22px; background: var(--bg-card); border: 1px solid var(--line); }
+.goals .num { font-family: var(--mono); font-size: 15px; font-weight: 600; color: var(--gold); padding-top: 6px; }
+.goals h3 { margin: 0 0 10px; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+.goals ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 16px; line-height: 1.55; }
+.goals li li { margin: 0 0 8px; }
+.goals li li::marker { color: var(--faint); }
+
+/* Before 1.0: vertical timeline */
+.timeline { list-style: none; margin: 0; padding: 0 0 0 28px; position: relative; }
+.timeline::before { content: ""; position: absolute; left: 5px; top: 10px; bottom: 10px; width: 2px;
+  background: linear-gradient(var(--blue-light), rgba(94, 196, 255, 0.05)); }
+.timeline > li { position: relative; padding: 0 0 34px; }
+.timeline > li::before { content: ""; position: absolute; left: -28px; top: 6px; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--bg); border: 2px solid var(--blue-light); box-shadow: 0 0 0 4px rgba(94, 196, 255, 0.12); }
+.timeline time { display: block; color: var(--faint); font-size: 13px; font-weight: 600; letter-spacing: 0.02em; }
+.timeline h3 { margin: 2px 0 6px; font-size: 21px; font-weight: 700; letter-spacing: -0.02em; }
+.timeline p { margin: 0; color: var(--muted); font-size: 16px; line-height: 1.55; max-width: 640px; }
+
+@media (max-width: 900px) {
+  .release { grid-template-columns: 1fr; gap: 28px; padding: 60px 0; }
+  .release-head { position: static; }
+  .jump { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) {
+  .goals > li { grid-template-columns: 1fr; padding: 22px 20px; }
+  .goals .num { padding-top: 0; }
+}
