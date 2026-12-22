@@ -1,6 +1,6 @@
 # Anokos
 
-**Anokos** stands for **"Another Kernel Operating System"**. It is a new operating system built on top of [TempleOS](https://github.com/nytpiv/TempleOS), the free and public-domain OS created by Terry A. Davis, written entirely in his programming language **HolyC**.
+**Anokos** stands for **"Another Kernel Operating System"**. It is a new operating system built on top of [TempleOS](https://templeos.org/), the free and public-domain OS created by Terry A. Davis, written entirely in his programming language **HolyC**.
 
 ## About this project
 
