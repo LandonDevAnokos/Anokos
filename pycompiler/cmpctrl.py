@@ -47,7 +47,7 @@ Fs = _Fs()
 
 class blkdev:
     """Kernel `blkdev` struct stub (only tmp_filename is used by Lex)."""
-    tmp_filename = "/tmp/anokos.tmp"
+    tmp_filename = b"/tmp/anokos.tmp"
 
 
 class CLexFile:
@@ -283,10 +283,12 @@ def LexDollar(cc, doc, doc_e):
 def LexInStr(cc, buf, size, str_done):
     """LexInStr (Compiler/Lex.HC): lex a string literal chunk into the
     caller's buffer `buf` (bytes, room for size bytes); on exit str_done
-    tells whether the closing quote was found.  Returns the number of
-    bytes written.  Note the original's quirk: the NUL written before
-    returning on a closing quote is counted in the return value."""
-    done = [True]
+    (caller-provided one-element list, the C out-param) tells whether the
+    closing quote was found.  Returns the number of bytes written.
+    Note the original's quirk: the NUL written before returning on a
+    closing quote is counted in the return value."""
+    done = str_done
+    done[0] = True
     i = 0
     while i < size - 1:
         ch = LexGetChar(cc)

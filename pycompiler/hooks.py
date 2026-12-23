@@ -7,7 +7,8 @@ modules are ported; the ones the lexer itself needs to behave correctly
 """
 
 from pycompiler.constants import (
-    CCF_USE_LAST_U16, OPTf_KEEP_PRIVATE, HTF_PRIVATE, TK_STR,
+    CCF_USE_LAST_U16, OPTf_KEEP_PRIVATE, HTF_PRIVATE, HTT_KEYWORD,
+    TK_IDENT, TK_STR,
 )
 from pycompiler.cmpctrl import LexGetChar
 
@@ -18,9 +19,13 @@ def not_ported(name):
     return stub
 
 
-PrsKeyWord = not_ported('PrsKeyWord')
-"""I64 PrsKeyWord(cc): next token must be a keyword; returns KW number.
-Compiler/PrsLib.HC."""
+def PrsKeyWord(cc):
+    """I64 PrsKeyWord (Compiler/PrsLib.tc): if the current token is an
+    HTT_KEYWORD identifier, return its KW number; else -1."""
+    if (cc.token == TK_IDENT and cc.hash_entry is not None
+            and cc.hash_entry.type & HTT_KEYWORD):
+        return cc.hash_entry.user_data0
+    return -1
 
 LexExpression = not_ported('LexExpression')
 """Bool LexExpression(cc): lexes/parses an expression. Compiler/PrsExp.HC."""
@@ -50,7 +55,10 @@ def HashSrcFileSet(cc, h, line_num_offset=0):
     file/line of the current include-stack frame."""
     tmpf = cc.lex_include_stk
     line_num = max(tmpf.line_num + line_num_offset, 1)
-    h.src_link = b'FL:%s,%d' % (tmpf.full_name, line_num)
+    name = tmpf.full_name
+    if isinstance(name, str):
+        name = name.encode('utf-8', 'replace')
+    h.src_link = b'FL:%s,%d' % (name, line_num)
     if cc.opts & OPTf_KEEP_PRIVATE:
         h.type |= HTF_PRIVATE
     h.idx = cc.cur_help_idx or None
