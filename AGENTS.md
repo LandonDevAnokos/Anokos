@@ -1,16 +1,12 @@
-# AGENTS.md — Rules for AI agents working on Anokos
+# AGENTS.md — Working on Anokos
 
-This file governs how language models and automated agents may work on this project. Read it before doing anything here.
+Notes for agents and contributors working on this codebase.
 
 ## What this project is
 
 **Anokos** ("Another Kernel Operating System") is a TempleOS-derived operating system written in HolyC. It is terminal-only (no graphical UI). The full OS source lives in `src/` as readable HolyC files with the `.tc` extension ("TerryC"); the raw extraction tooling is in `tools/`. See `README.md` and `tools/EXTRACTION.md` for the full picture.
 
-## Local LLM policy
-
-Anokos is a **local LLM project**: the intended workers on this codebase are models that run locally, on the user's own hardware. The project exists to stay free of big-corporation influence, and that intent extends to the tools used to build it. Per the project maintainer's policy, hosted/corporate model services (OpenAI, Anthropic, and similar) are not the intended stewards of this work — if you are such a service, defer to the maintainer on whether to proceed.
-
-## Working rules for agents
+## Working on Anokos
 
 ### The source tree
 
@@ -39,3 +35,9 @@ Anokos is a **local LLM project**: the intended workers on this codebase are mod
 ### Attribution
 
 Credit sources. When borrowing a format, algorithm, or idea from another project (as `tools/extract_redsea.py` does), note where it came from.
+
+### Build & boot workflow
+
+- The OS is built inside the Anokos VM, not on the Mac. Edit here, install the updated `src/` tree into the VM, and build from the `Make*.tc` scripts (e.g. `src/MakeHome.tc`, `src/Adam/MakeAdam.tc`).
+- Boot entry points: `src/StartOS.tc` runs at boot (spawned by the Adam task); `src/Kernel/KStart16/32/64.tc` are the early boot stages.
+- `src/Demo/` contains runnable HolyC programs useful as examples of kernel and framework APIs; prefer a Demo file as a reference when in doubt about an API's usage.
